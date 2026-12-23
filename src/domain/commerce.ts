@@ -9,7 +9,7 @@ import type {
   DishView, DomainError, DomainResult, Dish, GetMenuOutput, Restaurant, RestaurantSummary,
   SearchRestaurantsOutput, UserContext,
 } from "./types.ts";
-import { blockReasons } from "./eligibility.ts";
+import { allergenTagsAcknowledged, blockReasons } from "./eligibility.ts";
 import { routeTo } from "./eta.ts";
 import { normalizeCity } from "./profile.ts";
 import { validateAddToCart, validateGetMenu, validateSearch, validateViewCart } from "./validate.ts";
@@ -18,7 +18,9 @@ const err = (code: DomainError["code"], message: string, details?: DomainError["
   ({ ok: false, error: details ? { code, message, details } : { code, message } });
 
 const active = (u: UserContext): ActiveRestrictions =>
-  ({ diet: u.diet, allergens: [...u.allergens], unrecognized_allergens: [...u.unrecognizedAllergens] });
+  ({ diet: u.diet, allergens: [...u.allergens], unrecognized_allergens: [...u.unrecognizedAllergens],
+    // R32: present only while it applies, so every other output is unchanged.
+    ...(allergenTagsAcknowledged(u) ? { allergen_tags_acknowledged: true as const } : {}) });
 
 function dishView(u: UserContext, d: Dish, r: Restaurant, travel: number | null): DishView {
   const reasons = blockReasons(u, d, r);
@@ -51,7 +53,7 @@ export async function buildCartView(reads: CommerceReads, u: UserContext, versio
   const subtotal = items.reduce((s, i) => s + i.line_total, 0);
   const route = restaurant ? routeTo(u.address, restaurant) : null;
   const codes = new Set<BlockReasonCode>(items.flatMap((i) => i.blocked_reasons.map((b) => b.code)));
-  if (u.unrecognizedAllergens.length || (u.allergens.length && !codes.size)) codes.add("UNSUPPORTED_ALLERGEN");
+  if (u.unrecognizedAllergens.length || (u.allergens.length && !codes.size && !allergenTagsAcknowledged(u))) codes.add("UNSUPPORTED_ALLERGEN");
   return {
     version,
     restaurant_id: restaurant?.id ?? null,
@@ -92,7 +94,7 @@ export function createCommerceService(repo: CommerceRepo) {
       const q = v.value;
       const cityNorm = q.city === undefined ? { city: user.city, served: user.address !== null } : normalizeCity(q.city)!;
       const base = { city: cityNorm.city, restaurants: [] as RestaurantSummary[], active_restrictions: active(user) };
-      if (user.unrecognizedAllergens.length || user.allergens.length) return { ok: true, value: { ...base, reason: "UNSUPPORTED_ALLERGEN" } };
+      if (user.unrecognizedAllergens.length || (user.allergens.length && !allergenTagsAcknowledged(user))) return { ok: true, value: { ...base, reason: "UNSUPPORTED_ALLERGEN" } };
       if (!cityNorm.served || user.address === null) return { ok: true, value: { ...base, reason: "CITY_NOT_SERVED" } };
 
       const tokens = (q.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);

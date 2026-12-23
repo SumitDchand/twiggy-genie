@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto'
 import {isNewChat,newConversation,rememberRestrictions,turn} from './genie.ts'
 import type {Event,GenieModel,Tools} from './contract.ts'
 import {memoryChatStore,type ChatRow,type ChatStore} from './chatStore.ts'
+import {encodeMemory,type MemoryStore} from './memoryStore.ts'
 
 // Session key is server-derived. A new cursor is issued only at the end of each stream.
 // Never reconstruct a preview, history, owner or tool result from browser input.
@@ -16,6 +17,8 @@ interface Options {
   now?:()=>number
   /** Shared conversation storage. Defaults to process memory; production passes PostgreSQL (chatStore.ts). */
   store?:ChatStore
+  /** R32 (G2): per-account preference memory across sessions (memoryStore.ts). Omitted: memory lasts one session. */
+  memory?:MemoryStore
 }
 
 async function input(req:Request) {
@@ -38,7 +41,10 @@ async function input(req:Request) {
   return {message,cursor}
 }
 
-export function createChat({session,origin,accountConfigured,model,now=Date.now,store=memoryChatStore()}:Options) {
+const remembered=(s:{tastes:Parameters<typeof encodeMemory>[0]['tastes'],useHistory:boolean,recentOrders:string[]})=>
+  encodeMemory({tastes:s.tastes,useHistory:s.useHistory,recentOrders:s.recentOrders})
+
+export function createChat({session,origin,accountConfigured,model,now=Date.now,store=memoryChatStore(),memory}:Options) {
   const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff',
     ...(!model?{'X-Genie-Chat':'disabled'}:{})}
   const fail=(status:number)=>new Response(null,{status,headers})
@@ -59,6 +65,11 @@ export function createChat({session,origin,accountConfigured,model,now=Date.now,
       const existing=await store.load(user.key,now())
       if ((existing?.busyUntil??0)>now() || (data.message && (!data.cursor||existing?.cursor!==data.cursor))) return fail(409)
       entry=existing??{state:newConversation(),cursor:'',busyUntil:null,expires:user.expires,profileVersion:user.profileVersion,version:0}
+      // R32: a session's first conversation starts from the account's saved preferences. A failed read starts fresh.
+      if (!existing && memory) {
+        const saved=await memory.load(user.key).catch(()=>undefined)
+        if (saved) Object.assign(entry.state,saved)
+      }
       const expected=existing?existing.version:null
       if (entry.profileVersion!==user.profileVersion) {
         entry.state.pending=undefined
@@ -80,6 +91,7 @@ export function createChat({session,origin,accountConfigured,model,now=Date.now,
       version=claimed
     } catch { return fail(503) }
     const state=entry.state
+    const before=remembered(state)
     const abort=new AbortController()
     const signal=AbortSignal.any([req.signal,abort.signal,AbortSignal.timeout(45000)])
     const encoder=new TextEncoder()
@@ -105,6 +117,9 @@ export function createChat({session,origin,accountConfigured,model,now=Date.now,
         // save keeps the claim-time copy, which has no pending approval.
         const saved=await store.write(user.key,version,
           {state,cursor,busyUntil:null,expires:user.expires,profileVersion:user.profileVersion},{now:now(),idle:false}).catch(()=>null)
+        // R32: keep changed preferences for the account's later sessions (best effort; the chat itself is saved above).
+        if (memory && remembered(state)!==before)
+          await memory.save(user.key,{tastes:state.tastes,useHistory:state.useHistory,recentOrders:state.recentOrders}).catch(()=>{})
         try {
           if (cursor && typeof saved==='number') emit({type:'done',cursor,model:!!model,checkout:tools!.checkout,useHistory:state.useHistory})
           else if (cursor) emit({type:'text',text:'Connection interrupted. Check your cart before continuing.'})

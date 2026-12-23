@@ -3,6 +3,7 @@ import {postgresAccounts} from '../../../src/db/accounts.ts'
 import {webSession} from '../../../src/server/webSession.ts'
 import {createChat} from '../../../src/agent/chat.ts'
 import {postgresChatStore} from '../../../src/agent/chatStore.ts'
+import {postgresPreferenceStore} from '../../../src/agent/memoryStore.ts'
 import {modelFromEnv} from '../../../src/server/model.server.ts'
 import {checkoutEnabled} from '../../../src/server/features.ts'
 
@@ -20,5 +21,7 @@ export const POST=createChat({
   model:provider.model, // null unless explicitly configured; never browser- or request-selected.
   // Serverless instances share no memory: keep each session's conversation in PostgreSQL (src/db/chat.sql).
   store:postgresChatStore(database),
+  // R32 (G2): likes, dislikes, spice and the order-history opt-in carry over to the account's next session.
+  memory:postgresPreferenceStore(database),
   session:webSession(store,checkout),
 })

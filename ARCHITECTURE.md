@@ -52,7 +52,8 @@ The chat route reaches the catalog and cart **only** through the app's own `/mcp
 |---|---|---|
 | S1 MCP tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart` | `app/mcp/route.ts`, `src/mcp/{http,sdkServer,registry,tools,schemas}.ts`, `src/domain/commerce.ts` | **Implemented.** Stateless Streamable HTTP. The gate checks method, size, Origin, then bearer, in that order (`http.ts`). A fresh SDK server is built per request. Needs `DATABASE_URL`. |
 | S2 checkout tools: `preview_order`, `place_order`, `track_order`, `cancel_order` | `src/domain/checkout.ts`, `src/mcp/checkout{Tools,Schemas}.ts`, `src/checkout-store/{postgres.ts,schema.sql}`, `src/server/runtime.ts` (`checkoutRuntime`) | **Default-off.** `app/mcp/route.ts` serves `createMcpRoute(checkoutRuntime, {checkout:true})` when `checkoutEnabled(process.env)` (`src/server/features.ts`, exactly `TWIGGY_CHECKOUT=on`), else S1 only. Needs the checkout tables applied. Covered by memory tests and by `test:checkout-db` / `test:checkout-route-db`, which need a disposable `TEST_DATABASE_URL`. |
-| Eligibility and allergy boundary | `src/domain/eligibility.ts`, `commerce.ts`, `checkout.ts` | **Implemented.** Any saved allergy, recognised or not, refuses search results, additions, preview and placement (`UNSUPPORTED_ALLERGEN`). A conservative choice; see §5. |
+| Eligibility and allergy boundary | `src/domain/eligibility.ts`, `commerce.ts`, `checkout.ts` | **Implemented.** By default any saved allergy, recognised or not, refuses search results, additions, preview and placement (`UNSUPPORTED_ALLERGEN`). R32: a profile with `allergenTagsAcknowledged` and only recognised allergens (`allergenTagsAcknowledged()`) allows dishes whose tags list none of them; a tag match stays `ALLERGEN_CONFLICT`. `active_restrictions.allergen_tags_acknowledged` appears only while it applies, so every other output is unchanged. See §5. |
+| Preference memory (G2) | `src/agent/memoryStore.ts`, `src/db/preferences.sql`, `createChat({memory})` | **Implemented (R32).** One `tg_preferences` row per account holds likes, dislikes, spice, the order-history opt-in and up to five order ids (≤ 8 KiB JSON, no restrictions). A session's first conversation loads it through the live session digest; a changed value is saved after the turn (best effort). Malformed rows read as absent. |
 | Eval token | `app/api/eval/token/route.ts`, `src/auth/eval.ts` | **Implemented.** Creates a fresh synthetic user plus a 24 h bearer from `{diet, allergens, city, budget}`. |
 | Web accounts | `app/api/auth/route.ts`, `src/auth/accounts.ts`, `src/db/accounts.{ts,sql}` | **Implemented** (sign-up, log-in, profile edit, log-out; cookie session). `accounts.sql` must be applied by an authorized migration. |
 | Genie page | `app/(genie)/genie/{page.tsx,view.ts}`, `app/(genie)/{session,allergyNotice}.ts` | **Implemented.** Syncs the server cart and streams chat turns (trace, choices, cart, preview). Chat input is enabled only when the server reports a configured model. Discloses that messages may go to an external provider. Covers bounded requests, account-switch and profile-save invalidation, and capability-accurate restriction notices. |
@@ -96,6 +97,12 @@ The chat route reaches the catalog and cart **only** through the app's own `/mcp
 - **Why.** Serverless instances share no memory (see §7), and the old per-process map lost conversations between instances.
 - **Memory store.** Tests and single-process runs use the in-memory store, with the same contract and codec.
 
+### Preference memory (`src/db/preferences.sql`, `src/agent/memoryStore.ts`, R32)
+
+- **`tg_preferences`**: one row per account (`user_id` FK to `tg_users`, cascade on delete); `memory jsonb` is an object of at most 8 KiB.
+- **Reads and writes go through the session digest.** `load` and `save` join `tg_sessions` for a live, unrevoked session, so a revoked or unknown cookie neither reads nor writes. Last write wins: these are preferences, not money.
+- **Contents.** Likes, dislikes, spice, the order-history opt-in and up to five order ids (dropped when the opt-in is off). Never diet, allergens, chat restrictions or approvals.
+
 - **Browser view state** (`app/(genie)/genie/view.ts`). The UI mirrors the server cart only. The cart shown always comes from `view_cart`.
 
 ## 4. Key flows
@@ -133,8 +140,9 @@ Price cap, delivery time, diet and allergy rules are never relaxed. Nothing is a
 
 ## 5. Trade-offs
 
-- **Fail-closed allergy boundary instead of availability.** Tags are incomplete, so any saved allergy pauses search results, additions and ordering.
-  - Cost: 27 of the 40 organizer sample intents carry an allergen and cannot order.
+- **Fail-closed allergy boundary by default, with an explicit opt-in (R32).** Tags are incomplete, so any saved allergy pauses search results, additions and ordering.
+  - Cost: 27 of the 40 organizer sample intents carry an allergen and cannot order under the default.
+  - R32 (owner decision, 24 Dec): the user may save **Order using menu allergen tags**. Then only dishes whose tags list none of their allergens are offered or accepted. Every dish list and preview repeats that tags can be incomplete and don't cover cross-contact. Unrecognised labels keep the pause, and so does any allergy stated only in chat. A chat restatement of an acknowledged saved allergen is moved to `limits.covered` (and back if the profile stops listing it), so it never disappears. This changes PD-27, which still records the earlier blanket pause; PROJECT_DECISIONS.md needs the owner's update.
   - Chat-stated allergies pause only that conversation, and they are not saved.
 - **Conversation-long chat holds, with exits.** Wording that looks like an unverifiable dietary or health requirement holds ordering until a new conversation.
   - R31 keeps that rule and adds exits: plain removals, viewing the cart, tracking, and **Start new chat** (clears chat-only limits and burns any pending preview; the cart and saved profile stay).

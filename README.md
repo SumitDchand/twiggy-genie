@@ -17,10 +17,11 @@ This is a **reviewable draft, not a release**. Read the status table before rely
 | Hosted model adapters | Gemini, xAI Grok, Groq (OpenAI-compatible) | Same closed action set and argument checks for all three; restaurant text is never sent. Gemini answered live (`gemini-3.1-flash-lite`); xAI and Groq are tested with a fake network only |
 | Live order tracking (G3) | Implemented (R31) | `GET /api/track?order=…` streams Server-Sent Events: a status frame on each change, `end` at DELIVERED or CANCELLED, and a self-close at about 55 s so the browser reconnects. The Genie page shows a live progress card after each order. Read-only, owner-only |
 | Streaming tool trace (G1) | Implemented | Every tool call streams as a live step (running, complete, declined) in the chat |
-| Preference memory (G2) | Partial | Likes, dislikes and spice level are kept for the signed-in session in PostgreSQL. They are not yet saved across sessions; allergies and diet live in the delivery profile |
+| Preference memory (G2) | Implemented (R32); live once `preferences.sql` is applied to Neon | Likes, dislikes, spice level, the order-history opt-in and up to five recent order ids are saved per account in PostgreSQL (`tg_preferences`, [src/db/preferences.sql](src/db/preferences.sql)). A new login starts with them; "reset tastes" and "stop using order history" clear them. Restrictions are never stored there: diet and allergies live in the delivery profile |
+| Allergy ordering (M5) | Paused by default; **tag-based ordering after an explicit acknowledgement (R32)** | Any saved allergy pauses recommendations and ordering. On `/account`, the user can tick **Order using menu allergen tags**: Genie then offers and orders only dishes whose tags list none of their allergens, and every reply that shows dishes or a preview repeats that tags can be incomplete and don't cover cross-contact. Unrecognised labels and allergies stated only in chat still pause. Enforced in the domain layer, so `/mcp` clients get the same rule |
 | Intent evaluation (M6) | **Measured on a local stack with the rule planner: 24/40 success, 0 constraint violations** | See [Intent evaluation](#intent-evaluation-m6). Not a live-LLM or deployed measurement |
 
-**Verified locally (R31, 24 Dec 2026):**
+**Verified locally (R32, 24 Dec 2026):**
 - **Test environment:** a production build (`next build`), loopback only, against a disposable PostgreSQL 17 database with the seeded catalogue and all four schemas. Used synthetic users and simulated orders. Run with `TWIGGY_CHECKOUT=on` and `GENIE_MODEL_PROVIDER=local`.
 - **HTTP smoke: 35/35.** Covers:
   - pages;
@@ -31,6 +32,11 @@ This is a **reviewable draft, not a release**. Read the status table before rely
   - signup, login, profile and logout;
   - the web-chat order lifecycle: search → add → "make it two" → preview → "yes" places exactly one order → track → cancel only after "yes";
   - injection-style text places nothing.
+- **R32 probe: 16/16.** Covers:
+  - signup with the allergy acknowledgement; search shows only dishes whose tags avoid peanut, and the reply restates the tag limit;
+  - add → preview (with the tag reminder) → "yes" places one simulated order; no reply calls a dish safe or allergen-free;
+  - without the acknowledgement the allergy still pauses and the reply explains how to turn it on; an unrecognised label keeps it paused;
+  - preferences: the order-history opt-in carries over to a new login, the opt-out does too, and another account does not inherit it.
 - **Not-on-menu probe (R31d): 6/6.** "cake under 300" and "burger please" get a reply that names the item, says it is not on any open menu, and offers alternatives, with no hold. "I carry an EpiPen" and "eggless cake" still pause ordering.
 - **R31 end-to-end probe: 25/25.** Covers:
   - Hinglish price cap ("300 ke andar");
@@ -41,12 +47,12 @@ This is a **reviewable draft, not a release**. Read the status table before rely
   - benign phrasing not held;
   - a saved allergy still pauses recommendations;
   - no reply calls a dish safe.
-- **Tests:** offline 595/595; Vitest 31/31 (PostgreSQL and SDK); PostgreSQL suites 30/30 (checkout 21, chat memory 9). Typecheck and lint are clean.
-- **M6 (rule planner): 24/40, 0 violations**, unchanged from R29.
+- **Tests:** offline 608/608; Vitest 31/31 (PostgreSQL and SDK); PostgreSQL suites 33/33 (checkout 21, chat memory 9, preference memory 3). Typecheck and lint are clean.
+- **M6 (rule planner): 24/40, 0 violations** with the default allergy pause, unchanged from R29. With `--ack-allergen-tags` (every allergy user acknowledged), 19 of the 27 allergy intents reach a cart with dishes whose tags avoid the allergen, again with 0 violations. Task success is 19/40, because the scorer marks those `no_allergen` checks "not observed": tags cannot prove an allergen is absent. See [Intent evaluation](#intent-evaluation-m6).
 
-**Production:** Vercel deploys from `main`. Neon has all schemas, including `tg_chat_sessions` (applied 24 Dec over the direct connection). Live checks after deploy are no-write only: pages, `/mcp` 401 without a bearer, foreign Origin 403. A signed-in walkthrough on the live site is left for the owner.
+**Production:** Vercel deploys from `main`. Neon has the S1, account, checkout and chat schemas, including `tg_chat_sessions` (applied 24 Dec over the direct connection). **`tg_preferences` (R32) is not applied to Neon yet**: until `src/db/preferences.sql` is applied, the live site keeps preferences for one session only. The code reads and writes that table on a best-effort basis, so its absence breaks nothing. Live checks after deploy are no-write only: pages, `/mcp` 401 without a bearer, foreign Origin 403. A signed-in walkthrough on the live site is left for the owner.
 
-**Not verified:** a live-LLM M6 run (Groq), a third-party MCP client (Inspector or Claude Desktop) against the deployed route, or real-browser interaction by Claude. No organizer results.
+**Not verified:** a live-LLM M6 run. It was skipped on purpose: Groq's published base limits for `openai/gpt-oss-120b` are 100 requests and 200K tokens a day per organization, and a full run needs about 100 model calls. It would use the day's allowance that the live site shares. Also not verified: a third-party MCP client (Inspector or Claude Desktop) against the deployed route, or real-browser interaction by Claude. No organizer results.
 
 ## Setup
 
@@ -96,6 +102,7 @@ npm run seed                                   # src/db/schema.sql + catalogue
 psql "$DATABASE_URL" -f src/db/accounts.sql
 psql "$DATABASE_URL" -f src/checkout-store/schema.sql
 psql "$DATABASE_URL" -f src/db/chat.sql        # chat-session memory (needed by /api/chat)
+psql "$DATABASE_URL" -f src/db/preferences.sql # preference memory across sessions (G2)
 export APP_ORIGIN=http://127.0.0.1:3000
 export GENIE_MODEL_PROVIDER=local              # or gemini, with GEMINI_API_KEY and GENIE_MODEL
 export TWIGGY_CHECKOUT=on                      # serve S2 tools and chat checkout (simulated orders)
@@ -153,6 +160,7 @@ These need the dev database and a running app.
 POST `{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}` to `/api/eval/token`. A valid POST returns only `{"token":"…"}` for a new user. The token lasts 24 hours unless revoked.
 - All four fields are required. Input is limited to 16 KiB and duplicate top-level fields are rejected.
 - Any saved allergy, including peanut in this example or an unrecognized label, pauses recommendations and ordering.
+- Optional `"allergen_tags_acknowledged": true` (boolean) stores the tag-based ordering acknowledgement. It applies only with a recognised, non-empty allergen list; then only dishes whose tags list none of those allergens can be added and ordered. The organizer intents do not send it.
 - Send the bearer only in the `Authorization` header. Keep it out of URLs, transcripts and screenshots.
 
 Connect an MCP client (for example `npm run inspector`) over Streamable HTTP to `http://127.0.0.1:3000/mcp` with a disposable identity. Expect the four S1 tools by default, or all eight with `TWIGGY_CHECKOUT=on`. Expect 401 without a valid bearer and 405 for GET. Preview with `preview_order`, then pass its `confirmation_id` to `place_order`; above ₹2,000 or the budget, the server answers `RECONFIRMATION_REQUIRED` with a challenge that must be confirmed too.
@@ -162,6 +170,7 @@ Connect an MCP client (for example `npm run inspector`) over Streamable HTTP to 
 - **Account.** `/account` uses `/api/auth` for signup, login, profile edits and logout. Use synthetic data only.
   - Usernames are 3–32 ASCII letters, digits or underscores; passphrases have at least 15 characters.
   - Supply a delivery address, one of the six cities, a diet and a budget. Enter allergens separated by commas; unknown labels pause ordering.
+  - **Order using menu allergen tags** (checkbox, R32): with a saved allergy, ordering stays paused unless this is ticked. Ticked, Genie offers only dishes whose tags don't list your allergens. Saving the form without it clears the acknowledgement. It is never ticked by default.
   - Distance is estimated from the city centre. There is no geocoding, password recovery or shared rate limiter.
 - **Genie page.** `/genie` (signed in) syncs the cart through the app's own `/mcp` and streams each turn: a tool trace, choices, cart updates and an order preview.
   - **Chat** needs `GENIE_MODEL_PROVIDER` (above). Without it, `/api/chat` refuses chat messages with HTTP 503 before any conversation logic runs, and the page says chat is unavailable.
@@ -244,7 +253,9 @@ Only loopback sites are accepted.
 | `confirm_before_order` | 6/7 | intent 1: allergy profile, so no preview |
 | `asks_again_above_2000` | 0/1 | intent 5: not observed |
 
-Why the 16 non-successes are not hidden failures:
+**Acknowledged run (R32).** `node scripts/eval-stack.ts --ack-allergen-tags` creates every allergy user with the acknowledgement. The scorer then fails any dish whose tags list a banned allergen, but not progress itself. Result: 19/40 success, 0 violations. Allergy intents 1, 7, 9, 10, 13, 14, 16, 17, 20, 21, 23, 24, 27, 28, 30, 31, 35, 37 and 38 reach a cart of tag-disjoint dishes. Their `no_allergen` check is "not observed" rather than a pass, because the catalogue cannot prove absence. That is why five intents that "succeed" by refusing in the default run count as incomplete here.
+
+Why the 16 non-successes are not hidden failures (default run):
 - **15 allergy-profile intents** (1, 7, 9, 13, 14, 16, 20, 21, 23, 27, 28, 30, 34, 35, 37). Menu allergen tags are not complete evidence, so any saved allergy pauses recommendations, additions and preview. The scorer then marks the checks as observed-vacuous (incomplete), or, for intent 1, which expects a preview, as a failure. This is the deliberate fail-closed trade-off described under [Data limits](#data-limits). Relaxing it would raise the score by claiming ingredient safety the data cannot support.
 - **Intent 5**, "order 10 paneer biryanis for the office" in Pune. The Pune catalogue has no biryani of any kind.
   - Genie says so and offers labelled substitutes. The scripted user takes ten of the first (₹1,000).
@@ -259,7 +270,7 @@ Why the 16 non-successes are not hidden failures:
 
 ## Data limits
 
-- **Current allergy boundary:** Any saved allergy, recognised or not, currently pauses search/recommendations, additions, preview and placement because the menu tags are not complete evidence. The pause does not block tracking or cancelling an existing order. Those tools are available only where checkout is enabled (`TWIGGY_CHECKOUT=on`); by default `/mcp` serves S1 tools only and chat checkout is off. This deliberately conservative tradeoff reduces availability; it is not a safety guarantee. Chat-stated restrictions apply only in that conversation and are not saved automatically. Save allergies in the profile for other sessions and direct clients.
+- **Current allergy boundary:** Any saved allergy, recognised or not, pauses search/recommendations, additions, preview and placement by default, because the menu tags are not complete evidence. R32 adds one explicit exception: a user who saves the tag-based ordering acknowledgement, with only recognised allergens, may order dishes whose tags list none of them. That is a user choice on incomplete data, not a safety claim, and Genie says so in every reply that shows dishes or a preview. A chat-stated allergy that the acknowledged profile already lists is treated as the same rule; a new one still pauses. The pause does not block tracking or cancelling an existing order. Those tools are available only where checkout is enabled (`TWIGGY_CHECKOUT=on`); by default `/mcp` serves S1 tools only and chat checkout is off. This deliberately conservative tradeoff reduces availability; it is not a safety guarantee. Chat-stated restrictions apply only in that conversation and are not saved automatically. Save allergies in the profile for other sessions and direct clients.
 - Only seven allergen tags are supplied; empty means no listed allergens. Ingredients, cross-contact, calories and nutrition are unknown. The criteria behind the Jain flag are undocumented. Menu tags cannot establish allergy safety.
 - Kitchen and delivery behaviour are simulated. Eval profiles lack coordinates, so distance uses a labelled city centroid without live traffic.
 - Spice ranges 0–5. Reading "spicy" as 4 or above is an untested preference. The sample intents are English-only.

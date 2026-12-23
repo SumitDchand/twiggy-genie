@@ -17,7 +17,7 @@ for (const phrase of ['I am allergic to fish','I carry an EpiPen','I am allergic
       assert.doesNotMatch(reply(events),/\b(?:safe|guaranteed|detected|fish|epipen)\b/i)
       const cart=events.find(e=>e.type==='cart')?.cart
       assert.ok(cart?.blocked && cart.restrictions.chat.unverified)
-      assert.deepEqual(cart.restrictions.saved,{diet:'veg',allergens:[],unknown:false})
+      assert.deepEqual(cart.restrictions.saved,{diet:'veg',allergens:[],unknown:false,acknowledged:false})
     }
     assert.equal(f.state.limits.hold,true)
     assert.deepEqual([...f.state.limits.allergens],phrase.includes('peanuts')?['peanut']:[])

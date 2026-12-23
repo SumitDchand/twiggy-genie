@@ -5,7 +5,8 @@ export type Line = {dish_id:string,name:string,quantity:number,unit_price:number
 export type Cart = {
   version:number,items:Line[],total:number,blocked:boolean,budget:number,
   restrictions:{
-    saved:{diet:Diet,allergens:Allergen[],unknown:boolean},
+    // acknowledged (R32): the user saved tag-based ordering for these allergens; dishes whose tags list one stay blocked.
+    saved:{diet:Diet,allergens:Allergen[],unknown:boolean,acknowledged:boolean},
     chat:{diets:Diet[],allergens:Allergen[],unverified:boolean,cap:number|null,clarifyFood?:string,etaMinutes?:number},
     blockedItems:string[],
   },

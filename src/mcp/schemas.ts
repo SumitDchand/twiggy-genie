@@ -49,7 +49,7 @@ const idText = { minLength: 1, maxLength: 100, pattern: "^\\s*[A-Za-z0-9_-]+\\s*
 
 const blockReason = obj({ code: en(BLOCK_REASON_CODES), message: str(), matched: arr(str()) }, ["matched"]);
 
-const activeRestrictions = obj({ diet: en(DIETS), allergens: arr(en(ALLERGENS)), unrecognized_allergens: arr(str()) });
+const activeRestrictions = obj({ diet: en(DIETS), allergens: arr(en(ALLERGENS)), unrecognized_allergens: arr(str()), allergen_tags_acknowledged: { type: "boolean", const: true } }, ["allergen_tags_acknowledged"]);
 
 const dishView = obj({
   id: str(), name: str(), veg_type: en(VEG_TYPES), jain_friendly: bool,

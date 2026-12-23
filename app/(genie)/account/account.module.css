@@ -33,3 +33,7 @@
 .pair { display:grid; grid-template-columns:1fr 1fr; gap:.8rem; }
 @media(max-width:46rem) { .page section { grid-template-columns:1fr; gap:1rem; } .intro aside { margin:1rem 0; } }
 @media(max-width:25rem) { .pair { grid-template-columns:1fr; } }
+/* R32: tag-based ordering acknowledgement */
+.panel label.check { display:flex; align-items:flex-start; gap:.6rem; font-weight:400; line-height:1.45; }
+.panel label.check input { width:1.1rem; height:1.1rem; margin-top:.15rem; flex:none; accent-color:#0f5132; }
+.panel label.check strong { display:block; font-weight:600; }

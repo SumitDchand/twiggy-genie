@@ -61,8 +61,11 @@ async function profileFields(fields:Record<string,string>,catalog:Catalog) {
   if (!address || address.length>180 || control.test(fields.address) ||
       typeof fields.allergens!=='string' || fields.allergens.length>512 || control.test(fields.allergens)) return null
   const {city,diet,budget}=fields
+  // R32: the optional allergenAck form field ("yes") is the explicit tag-based ordering acknowledgement.
+  if (fields.allergenAck!==undefined && fields.allergenAck!=='yes') return null
   const parsed=normalizeProfileInput({city,diet,budget,
-    allergens:fields.allergens.trim() ? fields.allergens.split(',') : []},{strict:true})
+    allergens:fields.allergens.trim() ? fields.allergens.split(',') : [],
+    ...(fields.allergenAck==='yes'?{allergen_tags_acknowledged:true}:{})},{strict:true})
   if (!parsed.ok) return null
   const {served,...preferences}=parsed.value
   // Saved labels must fit again when the editor formats them with comma-space separators.
@@ -75,7 +78,8 @@ async function profileFields(fields:Record<string,string>,catalog:Catalog) {
 const editKey=(hash:string,user:UserContext)=>digest('edit/'+hash+'/'+user.profileVersion)
 function view(user:UserContext,hash:string) {
   const {city,diet,budget,allergens,unrecognizedAllergens:unsupported}=user
-  return {profile:{city,diet,budget,address:user.address?.label,allergens:[...allergens,...unsupported]},
+  return {profile:{city,diet,budget,address:user.address?.label,allergens:[...allergens,...unsupported],
+    allergenAck:user.allergenTagsAcknowledged===true},
     unsupported,editKey:editKey(hash,user)}
 }
 
@@ -100,7 +104,9 @@ export function createAccountHandler(store:AccountStore,catalog:Catalog,clock:Cl
       const fields=req.method==='POST'?await parseForm(req).catch(()=>null):null
       const action=req.method==='GET'?'current':fields?.action
       const profileKeys=['address','city','diet','budget','allergens']
-      const exact=(keys:string[])=>fields && Object.keys(fields).length===keys.length+1 &&
+      // allergenAck (R32) is the one optional profile field: present only when the box is ticked.
+      const exact=(keys:string[])=>fields && Object.keys(fields).length===keys.length+1+
+        (keys.includes('allergens')&&Object.hasOwn(fields,'allergenAck')?1:0) &&
         keys.every(k=>Object.hasOwn(fields,k))
       if (action==='logout' && exact([])) {
         if (tokens.length>1) return error(400,'AMBIGUOUS_SESSION')

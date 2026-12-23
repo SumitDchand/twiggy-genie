@@ -169,6 +169,12 @@ export interface UserContext {
   budget: number;          // integer rupees ≥ 0
   /** null only when the city is not served (no coordinates are invented). */
   address: DeliveryAddress | null;
+  /**
+   * R32: the user explicitly accepted that menu allergen tags can be incomplete and do not cover kitchen
+   * cross-contact, and chose to order dishes whose tags list none of their allergens. Honoured only with a
+   * non-empty recognised allergen list and no unrecognised labels (see allergenTagsAcknowledged()).
+   */
+  allergenTagsAcknowledged?: boolean;
 }
 
 export interface AuthResolver {
@@ -388,6 +394,8 @@ export interface ActiveRestrictions {
   diet: Diet;
   allergens: Allergen[];
   unrecognized_allergens: string[];
+  /** R32: present (true) only while the acknowledgement applies (allergenTagsAcknowledged()). */
+  allergen_tags_acknowledged?: true;
 }
 
 /** A dish as returned by search/menu. Every field is derived from seed + profile. */

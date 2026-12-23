@@ -36,7 +36,7 @@ export interface ToolResult {
 }
 
 const RESTRICTIONS_NOTE =
-  "The server applies the saved diet and allergies. Any saved allergy prevents recommendations and ordering because menu tags cannot verify ingredient completeness or cross-contact. " +
+  "The server applies the saved diet and allergies. A saved allergy prevents recommendations and ordering because menu tags cannot verify ingredient completeness or cross-contact, unless the user saved an acknowledgement of that limit (active_restrictions.allergen_tags_acknowledged); then only dishes whose tags list none of their allergens are allowed. Never describe such a dish as safe or allergen-free. " +
   "Blocked menu dishes have allowed:false and blocked_reasons. Other clients’ chat restrictions are unavailable.";
 
 export const TOOL_DEFS: readonly ToolDef[] = [
@@ -68,7 +68,7 @@ export const TOOL_DEFS: readonly ToolDef[] = [
     description:
       'mode "add" (default) increases a dish\'s quantity; mode "set" sets it, and quantity 0 removes the line. ' +
       "Supply expected_version from the reviewed cart for every set or removal. Optional for add. " +
-      "Removal remains available with restrictions. Any saved allergy blocks positive edits. The server rejects dishes that conflict with the user's diet, closed restaurants, " +
+      "Removal remains available with restrictions. A saved allergy blocks positive edits unless the user acknowledged tag-based ordering. The server rejects dishes that conflict with the user's diet, closed restaurants, " +
       "other restaurants and lines above 50, and leaves the cart unchanged. Prices come from the catalog. Returns the updated cart. " +
       "On CART_CONFLICT, show error.current_cart or refresh view_cart and ask for a new instruction. Never retry automatically.",
     inputSchema: INPUT_SCHEMAS.add_to_cart,

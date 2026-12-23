@@ -116,7 +116,7 @@ test('pages render the notices from these helpers; session wiring is untouched',
   assert.match(genie, /\{notices\.lines\.map\(/)
   assert.doesNotMatch(genie, /I couldn’t verify a restriction|You can still remove items/, 'no hard-coded capability wording left')
   assert.match(genie, /caps=\{\{chat:!!ready\?\.model,checkout:!!ready\?\.model&&!!ready\.checkout\}\}/)
-  assert.match(account, /\{accountAllergyNotice\(saved\.profile\.allergens,saved\.unsupported\) && <p role="alert">/)
+  assert.match(account, /\{accountAllergyNotice\(saved\.profile\.allergens,saved\.unsupported,saved\.profile\.allergenAck\) &&\s*<p role=\{saved\.profile\.allergenAck\?'note':'alert'\}>/)
   assert.match(genie, /accountChange=useEffectEvent\(\(kind:Notice\)=>\{\s*guard\.change\(\)\s*setBusy\(false\)/)
   assert.equal(account.split('announceAccountChange(').length - 1, 1)
   assert.match(genie, /\{ready\?\.model&&'Depending on server configuration, chat messages may be sent to an external AI model provider; don’t include personal or health details\./,

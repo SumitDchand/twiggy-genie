@@ -5,7 +5,7 @@ import {useEffect,useEffectEvent,useRef,useState,type FormEvent} from 'react'
 import type {Cart} from '../../../src/agent/contract.ts'
 import {presentation,type Availability} from '../../../src/agent/availability.ts'
 import {accountChanged,begin,checkLines,DEADLINE,empty,profileChanged,receive,request,SESSION_CHANNEL,sessionGuard,settle,WARNINGS,type Shown} from './view.ts'
-import {allergyPause,chatNotices,hasChatRestrictions,type Caps} from '../allergyNotice.ts'
+import {allergyPause,chatNotices,hasChatRestrictions,tagNotice,type Caps} from '../allergyNotice.ts'
 import {noticeKind,type Notice} from '../session.ts'
 import type {TrackFrame} from '../../../src/agent/tracking.ts'
 import s from './genie.module.css'
@@ -66,6 +66,7 @@ function Restrictions({cart,caps}:{cart:Cart,caps:Caps}) {
     <strong>Delivery profile</strong>
     <div>{labels[saved.diet]}{saved.allergens.length>0 && ' · Avoid '+tags(saved.allergens)}</div>
     {saved.unknown && <p className={s.warning}>A saved restriction cannot be checked. <Link href="/account">Review profile</Link></p>}
+    {tagNotice(cart) && <p role="note" className={s.note}>{tagNotice(cart)}</p>}
     {hasChatRestrictions(cart) && <>
       <strong>In this chat</strong>
       {chat.diets.length>0 && <div>{chat.diets.map(d=>labels[d]).join(' · ')}</div>}
@@ -225,7 +226,7 @@ export default function Genie() {
         </>}
         {ready?.model&&ready.checkout&&<section className={s.limits} aria-label="Order suggestions">
           <strong>Order history for suggestions · {ready.useHistory?'On':'Off'}</strong>
-          <p>When on, Genie remembers up to five new orders in this chat. Turning it off clears this list and keeps your orders and restrictions.</p>
+          <p>When on, Genie remembers up to five new orders, also in later sessions. Turning it off clears this list and keeps your orders and restrictions. Likes, dislikes and spice level are remembered too; say “reset tastes” to clear them.</p>
           <button type="button" className={s.link} disabled={busy} onClick={()=>void send(ready.useHistory?'stop using order history':'use order history')}>
             {ready.useHistory?'Turn off and clear list':'Use order history'}</button>
         </section>}

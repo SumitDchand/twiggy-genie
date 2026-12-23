@@ -10,6 +10,19 @@ export type Limits = {
   foodQuery?:string
   // Separate from an allergy hold. A unit reply can resolve only this number.
   amount?:string
+  // R32: chat-stated allergens that the saved, acknowledged profile already lists. They are enforced by the
+  // profile's tag rule; if the profile stops listing one, it moves back to allergens (see coverAllergens).
+  covered?:Allergen[]
+}
+
+/** R32: move chat allergens covered by an acknowledged saved list out of the pausing set, and back when the
+ *  saved list no longer covers them. Nothing is ever dropped: each allergen is in exactly one of the two. */
+export function coverAllergens(l:Limits,saved:{allergens:readonly Allergen[],acknowledged:boolean}) {
+  const covered=new Set(l.covered??[])
+  for (const a of [...covered]) if (!saved.acknowledged || !saved.allergens.includes(a)) { covered.delete(a); l.allergens.add(a) }
+  if (saved.acknowledged) for (const a of [...l.allergens]) if (saved.allergens.includes(a)) { l.allergens.delete(a); covered.add(a) }
+  if (covered.size) l.covered=[...covered]
+  else delete l.covered
 }
 export const limits=():Limits=>({allergens:new Set(),diets:new Set(),hold:false})
 
@@ -224,6 +237,11 @@ export function lines(items:Line[]):Line[] {
     return {dish_id,name,quantity,unit_price,line_total}
   })
 }
+/** Whether an allergy pauses recommendations and ordering: an unrecognised saved label, a saved allergy without the
+ *  R32 tag-based ordering acknowledgement, or any allergy stated only in this chat (not saved, so not acknowledged). */
+export function pausesForAllergy(saved:{unknown:boolean,allergens:readonly unknown[],acknowledged:boolean},l:Limits) {
+  return saved.unknown || (saved.allergens.length>0 && !saved.acknowledged) || l.allergens.size>0
+}
 export function cartData(raw:CartView,l:Limits):Cart {
   const items=lines(raw.items)
   const profile=raw.active_restrictions
@@ -232,11 +250,15 @@ export function cartData(raw:CartView,l:Limits):Cart {
   if (!nonnegative(raw.version)||!nonnegative(raw.total)||!nonnegative(raw.budget)||
     items.reduce((s,i)=>s+i.line_total,0)!==raw.total || typeof raw.checkout_blocked!=='boolean') throw Error()
   const unknown=profile.unrecognized_allergens.length>0
-  const allergy=unknown||profile.allergens.length>0||l.allergens.size>0
-  const blockedItems=raw.items.filter(i=>allergy||i.allowed!==true||restrictedLine(i,l)).map(i=>i.dish_id)
+  if (profile.allergen_tags_acknowledged!==undefined && profile.allergen_tags_acknowledged!==true) throw Error()
+  // R32: honoured only when the server reports it for a recognised, non-empty list with nothing unrecognised.
+  const acknowledged=profile.allergen_tags_acknowledged===true && profile.allergens.length>0 && !unknown
+  const allergy=pausesForAllergy({unknown,allergens:profile.allergens,acknowledged},l)
+  const blockedItems=raw.items.filter(i=>allergy||i.allowed!==true||restrictedLine(i,l)||
+    (acknowledged&&(!Array.isArray(i.allergens)||i.allergens.some(a=>profile.allergens.includes(a))))).map(i=>i.dish_id)
   return {items,version:raw.version,total:raw.total,budget:raw.budget,
     restrictions:{
-      saved:{diet:profile.diet,allergens:[...profile.allergens],unknown},
+      saved:{diet:profile.diet,allergens:[...profile.allergens],unknown,acknowledged},
       chat:{diets:[...l.diets],allergens:[...l.allergens],unverified:l.hold||l.allergens.size>0,cap:l.cap??null,
         ...(l.foodQuery?{clarifyFood:l.foodQuery}:{}),
         ...(l.etaMinutes!==undefined?{etaMinutes:l.etaMinutes}:{})},

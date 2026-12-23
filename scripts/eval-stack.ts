@@ -1,5 +1,7 @@
 // M6 end-to-end evaluation on the local stack (R29).
-//   node scripts/eval-stack.ts [--site http://127.0.0.1:3291] [--ids 1,2,3 | --limit N] [--json]
+//   node scripts/eval-stack.ts [--site http://127.0.0.1:3291] [--ids 1,2,3 | --limit N] [--json] [--ack-allergen-tags]
+//   --ack-allergen-tags (R32): each synthetic user with allergies is created with the tag-based ordering
+//   acknowledgement, as if they had ticked it. Report such runs separately from the default (paused) policy.
 // Each intent: POST /api/eval/token (fresh synthetic user with the intent's profile) → the real Genie controller
 // (src/agent/genie.ts) driven by the local rule-based planner (src/agent/planner.ts, not an LLM) → the app's real
 // /mcp endpoint over HTTP with that bearer → PostgreSQL. Orders are simulated rows in whatever database the app
@@ -14,7 +16,7 @@ import {loadIntents} from '../src/eval/intents.ts'
 import {loadCatalog, type TurnEvent} from '../src/eval/score.ts'
 import {execute, plan, summarize, type Transport} from '../src/eval/runner.ts'
 
-const a = parseArgs({args:process.argv.slice(2), options:{site:{type:'string'}, ids:{type:'string'}, limit:{type:'string'}, json:{type:'boolean'}}}).values
+const a = parseArgs({args:process.argv.slice(2), options:{site:{type:'string'}, ids:{type:'string'}, limit:{type:'string'}, json:{type:'boolean'}, 'ack-allergen-tags':{type:'boolean'}}}).values
 const site = new URL(a.site ?? 'http://127.0.0.1:3291').origin
 if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(site)) { console.error('Loopback sites only.'); process.exit(2) }
 
@@ -36,12 +38,13 @@ function script(i:{id:number, text:string, expect:Record<string, unknown>}):stri
 
 type Session = {state:ReturnType<typeof newConversation>, token:string}
 const transport:Transport = {
-  name:'local-stack (loopback app + PostgreSQL + local rule planner)',
+  name:'local-stack (loopback app + PostgreSQL + local rule planner)'+(a['ack-allergen-tags']?' · allergy users acknowledged tag-based ordering':''),
   // Labelled synthetic: synthetic users, simulated orders, no external model. The runner then permits the
   // preview-gated "yes" turn. It is still the real controller, MCP endpoint and database.
   synthetic:true,
+  allergenTagsAcknowledged:!!a['ack-allergen-tags'],
   async open(profile, signal) {
-    const r = await fetch(site + '/api/eval/token', {method:'POST', signal, headers:{'content-type':'application/json'}, body:JSON.stringify(profile)})
+    const r = await fetch(site + '/api/eval/token', {method:'POST', signal, headers:{'content-type':'application/json'}, body:JSON.stringify(a['ack-allergen-tags'] ? {...profile, allergen_tags_acknowledged:true} : profile)})
     if (r.status !== 200) throw Error('token ' + r.status)
     const {token} = await r.json() as {token:string}
     return {state:newConversation(), token} satisfies Session

@@ -8,8 +8,18 @@ export type Caps = {chat:boolean, checkout:boolean}
 
 export const ALLERGY_PAUSE = {
   reason:'Ordering is paused because an allergy is set. Menu allergen tags may be incomplete and cannot confirm every ingredient or kitchen cross-contact, so Genie won’t suggest, add or order dishes while it applies.',
-  saved:'Ordering is paused while an allergy is saved. Menu allergen tags may be incomplete and cannot confirm every ingredient or kitchen cross-contact, so Genie won’t suggest, add or order dishes. Keep every allergy you need saved.',
+  saved:'Ordering is paused while an allergy is saved. Menu allergen tags may be incomplete and cannot confirm every ingredient or kitchen cross-contact, so Genie won’t suggest, add or order dishes. Keep every allergy you need saved. To order anyway, tick “Order using menu allergen tags” below.',
+  // R32: shown after the user saved the acknowledgement.
+  acknowledged:'Tag-based ordering is on. Genie offers only dishes whose menu tags list none of your allergens. Tags can be incomplete and don’t cover kitchen cross-contact, so check with the restaurant when it matters.',
 } as const
+
+/** R32: a one-line reminder on the Genie page while tag-based ordering is on. */
+export function tagNotice(cart:Cart|null):string|null {
+  const saved = cart?.restrictions.saved
+  return saved?.acknowledged && saved.allergens.length
+    ? 'Showing only dishes whose menu tags don’t list '+saved.allergens.join(', ')+'. Tags can be incomplete and don’t cover kitchen cross-contact.'
+    : null
+}
 
 export const CHAT_NOTICE = {
   readOnly:'Your cart is read-only here.',
@@ -22,9 +32,11 @@ export const CHAT_NOTICE = {
 
 const actions = (caps:Caps) => !caps.chat ? CHAT_NOTICE.readOnly : caps.checkout ? CHAT_NOTICE.removeOrTrack : CHAT_NOTICE.remove
 
-/** True only when the server marked the cart blocked and a recognised saved or chat allergen is active. */
+/** True only when the server marked the cart blocked and a recognised chat allergen, or a saved allergen without
+ *  the R32 tag-based ordering acknowledgement, is active. */
 export const allergyActive = (cart:Cart|null) =>
-  !!cart?.blocked && (cart.restrictions.saved.allergens.length > 0 || cart.restrictions.chat.allergens.length > 0)
+  !!cart?.blocked && ((cart.restrictions.saved.allergens.length > 0 && !cart.restrictions.saved.acknowledged) ||
+    cart.restrictions.chat.allergens.length > 0)
 
 /** Genie allergy note lines, or null. */
 export function allergyPause(cart:Cart|null, caps:Caps):string[]|null {
@@ -54,6 +66,7 @@ export function chatNotices(cart:Cart, caps:Caps):{clarify:string|null, lines:st
 }
 
 /** Account page notice for a saved recognised allergy (unrecognised labels keep their existing alert). */
-export function accountAllergyNotice(allergens:readonly string[], unsupported:readonly string[]):string|null {
-  return allergens.some(a => !unsupported.includes(a)) ? ALLERGY_PAUSE.saved : null
+export function accountAllergyNotice(allergens:readonly string[], unsupported:readonly string[], acknowledged = false):string|null {
+  if (!allergens.some(a => !unsupported.includes(a))) return null
+  return acknowledged && !unsupported.length ? ALLERGY_PAUSE.acknowledged : ALLERGY_PAUSE.saved
 }

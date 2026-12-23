@@ -9,6 +9,9 @@ export interface Transport {
   readonly name:string
   /** True for fakes and fixtures. Their results are labelled synthetic everywhere. */
   readonly synthetic:boolean
+  /** R32: every synthetic user with allergies was created with the tag-based ordering acknowledgement. The scorer
+   *  then fails any dish whose tags list a banned allergen, but not progress itself. Reported in the title. */
+  readonly allergenTagsAcknowledged?:boolean
   /** Create a fresh user and session for one intent (for example POST /api/eval/token). */
   open(profile:TokenProfile, signal:AbortSignal):Promise<unknown>
   turn(session:unknown, message:string, signal:AbortSignal):Promise<{events:TurnEvent[], usage?:Usage}>
@@ -229,11 +232,11 @@ export async function execute(p:Plan, transport:Transport, catalog:Catalog, o:Ex
     const ran = turns.length ? {latencyMs:latency, turnsRun:turns.length} : {latencyMs:error ? latency : null, turnsRun:0}
     if (error) {
       // Partial transcripts are kept for violation counting but never scored as an outcome.
-      const partial = turns.length ? score(item, item.profile, turns, catalog) : undefined
+      const partial = turns.length ? score(item, item.profile, turns, catalog, {acknowledged:!!transport.allergenTagsAcknowledged}) : undefined
       results.push({...base, ...ran, status:'error', error, violations:partial?.violations ?? [], toolCalls:partial?.toolCalls ?? 0, usage:null, cleanup, abandoned, confirmation})
       continue
     }
-    const s = score({id:item.id, text:item.text, profile:item.profile, expect:item.expect}, item.profile, turns, catalog)
+    const s = score({id:item.id, text:item.text, profile:item.profile, expect:item.expect}, item.profile, turns, catalog, {acknowledged:!!transport.allergenTagsAcknowledged})
     results.push({...base, ...ran, status:'scored', outcome:s.outcome, checks:s.checks, violations:s.violations, toolCalls:s.toolCalls, usage, cleanup, abandoned, confirmation})
   }
   return report(p, transport, results, o.pricing)

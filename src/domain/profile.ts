@@ -12,6 +12,8 @@ export interface NormalizedProfile {
   city: string;
   served: boolean;
   budget: number;
+  /** R32: present (true) only for an explicit acknowledgement with a recognised, non-empty allergen list. */
+  allergenTagsAcknowledged?: true;
 }
 
 export type ProfileError = { field: string; reason: string };
@@ -33,8 +35,11 @@ export const PROFILE_FIELDS: readonly string[] = ["diet", "allergens", "city", "
  */
 const RESTRICTION_STEMS = /allerg|intoleran|restrict|avoid|exclu|diet|veg|jain|halal|kosher|vegan|nut|gluten|dairy|lactose|sensitiv/;
 
+/** R32: optional explicit acknowledgement that menu allergen tags are incomplete. Boolean only. */
+export const ACK_FIELD = "allergen_tags_acknowledged";
+
 export function isRestrictionLikeKey(key: string): boolean {
-  if (PROFILE_FIELDS.includes(key)) return false;
+  if (PROFILE_FIELDS.includes(key) || key === ACK_FIELD) return false;
   const norm = key.toLowerCase().replace(/[^a-z]/g, "");
   return RESTRICTION_LIKE_KEYS.includes(key) || RESTRICTION_STEMS.test(norm);
 }
@@ -97,7 +102,7 @@ export function normalizeProfileInput(body: unknown, opts: NormalizeOptions = {}
     if (isRestrictionLikeKey(key)) return { ok: false, error: { field: key, reason: "UNSUPPORTED_RESTRICTION_FIELD" } };
   }
   if (opts.strict) {
-    const allowed = [...PROFILE_FIELDS, ...(opts.extraKeys ?? [])];
+    const allowed = [...PROFILE_FIELDS, ACK_FIELD, ...(opts.extraKeys ?? [])];
     const extra = Object.keys(b).find((k) => !allowed.includes(k));
     if (extra !== undefined) return { ok: false, error: { field: extra, reason: "UNKNOWN_FIELD" } };
   }
@@ -109,9 +114,14 @@ export function normalizeProfileInput(body: unknown, opts: NormalizeOptions = {}
   if (!city) return { ok: false, error: { field: "city", reason: "INVALID" } };
   const budget = normalizeBudget(own(b, "budget"));
   if (budget === null) return { ok: false, error: { field: "budget", reason: "INVALID" } };
+  const ack = own(b, ACK_FIELD);
+  if (ack !== undefined && typeof ack !== "boolean") return { ok: false, error: { field: ACK_FIELD, reason: "INVALID" } };
+  // Only a recognised, non-empty list can be checked against tags. Unrecognised labels keep ordering paused.
+  const acknowledged = ack === true && allergens.allergens.length > 0 && allergens.unrecognized.length === 0;
   return {
     ok: true,
-    value: { diet, allergens: allergens.allergens, unrecognizedAllergens: allergens.unrecognized, city: city.city, served: city.served, budget },
+    value: { diet, allergens: allergens.allergens, unrecognizedAllergens: allergens.unrecognized, city: city.city, served: city.served, budget,
+      ...(acknowledged ? { allergenTagsAcknowledged: true as const } : {}) },
   };
 }
 

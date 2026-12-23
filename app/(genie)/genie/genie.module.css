@@ -81,6 +81,7 @@
 .limits strong {display:block;margin-top:.8rem}
 .limits p {margin:.4rem 0}
 .warning {color:var(--warn);font-weight:600}
+.note {color:var(--muted, #5c5f58);font-size:.88rem;line-height:1.45}
 p.warning,div.warning {background:var(--warn-soft);border:1px solid #fed7c3;border-radius:10px;padding:.55rem .75rem}
 .empty {color:var(--muted);text-align:center;padding:1.2rem 0}
 @media(max-width:52rem){

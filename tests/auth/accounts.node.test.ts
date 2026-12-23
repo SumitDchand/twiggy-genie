@@ -56,7 +56,7 @@ test('Web signup, canonical profile, login, changed restrictions, stale form, lo
   assert.ok(!JSON.stringify([...accounts.values()]).includes(identity.password))
   assert.ok(!JSON.stringify([...sessions.values()]).includes(cookie.split('=')[1]))
   const body = await created.json()
-  assert.deepEqual(body.profile,{...profile,city:'Bengaluru',allergens:['peanut','sesame'],budget:500})
+  assert.deepEqual(body.profile,{...profile,city:'Bengaluru',allergens:['peanut','sesame'],budget:500,allergenAck:false})
   assert.deepEqual(body.unsupported,['sesame'])
   assert.deepEqual(Object.keys(body).sort(),['editKey','profile','unsupported'])
   assert.equal((await request(signup)).status,409)

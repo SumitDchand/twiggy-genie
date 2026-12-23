@@ -7,6 +7,11 @@ export function dietAllows(diet: UserContext["diet"], dish: Dish): boolean {
   return diet !== "jain" || dish.jain_friendly === true;
 }
 
+/** R32: tag-based ordering applies only to a recognised, non-empty allergen list with no unrecognised labels. */
+export function allergenTagsAcknowledged(user: UserContext): boolean {
+  return user.allergenTagsAcknowledged === true && user.allergens.length > 0 && user.unrecognizedAllergens.length === 0;
+}
+
 export function blockReasons(
   user: UserContext,
   dish: Dish,
@@ -34,9 +39,10 @@ export function blockReasons(
   const matched = user.allergens.filter((a) => dish.allergens.includes(a));
   if (matched.length > 0) {
     out.push({ code: "ALLERGEN_CONFLICT", message: `${dish.id} lists ${matched.join(", ")}`, matched });
-  } else if (user.allergens.length && !out.length) {
+  } else if (user.allergens.length && !out.length && !allergenTagsAcknowledged(user)) {
     // Preserve more specific denials above. Neither an empty nor a disjoint list
-    // establishes ingredient completeness or kitchen cross-contact controls.
+    // establishes ingredient completeness or kitchen cross-contact controls. R32: an explicit, saved
+    // acknowledgement of that limit allows a dish whose tags list none of the user's allergens.
     out.push({
       code: "UNSUPPORTED_ALLERGEN",
       message: "Ordering is unavailable with an allergy. Menu tags cannot verify all ingredients or kitchen cross-contact.",

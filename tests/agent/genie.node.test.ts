@@ -269,7 +269,7 @@ test('cart explains a conflicting line and chat cap while choices expose only ve
   const events=await f.send('under ₹900 avoid peanuts',menu)
   const cart=lastCart(events)
   assert.ok(cart?.blocked)
-  assert.deepEqual(cart.restrictions.saved,{diet:'veg',allergens:[],unknown:false})
+  assert.deepEqual(cart.restrictions.saved,{diet:'veg',allergens:[],unknown:false,acknowledged:false})
   assert.deepEqual(cart.restrictions.chat,{diets:[],allergens:['peanut'],unverified:true,cap:899})
   assert.deepEqual(cart.restrictions.blockedItems,['D0001'])
   const rows=events.find(e=>e.type==='choices')

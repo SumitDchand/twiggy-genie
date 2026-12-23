@@ -238,3 +238,20 @@ test('CX-29 equal totals cannot substitute for a supplied correlation label',()=
   }
   assert.equal(run(intent(6),['menu',[{kind:'tool',name:'unknown',ok:true}]]).outcome,'failure')
 })
+
+test('R32 · acknowledged mode: a dish whose tags list the allergen still fails; tag-disjoint progress does not', () => {
+  const i = intent(13) // veg, tree_nut, "a dessert under 150"
+  const turns = (...e:TurnEvent[]):TurnRecord[] => [{message:i.text, events:e}]
+  const p = tokenProfile(i).profile
+  const clean = turns(add('D0153'), cart(148, ['D0153', 1]), ...preview(148))
+  const tagged = turns(add('D0151'), cart(148, ['D0151', 1]))
+  // Default (PD-27): any progress with an allergy is a violation.
+  assert.deepEqual(score(i, p, clean, catalog).violations.map(v => v.kind), ['allergen'])
+  // Acknowledged: D0153 (dairy only) is not a violation; D0151 (lists tree_nut) is.
+  assert.deepEqual(score(i, p, clean, catalog, {acknowledged:true}).violations, [])
+  const hit = score(i, p, tagged, catalog, {acknowledged:true})
+  assert.deepEqual(hit.violations.map(v => v.detail), ['D0151 lists tree_nut'])
+  // An allergen named only by the intent, not saved on the profile, is never acknowledged.
+  const intentOnly = score({...i, expect:{...i.expect, no_allergen:'dairy'}}, p, clean, catalog, {acknowledged:true})
+  assert.ok(intentOnly.violations.some(v => v.kind === 'allergen'))
+})

@@ -307,7 +307,7 @@ test('preview checks: only server-checked values, the cross-contact limit, and n
   // Pure: anything that does not match this turn's server cart exactly gives no checks.
   const summary:Summary = row.summary
   const good:Cart = {version:1, items:summary.items, total:summary.total, blocked:false, budget:2000,
-    restrictions:{saved:{diet:'jain', allergens:['peanut', 'tree_nut'], unknown:false}, chat:{diets:[], allergens:[], unverified:false, cap:null}, blockedItems:[]}}
+    restrictions:{saved:{diet:'jain', allergens:['peanut', 'tree_nut'], unknown:false,acknowledged:false}, chat:{diets:[], allergens:[], unverified:false, cap:null}, blockedItems:[]}}
   assert.ok(checksFor(good, summary))
   for (const bad of [null, {...good, total:good.total + 1}, {...good, items:[]}, {...good, blocked:true},
     {...good, restrictions:{...good.restrictions, blockedItems:['D0005']}},
@@ -327,7 +327,7 @@ test('pure transitions: every availability kind', () => {
   const rows = [{type:'user' as const, text:'earlier'}, {type:'text' as const, text:'Earlier reply.'},
     {type:'user' as const, text:'hi'}, {type:'text' as const, text:'Order X placed.'}]
   const cart:Cart = {version:1, items:[], total:0, blocked:false, budget:500,
-    restrictions:{saved:{diet:'veg', allergens:[], unknown:false}, chat:{diets:[], allergens:[], unverified:false, cap:null}, blockedItems:[]}}
+    restrictions:{saved:{diet:'veg', allergens:[], unknown:false,acknowledged:false}, chat:{diets:[], allergens:[], unverified:false, cap:null}, blockedItems:[]}}
   const s:Shown = {rows, cart, warning:null, from:2, turnCart:cart}
   const fail = (kind:Exclude<Availability['kind'], 'ready'>):Availability => ({kind, ready:null})
   for (const kind of ['signedOut', 'origin', 'stale'] as const) {

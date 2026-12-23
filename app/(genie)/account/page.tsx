@@ -9,7 +9,7 @@ import {passwordStrength} from '../passwordStrength.ts'
 import styles from './account.module.css'
 
 type Snapshot = {
-  profile:{city:string,address:string,diet:string,allergens:string[],budget:number}
+  profile:{city:string,address:string,diet:string,allergens:string[],budget:number,allergenAck?:boolean}
   unsupported:string[]
   editKey:string
 }
@@ -76,7 +76,8 @@ export default function Account() {
         {saved && <aside>
           <strong>{saved.profile.city} · ₹{saved.profile.budget.toLocaleString('en-IN')}</strong>
           <p>Travel times use an estimated city centre. Your street address is saved for the order preview.</p>
-          {accountAllergyNotice(saved.profile.allergens,saved.unsupported) && <p role="alert">{accountAllergyNotice(saved.profile.allergens,saved.unsupported)}</p>}
+          {accountAllergyNotice(saved.profile.allergens,saved.unsupported,saved.profile.allergenAck) &&
+            <p role={saved.profile.allergenAck?'note':'alert'}>{accountAllergyNotice(saved.profile.allergens,saved.unsupported,saved.profile.allergenAck)}</p>}
           {saved.unsupported.length>0 && <p role="alert">Ordering paused. The menu cannot verify these restrictions — {saved.unsupported.join(', ')}. Keep any restrictions you need.</p>}
         </aside>}
       </div>
@@ -114,6 +115,9 @@ export default function Account() {
                 </div>
                 <label>Allergens<input name="allergens" maxLength={512} defaultValue={profile?.allergens.join(', ')} placeholder="Peanut, soy"/>
                   <small>Separate with commas. Leave blank only if none. We check menu tags and cannot verify kitchen cross-contact.</small></label>
+                <label className={styles.check}><input type="checkbox" name="allergenAck" value="yes" defaultChecked={profile?.allergenAck}/>
+                  <span><strong>Order using menu allergen tags</strong> Let Genie offer and order dishes whose menu tags don’t list my allergens.
+                    I understand tags can be incomplete and don’t cover kitchen cross-contact. Without this, ordering stays paused while an allergy is saved.</span></label>
                 <label>Default budget (₹)<input required type="number" name="budget" min="0" step="1" inputMode="numeric" defaultValue={profile?.budget}/></label>
               </>}
               <button>{busy?'Please wait…':mode==='update'?'Save changes':mode==='signup'?'Create account':'Log in'}</button>
