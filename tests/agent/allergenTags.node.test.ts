@@ -36,6 +36,7 @@ function world(extra:Partial<UserContext>={}) {
   const tools:Tools={checkout:true,async call(name,args){calls.push(name);return mcp(name,args)}}
   const model:GenieModel={async decide({message}){
     if (message.startsWith('show menu')) return {tool:'get_menu',restaurant_id:'R001'}
+    if (message==='lemon rice') return {tool:'search_restaurants',args:{query:'lemon rice'}}
     if (message==='checkout') return {tool:'preview_order'}
     return {tool:'view_cart'}
   }}
@@ -188,4 +189,12 @@ test('R32 · coverAllergens never drops an allergen: it moves back when the save
   coverAllergens(l,{allergens:['peanut'],acknowledged:true})
   coverAllergens(l,{allergens:[],acknowledged:true}) // allergy removed from the profile
   assert.deepEqual([...l.allergens].sort(),['peanut','soy'])
+})
+
+test('R32 · chat: a dish whose every version lists the allergen is explained as such, not as missing', async()=>{
+  const w=world({allergenTagsAcknowledged:true})
+  const r=await w.send('lemon rice')
+  assert.match(r.text,/“lemon rice” isn’t on any open menu near you that fits your diet and allergen tags, so I can’t order it\./)
+  assert.ok(r.choices.every(c=>!c.allergens.includes('peanut')))
+  assert.doesNotMatch(r.text,unsafe)
 })

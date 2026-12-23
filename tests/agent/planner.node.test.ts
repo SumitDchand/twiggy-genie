@@ -157,7 +157,25 @@ test('an unavailable dish gets labelled substitutes within hard limits; nothing 
   assert.equal(last.max_price, searches[0].max_price, 'price cap kept')
   assert.equal(last.veg_only, searches[0].veg_only, 'diet kept')
   const text = events.filter(e => e.type === 'text').map(e => (e as {text:string}).text).join(' ')
-  assert.match(text, /isn’t on any open menu near you, so I can’t order it\. These are different dishes that still meet your price, time and diet limits/)
+  assert.match(text, /isn’t on any open menu near you that fits your diet, so I can’t order it\. These are different dishes that still meet your price, time and diet limits/)
   assert.match(text, /“[a-z ]+” isn’t on any open menu/i, 'R31d: names the missing dish, letters only')
+  assert.equal(f.argsFor('add_to_cart').length, 0)
+})
+
+test('R32 · a dish that exists only above the price cap is named as such, not as missing from the menu', async () => {
+  const f = fixture()
+  const tools = {checkout:f.tools.checkout, async call(name:Parameters<typeof f.tools.call>[0], args:Record<string, unknown>) {
+    if (name === 'search_restaurants' && args.query !== undefined && args.max_price !== undefined)
+      return {isError:false, data:{active_restrictions:{diet:'veg', allergens:[], unrecognized_allergens:[]}, restaurants:[]}}
+    return f.tools.call(name, args)
+  }}
+  const events:Event[] = []
+  const say = (message:string) => turn(f.state, message, {model:createLocalPlanner(), tools, now:() => now,
+    signal:new AbortController().signal, emit:e => events.push(e), profileVersion:1})
+  await say('')
+  await say('veg biryani under 150')
+  const text = events.filter(e => e.type === 'text').map(e => (e as {text:string}).text).join(' ')
+  assert.match(text, /“[a-z ]+” is on the menu, but not within your price limit, so I can’t order it\./)
+  assert.doesNotMatch(text, /isn’t on any open menu/)
   assert.equal(f.argsFor('add_to_cart').length, 0)
 })

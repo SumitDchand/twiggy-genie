@@ -572,6 +572,12 @@ export async function turn(state:Conversation,input:string,opts:Options) {
         // R29: never dead-end on a dish the city does not serve. Offer clearly labelled substitutes that keep
         // every hard limit; nothing is added until the user picks one, and the request text is not echoed.
         if (!state.choices.length&&args.query!==undefined&&!suggesting) {
+          // R32: name the real reason. If a price or time limit applies, check once whether the dish exists without
+          // them (diet and allergen tags still apply), so "not on the menu" is never said about a dish that is.
+          const limitWords=[...(l.cap!==undefined||args.max_price!==undefined?['price']:[]),
+            ...(l.etaMinutes!==undefined||args.max_eta_minutes!==undefined?['delivery time']:[])]
+          const inMenu=limitWords.length>0&&(await read<SearchRestaurantsOutput>(p.tool,{query:args.query})).restaurants
+            .some(r=>r.is_open&&r.top_dishes.some(d=>allowed(d)))
           const broad={...args}
           delete broad.query
           for (const k of soft) delete broad[k]
@@ -579,7 +585,10 @@ export async function turn(state:Conversation,input:string,opts:Options) {
           if (sweet) show(await read<SearchRestaurantsOutput>(p.tool,{...broad,cuisine:'Desserts'}))
           const desserts=state.choices.length>0
           if (!desserts) show(await read<SearchRestaurantsOutput>(p.tool,broad))
-          const missing=asked(args.query)+' isn’t on any open menu near you, so I can’t order it.'
+          const fits=[...(cart.restrictions.saved.diet!=='nonveg'||l.diets.size?['diet']:[]),...(tagged?['allergen tags']:[])]
+          const missing=inMenu
+            ? asked(args.query)+' is on the menu, but not within your '+limitWords.join(' and ')+' limit'+(limitWords.length>1?'s':'')+', so I can’t order it.'
+            : asked(args.query)+' isn’t on any open menu near you'+(fits.length?' that fits your '+fits.join(' and '):'')+', so I can’t order it.'
           if (state.choices.length) {
             action=p.tool
             return say(missing+(desserts?' Here are desserts':' These are different dishes')+

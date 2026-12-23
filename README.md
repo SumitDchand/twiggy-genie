@@ -21,6 +21,21 @@ This is a **reviewable draft, not a release**. Read the status table before rely
 | Allergy ordering (M5) | Paused by default; **tag-based ordering after an explicit acknowledgement (R32)** | Any saved allergy pauses recommendations and ordering. On `/account`, the user can tick **Order using menu allergen tags**: Genie then offers and orders only dishes whose tags list none of their allergens, and every reply that shows dishes or a preview repeats that tags can be incomplete and don't cover cross-contact. Unrecognised labels and allergies stated only in chat still pause. Enforced in the domain layer, so `/mcp` clients get the same rule |
 | Intent evaluation (M6) | **Measured on a local stack with the rule planner: 24/40 success, 0 constraint violations** | See [Intent evaluation](#intent-evaluation-m6). Not a live-LLM or deployed measurement |
 
+## Test logins
+
+Live site: https://twiggy-genie-five-ruddy.vercel.app (sign in at `/account`, then open `/genie`).
+
+| Username | Password | Profile |
+|---|---|---|
+| `judge_veg` | `twiggy demo login veg 2026` | Bengaluru · vegetarian · no allergens · ₹1,500 budget |
+| `judge_peanut` | `twiggy demo login peanut 2026` | Bengaluru · vegetarian · peanut allergy with **Order using menu allergen tags** on · ₹1,500 budget |
+
+- Both are synthetic, shared demo accounts. Orders are simulated: nothing is cooked, delivered or charged.
+- Anyone with these details can edit the profile. If a profile looks different, restore it on `/account`.
+- To see the default allergy pause, untick **Order using menu allergen tags** on `judge_peanut` and save.
+- MCP clients use a bearer from `POST /api/eval/token` instead (see [Eval token and MCP client checks](#eval-token-and-mcp-client-checks)).
+- Try: "veg biryani under 300", "add the first one", "make it two", "checkout", then "yes". Also try "something mild for lunch", "cake under 300" (not on the menu) and "track my order".
+
 **Verified locally (R32, 24 Dec 2026):**
 - **Test environment:** a production build (`next build`), loopback only, against a disposable PostgreSQL 17 database with the seeded catalogue and all four schemas. Used synthetic users and simulated orders. Run with `TWIGGY_CHECKOUT=on` and `GENIE_MODEL_PROVIDER=local`.
 - **HTTP smoke: 35/35.** Covers:
@@ -32,11 +47,12 @@ This is a **reviewable draft, not a release**. Read the status table before rely
   - signup, login, profile and logout;
   - the web-chat order lifecycle: search → add → "make it two" → preview → "yes" places exactly one order → track → cancel only after "yes";
   - injection-style text places nothing.
-- **R32 probe: 16/16.** Covers:
+- **R32 probe: 17/17.** Covers:
   - signup with the allergy acknowledgement; search shows only dishes whose tags avoid peanut, and the reply restates the tag limit;
   - add → preview (with the tag reminder) → "yes" places one simulated order; no reply calls a dish safe or allergen-free;
   - without the acknowledgement the allergy still pauses and the reply explains how to turn it on; an unrecognised label keeps it paused;
-  - preferences: the order-history opt-in carries over to a new login, the opt-out does too, and another account does not inherit it.
+  - preferences: the order-history opt-in carries over to a new login, the opt-out does too, and another account does not inherit it;
+  - a dish that exists only above the price cap is described as "on the menu, but not within your price limit", not as missing.
 - **Not-on-menu probe (R31d): 6/6.** "cake under 300" and "burger please" get a reply that names the item, says it is not on any open menu, and offers alternatives, with no hold. "I carry an EpiPen" and "eggless cake" still pause ordering.
 - **R31 end-to-end probe: 25/25.** Covers:
   - Hinglish price cap ("300 ke andar");
@@ -47,7 +63,7 @@ This is a **reviewable draft, not a release**. Read the status table before rely
   - benign phrasing not held;
   - a saved allergy still pauses recommendations;
   - no reply calls a dish safe.
-- **Tests:** offline 608/608; Vitest 31/31 (PostgreSQL and SDK); PostgreSQL suites 33/33 (checkout 21, chat memory 9, preference memory 3). Typecheck and lint are clean.
+- **Tests:** offline 610/610; Vitest 31/31 (PostgreSQL and SDK); PostgreSQL suites 33/33 (checkout 21, chat memory 9, preference memory 3). Typecheck and lint are clean.
 - **M6 (rule planner): 24/40, 0 violations** with the default allergy pause, unchanged from R29. With `--ack-allergen-tags` (every allergy user acknowledged), 19 of the 27 allergy intents reach a cart with dishes whose tags avoid the allergen, again with 0 violations. Task success is 19/40, because the scorer marks those `no_allergen` checks "not observed": tags cannot prove an allergen is absent. See [Intent evaluation](#intent-evaluation-m6).
 
 **Production:** Vercel deploys from `main`. Neon has the S1, account, checkout and chat schemas, including `tg_chat_sessions` (applied 24 Dec over the direct connection). **`tg_preferences` (R32) is not applied to Neon yet**: until `src/db/preferences.sql` is applied, the live site keeps preferences for one session only. The code reads and writes that table on a best-effort basis, so its absence breaks nothing. Live checks after deploy are no-write only: pages, `/mcp` 401 without a bearer, foreign Origin 403. A signed-in walkthrough on the live site is left for the owner.
