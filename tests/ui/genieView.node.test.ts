@@ -394,3 +394,13 @@ test('account switch via the guard: events streamed after the change are not app
   assert.equal(await pending, null)
   assert.deepEqual(shown, empty, 'nothing from the earlier session, before or after the switch')
 })
+
+test('R31d · an empty choices event draws no empty card list; a non-empty one still does', () => {
+  const start = begin(empty, 'cake')
+  const blank = receive(start, {type:'choices', choices:[]})
+  assert.deepEqual(blank.rows, start.rows)
+  const one = {id:'D0001', restaurant:'R001', name:'Rasmalai', price:120, spice:0, veg:'veg', allergens:[], eta:30} as never
+  const shown = receive(blank, {type:'choices', choices:[one]})
+  assert.equal(shown.rows.length, start.rows.length + 1)
+  assert.equal(shown.rows.at(-1)?.type, 'choices')
+})

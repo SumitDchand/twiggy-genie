@@ -75,7 +75,7 @@ test('ordinary requests and a pending food clarification do not trigger an aller
   for (const phrase of ['show menu','I like rice','under 500','find me kottu under 500']) {
     const f=fixture()
     const events=await f.send(phrase,menu)
-    if (phrase.includes('kottu')) assert.match(reply(events),/food only/i)
+    if (phrase.includes('kottu')) assert.match(reply(events),/kottu.*No new dietary restriction/i) // R31c: searched directly
     for (const result of [events,await f.send('')])
       assert.doesNotMatch(reply(result),/only in this conversation|automatically saved|save.*allergies/i)
   }

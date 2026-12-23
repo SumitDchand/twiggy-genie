@@ -89,3 +89,25 @@ test('R31 · a one-click add still goes through preview and an explicit yes',asy
   assert.deepEqual(placed.filter(e=>e.type==='order'),[{type:'order',order_id:'TEST-1'}],'the page gets the id to open live tracking')
   assert.ok(add)
 })
+
+test('R31c · an unfamiliar dish in a plain request is searched with a disclosure, never held',async()=>{
+  for (const [text,query] of [['i want to order a cake under 300','cake'],['burger please','burger'],['can i get momos','momos'],
+    ['find chocolate cake','chocolate cake'],['cake for my party please','cake']] as const) {
+    const l=held(text)
+    assert.equal(l.hold,false,text)
+    const f=fixture()
+    const events=await f.send(text)
+    assert.deepEqual(f.argsFor('search_restaurants').map(a=>a.query),[query],text)
+    assert.match(answers(events),/No new dietary restriction was applied or saved/,text)
+    assert.deepEqual(f.inputs,[],'a direct dish search does not need the model')
+  }
+  assert.equal(held('i want to order a cake under 300').cap,299)
+})
+
+test('R31c · avoidance, health or long unfamiliar phrasing still holds',async()=>{
+  for (const text of ['eggless cake','sugar free cake please','cake without gluten','i need diabetic friendly cake',
+    'cake no nuts','a cake for my celiac son with extra frosting','i want pcos friendly food']) {
+    const l=held(text)
+    assert.ok(l.hold||l.allergens.size>0,text)
+  }
+})

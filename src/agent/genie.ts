@@ -36,10 +36,10 @@ const questions={
 class Refused extends Error {}
 class AllergyChanged extends Error {}
 const expired='That approval is no longer valid. Ask for a fresh preview.'
-const unavailable='Checkout is not connected yet. Your cart is still available.'
+const unavailable='Ordering isn’t switched on for this site yet, but your cart is saved and you can keep browsing.'
 const chatScope=' Restrictions you mention here apply only in this conversation and are not automatically saved. For other sessions, save any allergies in your delivery profile.'
 const foodQuestion='Is this just a dish search, or is there an ingredient to avoid? Reply “food only” to search without adding or saving a dietary restriction, or “avoid” followed by the ingredient.'
-const uncertain='I could not verify the result. Check your cart or order before trying again. Nothing was retried.'
+const uncertain='I couldn’t confirm whether that went through, so I didn’t retry it. Please check your cart or orders before trying again.'
 const ask='Reply yes to place this order, or no to stop.'
 const rupees=(n:number)=>'₹'+n.toLocaleString('en-IN')
 const stopWords=/^(no|stop|never mind|nevermind)[.!]?$/i
@@ -50,6 +50,10 @@ const reviewWords=/^preview all items[.!]?$/i
 const checkoutWords=/^(?:please,? )?(?:check ?out|place (?:the |my )?order)(?: please)?[.!]?$/i
 const reviewQuestion=/^preview all items\?$/i
 const swapUnavailable='Automatic swaps are unavailable. I didn’t edit your cart. Ask for the menu to make a separate choice.'
+// R31d: name what was asked for when it is not on any menu, and why nothing was ordered. Only a plain word phrase is
+// echoed (never model or restaurant text), and dessert-type requests fall back to desserts first.
+const asked=(q:unknown)=>typeof q==='string'&&/^[a-z][a-z ]{1,40}$/i.test(q.trim())?'“'+q.trim()+'”':'That dish'
+const dessertWords=/\b(?:cakes?|cheesecakes?|pastr(?:y|ies)|cupcakes?|ice ?creams?|sweets?|mithai|cookies?|donuts?|doughnuts?|muffins?|puddings?|kheer|halwa|desserts?|chocolates?)\b/i
 const unitQuestion=(amount:string)=>'For “'+amount+'”, did you mean hours, minutes or rupees? Reply with the unit.'
 
 // R31: a fresh conversation. Burns any pending approval and chat-only limits; the cart and saved profile stay.
@@ -124,7 +128,7 @@ export function rememberRestrictions(state:Conversation,message:string) {
 export async function turn(state:Conversation,input:string,opts:Options) {
   const {tools,model,emit,signal,now=Date.now}=opts
   const availableActions=!model?' Your cart is read-only here.':tools.checkout?' You can still remove items (say “remove the paneer one”), view your cart, track an existing order or say “start new chat”.':' You can still remove items (say “remove the paneer one”), view your cart or say “start new chat”.'
-  const allergyHold='Ordering and recommendations are paused. Menu tags cannot verify every ingredient or kitchen cross-contact for your allergy.'+availableActions
+  const allergyHold='Because of the allergy on your profile, I’ve paused recommendations and ordering: menu tags can’t confirm every ingredient or kitchen cross-contact.'+availableActions
   if (state.historyProfileVersion!==opts.profileVersion) {
     state.history=[]
     state.historyProfileVersion=opts.profileVersion
@@ -239,8 +243,8 @@ export async function turn(state:Conversation,input:string,opts:Options) {
     const scope=l.allergens.size>0 || chatHold ? chatScope : ''
     const allergyNotice=allergyHold+scope
     const hold=chatHold
-      ? 'Ordering is paused. I can’t check this requirement against the menu, so I have not applied it as a dietary filter.'+availableActions+scope
-      : 'Ordering is paused. I cannot verify this request against your restrictions.'+
+      ? 'I’ve paused ordering in this chat. I can’t check that requirement against the menu, so it’s not applied as a dietary filter, and I won’t guess.'+availableActions+scope
+      : 'I’ve paused ordering because I can’t check this request against your restrictions.'+
         (scope ? availableActions+scope : ' Review your delivery profile. You can still remove items.')
     if (!message) {
       if (allergy) return say(allergyNotice)
@@ -527,7 +531,6 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       clearChoices()
       state.listedQuantity=discoveryQuantity(message)
       if (p.tool==='search_restaurants') {
-        if (resolvedQuery) say('I’m using those words as a menu search. No new dietary restriction was applied or saved by this reply. Existing restrictions still apply.')
         const args={...p.args}
         if (l.cap!==undefined) args.max_price=Math.min(args.max_price??Infinity,l.cap)
         if (l.etaMinutes!==undefined) args.max_eta_minutes=Math.min(args.max_eta_minutes??Infinity,l.etaMinutes)
@@ -554,15 +557,25 @@ export async function turn(state:Conversation,input:string,opts:Options) {
           const broad={...args}
           delete broad.query
           for (const k of soft) delete broad[k]
-          show(await read<SearchRestaurantsOutput>(p.tool,broad))
+          const sweet=dessertWords.test(String(args.query))
+          if (sweet) show(await read<SearchRestaurantsOutput>(p.tool,{...broad,cuisine:'Desserts'}))
+          const desserts=state.choices.length>0
+          if (!desserts) show(await read<SearchRestaurantsOutput>(p.tool,broad))
+          const missing=asked(args.query)+' isn’t on any open menu near you, so I can’t order it.'
           if (state.choices.length) {
             action=p.tool
-            return say('I couldn’t find that dish at any open restaurant here. These are different dishes that still meet your price, time and diet limits. Would you like one of them, or something else?')
+            return say(missing+(desserts?' Here are desserts':' These are different dishes')+
+              ' that still meet your price, time and diet limits. Tap Add on one, or ask for something else.'+
+              (resolvedQuery?' No new dietary restriction was applied or saved by this reply.':''))
           }
+          action=p.tool
+          return say(missing+' Nothing else fits your current limits'+(l.cap!==undefined?' (up to '+rupees(l.cap)+')':'')+
+            ' either. Try a different dish'+(l.cap!==undefined?' or a higher budget':'')+'.')
         }
       } else choices((await menu(p.restaurant_id)).map(d=>({d,r:p.restaurant_id})))
       action=p.tool
-      if (!state.choices.length) return say('No matching dishes found. What else would you like to try?')
+      if (!state.choices.length) return say('No matching dishes found'+(l.cap!==undefined?' up to '+rupees(l.cap):'')+'. Try a different dish'+(l.cap!==undefined?' or a higher budget':'')+'.')
+      if (resolvedQuery) return say('Here is what matches '+asked(resolvedQuery)+'. No new dietary restriction was applied or saved by this reply. Which dish would you like?')
       if (suggesting && state.tastes.spice) return say('I put '+(state.tastes.spice==='mild'?'milder':'spicier')+' options first using the menu’s spice levels. Which dish would you like?')
       return say('Which dish would you like?')
     }
@@ -623,7 +636,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
           const score=metric==='price'?currentDish?.price:metric==='eta'?currentDish?.eta_minutes:currentDish?.spice_level
           if (!currentDish||!allowed(currentDish)||!onTime(currentDish)||score!==option[metric]) {
             clearChoices()
-            return say('The menu changed. Review a fresh menu before choosing again.')
+            return say('The menu changed since I showed it, so I didn’t change your cart. Ask me for the menu again and pick from the fresh list.')
           }
         }
       }
@@ -634,11 +647,11 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       if (shown!==dish.price || (selected && (!onTime(dish) || selected.name!==dish.name || selected.spice!==dish.spice_level ||
           selected.veg!==dish.veg_type || JSON.stringify(selected.allergens)!==JSON.stringify(dish.allergens)))) {
         clearChoices()
-        return say('The menu changed. Review a fresh menu before choosing again.')
+        return say('The menu changed since I showed it, so I didn’t change your cart. Ask me for the menu again and pick from the fresh list.')
       }
       const prev=cart.items.find(i=>i.dish_id===target)
       const total=cart.total+quantity*dish.price-(p.mode==='set'?prev?.line_total??0:0)
-      if (total>(l.cap??Infinity)) return say('That change exceeds the spending limit.')
+      if (total>(l.cap??Infinity)) return say('That change exceeds the spending limit you set'+(l.cap!==undefined?' ('+rupees(l.cap)+')':'')+', so I left your cart as it is. Try a smaller quantity or raise the limit.')
       expectedRestaurant=restaurant
       expected.set(target,{quantity:quantity+(p.mode==='add'?prev?.quantity??0:0),price:dish.price})
     }

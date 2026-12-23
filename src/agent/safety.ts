@@ -67,11 +67,25 @@ const dietClause=/(?:,|\.|\band\b)\s*(?:i am|i'm) (veg|vegetarian|jain|eggetaria
 // The only recoverable case is a short positive search, never a negative or dietary instruction.
 const foodSearch=/^(?:please )?(?:(?:find|search for|get|show)(?: me)?|i (?:want|would like|like|prefer|love))(?: an?)? ([a-z]{2,24}(?: [a-z]{2,24}){0,2})[.!?]*$/
 const eggDish=/\beggs? (?=(?:fried )?(?:rice|biryani|dosa|curry|roti|pizza|sandwich|noodles)\b)/
-const risk=/allerg|intoler|sensitiv|react|restrict|exclude|avoid|without|cannot|free|unsafe|harm|sick|anaphyla|peanut|nut|gluten|dairy|egg|shellfish|soy|vegan|kosher|halal|celiac|coeliac|\b(?:no|not|never|minus|except|skip|omit|hold|less|off|only|out)\b/
+const risk=/allerg|epi-?pens?|epinephrine|adrenaline|asthma|medic|doctor|baby|infant|intoler|sensitiv|react|restrict|exclude|avoid|without|cannot|free|unsafe|harm|sick|anaphyla|peanut|nut|gluten|dairy|egg|shellfish|soy|vegan|kosher|halal|celiac|coeliac|\b(?:no|not|never|minus|except|skip|omit|hold|less|off|out)\b/
 // These cues veto recovery as a dish name. They never establish a diagnosis,
 // an ingredient match or a filter we can enforce from menu data.
 const dietaryCue=/\b(?:diabet\w*|insulin|sodium|salt\w*|sugar\w*|carbs?|carbohydrates?|keto\w*|renal|kidneys?|pregnan\w*|lactose|fodmaps?|sat{1,2}vi[ck]|pesc[ae]tarian|heart|cholesterol|potassium|diet\w*|friendly|low|reduced|[a-z]+less)\b/
 const canClarifyFood=(s:string)=>!risk.test(s)&&!dietaryCue.test(s)
+// R31c (owner-approved narrowing): a plain request whose unfamiliar words read as a dish name ("i want to order a
+// cake", "burger please") is searched as that dish, with a disclosure that no restriction was applied. Only request
+// filler is trimmed from the ends; anything longer than three words, or any avoidance or health cue, still holds.
+const leading=new Set('i im am want wanna would like to order a an the some me please get can could you show find search for have need give looking any let us we just'.split(' '))
+const trailing=new Set('please now today tonight for me us my the family friends party kids people lunch dinner breakfast snack quick quickly delivered delivery'.split(' '))
+const requestCue=/\b(?:want|wanna|order|get|show|find|search|craving|crave|please|give|need|looking for|would like|(?:can|could|may) i have|let me have)\b/
+function dishPhrase(text:string) {
+  const words=text.split(/[\s,.!?]+/).filter(Boolean)
+  // A statement about oneself ("i carry an epipen") is not a request; only short phrases or explicit requests search.
+  if (words.length>3 && !requestCue.test(text)) return
+  while (words.length && leading.has(words[0])) words.shift()
+  while (words.length && trailing.has(words.at(-1)!)) words.pop()
+  return words.length>=1 && words.length<=3 && words.every(w=>/^[a-z]{2,24}$/.test(w)) ? words.join(' ') : undefined
+}
 const clean=(text:string)=>text.normalize('NFKC').toLowerCase().replaceAll('’',"'").replace(/\s+/g,' ').trim()
 export const foodOnly=(text:string)=>/^food only[.!]?$/.test(clean(text))
 function addDiet(l:Limits,name:string) {
@@ -167,6 +181,10 @@ export function restrict(l:Limits,text:string):string|undefined {
   const remaining=s.replace(eggDish,'').trim()
   const tokens=remaining.split(/[\s,.!?]+/).filter(Boolean)
   const unknown=tokens.some(w=>!ordinary.has(w)&&!/^(?:d\d{4}|r\d{3}|\d{1,2}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(w))
+  if (!hard && !unsupported && !cue && !pending && !l.allergens.size && unknown && canClarifyFood(s)) {
+    const dish=dishPhrase(remaining)
+    if (dish) return dish
+  }
   if (hard || unsupported || unknown) {
     l.hold=true
     l.foodQuery=(!hard && !unsupported && !cue && !pending && canClarifyFood(s))

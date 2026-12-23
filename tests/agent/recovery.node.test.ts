@@ -436,7 +436,7 @@ for (const fault of ['none','noop','unchanged version','extra version','other li
       assert.ok(verified>=0 && events.findIndex(e=>e.type==='text'&&/updated cart/i.test(e.text))>verified)
     } else {
       assert.doesNotMatch(reply(events),/updated cart|removed/i)
-      assert.match(reply(events),/could not verify|unavailable/i)
+      assert.match(reply(events),/couldn’t confirm whether that went through|unavailable/i)
     }
     await f.send('yes')
     assert.equal(f.stats.placed,0)

@@ -73,6 +73,8 @@ export function checkLines(checks:Checks|null):string[] {
 export function receive(s:Shown, event:Update):Shown {
   if (event.type === 'cart') return {...s, cart:event.cart, turnCart:event.cart}
   if (event.type === 'preview') return {...s, rows:[...s.rows, {...event, checks:checksFor(s.turnCart, event.summary)}]}
+  // An empty search (for example before a not-on-menu fallback) has nothing to show: draw no empty card list.
+  if (event.type === 'choices' && !event.choices.length) return s
   const last = s.rows.at(-1)
   if (event.type === 'trace' && last?.type === 'trace' && last.status === 'calling' && last.tool === event.tool)
     return {...s, rows:[...s.rows.slice(0, -1), event]}

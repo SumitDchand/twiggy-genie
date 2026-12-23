@@ -102,3 +102,7 @@ p.warning,div.warning {background:var(--warn-soft);border:1px solid #fed7c3;bord
 .steps li[aria-current=step] {color:var(--ink);font-weight:700}
 .steps li[aria-current=step]::before {background:var(--accent)}
 .tracker small {color:var(--muted)}
+.paused {display:flex;align-items:center;justify-content:space-between;gap:.8rem;margin-bottom:.6rem;padding:.55rem .75rem;
+  background:var(--warn-soft);border:1px solid #fed7c3;border-radius:12px;color:var(--warn);font-size:.88rem;font-weight:600}
+.page .paused button {background:var(--surface);color:var(--warn);border:1px solid #fbb999;padding:.4rem .8rem;font-size:.85rem;flex:none}
+.page .paused button:hover:not(:disabled) {background:var(--warn);color:#fff}

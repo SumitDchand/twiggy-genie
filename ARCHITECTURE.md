@@ -140,6 +140,7 @@ Price cap, delivery time, diet and allergy rules are never relaxed. Nothing is a
   - R31 keeps that rule and adds exits: plain removals, viewing the cart, tracking, and **Start new chat** (clears chat-only limits and burns any pending preview; the cart and saved profile stay).
   - R31 widened the ordinary vocabulary (request words and catalogue dish words) and reads "no rush" or "not too spicy" as timing or spice. Avoidance phrasing and health words still hold.
   - Known false positives: "boneless chicken", "salted lassi", "diet coke", "low price meals".
+  - R31c: a short, plain request for an unfamiliar dish name ("cake", "burger") is searched as a dish name instead of held. Medical words (EpiPen, asthma, doctor, baby) and dietary qualifiers ("eggless cake", "sugar free cake") still hold. If the dish is not on any menu, Genie names it, says it can’t be ordered, and offers alternatives that keep every hard limit (desserts first for sweet requests). Nothing is added until the user picks one.
   - Detection is limited English pattern matching. It can miss requests or hold ordinary ones.
 - **Agent through its own MCP endpoint instead of direct domain calls.** One contract and one set of checks for the agent and external clients, at the cost of an extra loopback hop per tool call.
 - **Stateless MCP instead of sessions.** It is simpler to reason about and avoids state leaking across users, but every request re-authenticates and rebuilds the server.

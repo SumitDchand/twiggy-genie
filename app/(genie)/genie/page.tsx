@@ -188,6 +188,10 @@ export default function Genie() {
           {shown.warning && <p role="alert" className={s.warning}>{WARNINGS[shown.warning]}</p>}
         </div>
         <div className={s.composer}>
+          {ready?.model&&cart?.restrictions.chat.unverified&&<div className={s.paused} role="note">
+            <span>Ordering is paused in this chat. Remove items, view your cart, or start fresh.</span>
+            <button type="button" disabled={busy} onClick={newChat}>Start new chat</button>
+          </div>}
           <form onSubmit={submit}>
             <input aria-label="Message Genie" disabled={busy||!ready?.model} value={message} maxLength={1000}
               placeholder={busy?'Checking with Twiggy…':ready?.model?'Ask for a dish, a budget or “checkout”':'Chat unavailable'} onChange={e=>setMessage(e.target.value)}/>

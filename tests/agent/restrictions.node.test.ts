@@ -56,7 +56,8 @@ test('R24 F1 · no stale approval, alternate clarification or preference reset c
       await f.send('checkout',preview)
       assert.equal(f.state.pending?.kind,'place')
     }
-    if (prior==='search') await f.send('find me kottu')
+    // R31c: a plain dish request now searches directly; seed the legacy pending clarification instead.
+    if (prior==='search') Object.assign(f.state.limits,{hold:true,foodQuery:'kottu'})
     if (prior==='legacy query') Object.assign(f.state.limits,{hold:true,foodQuery:'low sodium food'})
     else await f.send('find low sodium food',search)
     const before=f.inputs.length
@@ -89,14 +90,10 @@ test('R24 F1 · removal and confirmed order management stay local under a dietar
   assert.deepEqual(f.state.history,[])
 })
 
-test('R24 controls · food only explains a dish-name lookup, preserves limits and never approves',async()=>{
+test('R24 controls (R31c) · a plain dish request searches directly with a disclosure, preserves limits and never approves',async()=>{
   for (const query of ['kottu','appam','masala uttapam']) {
     const f=fixture()
-    const question=await f.send('find me '+query+' under 500',search)
-    for(const events of [question,await f.send('')]) {
-      assert.match(answers(events),/food only.*without adding or saving a dietary restriction/i)
-    }
-    const lookup=await f.send('food only',preview)
+    const lookup=await f.send('find me '+query+' under 500',search)
     assert.match(answers(lookup),/no new dietary restriction.*applied or saved/i)
     assert.deepEqual(f.argsFor('search_restaurants'),[{query,max_price:499}])
     assert.equal(f.state.limits.hold,false)
@@ -107,6 +104,18 @@ test('R24 controls · food only explains a dish-name lookup, preserves limits an
     await f.send('first',add)
     assert.deepEqual([...f.cart],[['D0002',1]])
   }
+})
+
+test('R24 controls · a legacy pending clarification (stored before R31c) still explains and resolves only to a search',async()=>{
+  const f=fixture()
+  Object.assign(f.state.limits,{hold:true,foodQuery:'kottu',cap:499})
+  assert.match(answers(await f.send('')),/food only.*without adding or saving a dietary restriction/i)
+  const lookup=await f.send('food only',preview)
+  assert.match(answers(lookup),/no new dietary restriction.*applied or saved/i)
+  assert.deepEqual(f.argsFor('search_restaurants'),[{query:'kottu',max_price:499}])
+  assert.equal(f.state.limits.hold,false)
+  assert.deepEqual(f.argsFor('preview_order'),[])
+  assert.deepEqual(f.inputs,[])
 })
 
 test('ordinary food, cuisine, diet and quantity requests do not create a permanent restriction hold',()=>{
@@ -249,7 +258,8 @@ test('a recovery phrase cannot clear an unsupported saved profile, and cannot ap
   const f=fixture(1)
   await f.send('checkout',preview)
   assert.ok(f.state.pending)
-  await f.send('find me kottu',preview)
+  Object.assign(f.state.limits,{hold:true,foodQuery:'kottu'}) // a clarification stored before R31c
+  await f.send('',preview)
   assert.equal(f.state.pending,undefined)
   const call=f.tools.call
   f.tools.call=async(name,args)=>{
@@ -308,7 +318,7 @@ test('unsolicited food-only answer cannot act as consent, or relax an existing c
 
 test('an unknown exclusion in a clarification cannot be corrected away with a supported tag',async()=>{
   const f=fixture(1)
-  await f.send('find me kottu')
+  Object.assign(f.state.limits,{hold:true,foodQuery:'kottu'}) // a clarification stored before R31c
   await f.send('avoid sesame and peanuts')
   await f.send('avoid dairy')
   await f.send('food only')

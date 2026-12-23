@@ -31,6 +31,7 @@ This is a **reviewable draft, not a release**. Read the status table before rely
   - signup, login, profile and logout;
   - the web-chat order lifecycle: search → add → "make it two" → preview → "yes" places exactly one order → track → cancel only after "yes";
   - injection-style text places nothing.
+- **Not-on-menu probe (R31d): 6/6.** "cake under 300" and "burger please" get a reply that names the item, says it is not on any open menu, and offers alternatives, with no hold. "I carry an EpiPen" and "eggless cake" still pause ordering.
 - **R31 end-to-end probe: 25/25.** Covers:
   - Hinglish price cap ("300 ke andar");
   - one-click Add and the − / + steppers;
@@ -40,7 +41,7 @@ This is a **reviewable draft, not a release**. Read the status table before rely
   - benign phrasing not held;
   - a saved allergy still pauses recommendations;
   - no reply calls a dish safe.
-- **Tests:** offline 591/591; Vitest 31/31 (PostgreSQL and SDK); PostgreSQL suites 30/30 (checkout 21, chat memory 9). Typecheck and lint are clean.
+- **Tests:** offline 595/595; Vitest 31/31 (PostgreSQL and SDK); PostgreSQL suites 30/30 (checkout 21, chat memory 9). Typecheck and lint are clean.
 - **M6 (rule planner): 24/40, 0 violations**, unchanged from R29.
 
 **Production:** Vercel deploys from `main`. Neon has all schemas, including `tg_chat_sessions` (applied 24 Dec over the direct connection). Live checks after deploy are no-write only: pages, `/mcp` 401 without a bearer, foreign Origin 403. A signed-in walkthrough on the live site is left for the owner.
@@ -172,15 +173,15 @@ Connect an MCP client (for example `npm run inspector`) over Streamable HTTP to 
 - **One-click controls (R31).** Dish cards have an **Add** button, the cart has **− / +** steppers, the preview has **Place order** and **Cancel**, and the sidebar has **Review order** and **Start new chat**. Each button sends an ordinary chat message (`add 1 D0001`, `set D0001 to 2`, `remove D0001`, `checkout`, `yes`, `no`, `start new chat`). The controller handles those exact commands without the model, and every cart, restriction, budget and consent check still runs. A button cannot place an order that a typed "yes" could not.
 - **Conversation controller.** The controller (`src/agent/genie.ts`) is covered by `tests/agent/*.node.test.ts`, with scripted model proposals and synthetic tool responses. With the local planner it also ran end-to-end against the real route (above):
   - **English plus a small Hinglish lexicon.** Pattern matching covers a limited English vocabulary. A versioned lexicon (`normalizeLexicon` in `src/agent/safety.ts`) rewrites listed phrases first: "kam teekha" → mild, "300 ke andar" → under 300, "do plate" → two portions, "mujhe X chahiye", "X dikhao", "jaldi", plus common spellings (panir, biriyani). The lexicon never adds or removes a restriction. Other phrasing can still be missed.
-  - **Dish-name clarification.** For an unfamiliar dish name, Genie asks whether it is only a dish search.
-    - "food only" resumes the search, and Genie states that no dietary restriction was applied or saved.
-    - "avoid peanuts" records a conversation-local restriction and pauses recommendations and ordering.
-    - Neither reply approves a purchase.
+  - **Unfamiliar dish names (R31c).** A plain request for a dish the catalogue does not know ("i want to order a cake under 300", "burger please") is searched as a dish name, with no hold and no new restriction.
+    - If nothing matches, Genie names the item and says why: "“cake” isn’t on any open menu near you, so I can’t order it." It then offers dishes that still meet every price, time and diet limit (desserts first for sweet requests), and states that no dietary restriction was applied or saved.
+    - Pause and failure replies explain what happened and what the user can do next (remove items, view the cart, start a new chat), instead of showing a bare error.
+    - When the chat already holds an allergen, or the request is longer than three words without a request cue, Genie still asks whether it is only a dish search. "food only" resumes it, "avoid peanuts" records a chat-only restriction and pauses ordering, and neither reply approves a purchase.
   - **Holds last for the conversation, with clear exits.** Wording that looks like a dietary or health requirement is not applied as a filter. Examples: "diabetic meals", "low sodium food", "keto", "lactose friendly", "no onion", "without garlic".
     - It pauses recommendations and ordering for the rest of that conversation, and "food only" does not release it.
     - **Exits stay open (R31):** plain removals ("remove the paneer one", "delete D0522", "pav bhaji hata do"), "show my cart", tracking, cancelling with a yes, and **Start new chat**. A new chat clears the hold and anything said only in that chat, cancels a waiting preview, and keeps the cart and saved profile.
   - **Fewer false positives (R31).** Ordinary request words ("only", "can you", "proceed", "okay") and catalogue dish words (noodles, thali, chole, gulab jamun…) no longer trigger a hold, and "no rush" or "not too spicy" are read as timing or spice. Avoidance phrasing ("no X", "without X", "X-free", "allergic to X") and health words are still held. `tests/agent/benignPhrasing.node.test.ts` checks 19 benign phrases and 15 phrases that must still pause ordering. Some ordinary requests ("boneless chicken", "diet coke", "low price meals") are still held, which is a deliberate conservative cost.
-    - Conversely, some health-related wording, such as "pcos" or "high protein", is still treated as a dish name, with the "food only" warning above.
+    - Conversely, some health-related wording, such as "pcos" or "high protein", is still treated as a dish name, with the "no new dietary restriction" notice above.
     - Neither list is exhaustive.
   - An unsupported allergy such as sesame keeps ordering paused; items can still be removed.
   - **Kept for the session, not saved to the profile, not a guarantee.** Chat history, chat-stated restrictions, holds and a pending preview are stored server-side in PostgreSQL (`tg_chat_sessions`), so they survive serverless instance changes.

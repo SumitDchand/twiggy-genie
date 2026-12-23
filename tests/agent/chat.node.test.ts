@@ -124,23 +124,16 @@ test('a dietary disclosure clears an existing preview and survives refresh only 
   assert.equal(b.cart.get('D0001'),2)
 })
 
-test('clarification is scoped to its stream session and can resolve only to a new search',async()=>{
+test('R31c · a plain dish request in one stream session searches directly and leaves other sessions untouched',async()=>{
   const {post,a}=server()
   const sync=await stream(await post())
   const asked=await stream(await post('find me kottu',sync.cursor))
-  const refresh=await stream(await post())
-  for (const {rows} of [asked,refresh]) {
-    assert.ok(rows.some(r=>r.type==='cart'&&r.cart?.blocked&&r.cart.restrictions.chat.clarifyFood==='kottu'))
-  }
+  assert.deepEqual(a.argsFor('search_restaurants'),[{query:'kottu'}])
+  assert.ok(asked.rows.some(r=>r.type==='choices'&&r.choices.length>0))
+  assert.ok(asked.rows.some(r=>r.type==='cart'&&r.cart?.blocked===false&&!r.cart.restrictions.chat.clarifyFood))
   const other=await stream(await post('','','b'))
   assert.ok(other.rows.some(r=>r.type==='cart'&&r.cart?.blocked===false&&!r.cart.restrictions.chat.clarifyFood))
-  assert.equal((await post('food only',asked.cursor)).status,409)
-  const yes=await stream(await post('yes',refresh.cursor))
-  assert.deepEqual(a.argsFor('search_restaurants'),[])
-  const reply=await stream(await post('food only',yes.cursor))
-  assert.deepEqual(a.argsFor('search_restaurants'),[{query:'kottu'}])
-  assert.ok(reply.rows.some(r=>r.type==='choices'&&r.choices.length>0))
-  assert.ok(reply.rows.some(r=>r.type==='cart'&&r.cart?.blocked===false&&!r.cart.restrictions.chat.clarifyFood))
+  assert.equal((await post('food only',sync.cursor)).status,409,'a stale cursor cannot replay')
   assert.equal(a.inputs.length,0)
   for (const name of ['add_to_cart','preview_order','place_order'] as const) assert.deepEqual(a.argsFor(name),[])
 })

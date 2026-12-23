@@ -253,9 +253,7 @@ test('known allergy pauses communication and clears model history',async()=>{
 
 test('P1 a recoverable food question never enters later provider history, normal model turns still do',async()=>{
   const {f,sent,send}=conversation()
-  await send('I want kottu')
-  assert.ok(f.state.limits.hold)
-  await send('food only')
+  await send('I want kottu') // R31c: searched directly, locally, without the model
   assert.equal(f.state.limits.hold,false)
   assert.deepEqual(f.argsFor('search_restaurants'),[{query:'kottu'}])
   await send('show menu')

@@ -28,7 +28,8 @@ async function cart(saved:Allergen[], said:string[] = [], unrecognized:string[] 
     checkout:createCheckoutService(repo, {now:() => new Date(now)}, () => '00000000-0000-4000-8000-000000000001')})
   const r = await registry.call(user, 'view_cart', {})
   assert.equal(r!.isError, false)
-  const l:Limits = limits(); for (const m of said) restrict(l, m)
+  // '@pending:x' seeds a clarification stored before R31c (plain dish requests now search directly).
+  const l:Limits = limits(); for (const m of said) if (m.startsWith('@pending:')) Object.assign(l, {hold:true, foodQuery:m.slice(9)}); else restrict(l, m)
   return cartData(r!.structuredContent as unknown as CartView, l)
 }
 const all = (c:Awaited<ReturnType<typeof cart>>, caps:Caps) => [...(allergyPause(c, caps) ?? []), ...chatNotices(c, caps).lines]
@@ -70,17 +71,17 @@ test('mixed chat allergy plus unknown hold is not hidden; the hold line never cl
 })
 
 test('a pending food clarification invites a search only when nothing would refuse it', async () => {
-  const plain = await cart([], ['I want momos'])
-  assert.equal(plain.restrictions.chat.clarifyFood, 'momos', 'fixture: the real parser makes a food clarification')
+  const plain = await cart([], ['@pending:momos'])
+  assert.equal(plain.restrictions.chat.clarifyFood, 'momos', 'fixture: a stored food clarification')
   assert.equal(chatNotices(plain, full).clarify, 'momos')
   assert.equal(chatNotices(plain, off).clarify, null, 'no chat, no invitation')
-  for (const c of [await cart(['peanut'], ['I want momos']), await cart([], ['avoid peanuts', 'I want momos'])]) {
+  for (const c of [await cart(['peanut'], ['@pending:momos']), await cart([], ['avoid peanuts', '@pending:momos'])]) {
     const n = chatNotices(c, full)
     assert.equal(n.clarify, null, 'no "reply food only to search" during the allergy pause')
     assert.ok(n.lines.includes(CHAT_NOTICE.scope))
     assert.ok(allergyPause(c, full))
   }
-  assert.equal(chatNotices(await cart([], ['I want momos'], ['durian']), full).clarify, null, 'unknown saved restriction')
+  assert.equal(chatNotices(await cart([], ['@pending:momos'], ['durian']), full).clarify, null, 'unknown saved restriction')
 })
 
 test('no allergy note without a recognised allergy, or when the cart is not blocked', async () => {
