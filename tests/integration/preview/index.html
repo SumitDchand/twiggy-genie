@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en-IN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Twiggy Genie · Test kitchen</title>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/client.js"></script>
+</head>
+<body>
+<header><div><b class="mark" aria-hidden="true">✳</b> Twiggy Genie</div><small>Test kitchen &nbsp; / &nbsp; Offline</small></header>
+<main>
+<section class="hero">
+  <div><div class="eyebrow">The daily menu</div><h1>What’s cooking<span>?</span></h1></div>
+  <p>Explore 3,000 dishes across six cities. Use sample details only. Refreshing starts a new cart. No orders leave this device.</p>
+</section>
+<form id="profile" autocomplete="off">
+<label>City<select name="city"><option>Bengaluru</option><option>Chennai</option><option>Delhi</option><option>Hyderabad</option><option>Mumbai</option><option>Pune</option></select></label>
+<label>Diet<select name="diet"><option value="veg">Vegetarian</option><option value="jain">Jain</option><option value="eggetarian">Eggetarian</option><option value="nonveg">Non-vegetarian</option></select></label>
+<label>Allergens, comma-separated<input name="allergens" value="peanut" placeholder="e.g. peanut, dairy" maxlength="300"></label>
+<label>Budget (₹)<input type="number" name="budget" required min="0" step="1" value="500"></label>
+<button>Start fresh cart</button>
+</form>
+<p id="active" role="status"></p>
+<div class="columns" id="workspace">
+<section>
+  <form id="search">
+    <label class="grow">Find a dish or restaurant<input name="query" type="search" placeholder="Try Mysore Masala Dosa" maxlength="200"></label>
+    <label>Up to ₹<input name="price" type="number" min="0" placeholder="Any"></label>
+    <label>Minutes<input name="eta" type="number" min="0" placeholder="Any"></label>
+    <button>Search</button>
+  </form>
+  <p id="notice" role="status" aria-live="polite"></p>
+  <section id="results" aria-label="Restaurant results"></section>
+</section>
+<aside><div class="eyebrow">Your cart</div><div id="cart" aria-live="polite"></div>
+<p class="foot">Estimates use a city centre and the supplied menu. An empty allergen list only means no tags were provided. Ingredients and cross-contact are unknown.</p>
+<details><summary>Recent tool calls</summary><ol id="trace"></ol></details>
+</aside>
+</div>
+</main>
+</body>
+</html>

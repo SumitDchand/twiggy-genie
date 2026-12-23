@@ -1,0 +1,51 @@
+{
+  "name": "twiggy-genie",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^24.22.1",
+    "npm": "11.x"
+  },
+  "packageManager": "npm@11.6.2",
+  "scripts": {
+    "check:seed": "node scripts/seed-check.ts",
+    "test:offline": "node --test --test-timeout=90000 tests/auth/*.node.test.ts tests/db/*.node.test.ts tests/domain/*.node.test.ts tests/integration/*.node.test.ts tests/mcp/*.node.test.ts tests/agent/*.node.test.ts tests/eval/*.node.test.ts tests/ui/*.node.test.ts",
+    "check:fixtures": "node --test tests/db/seed-fixtures.node.test.ts",
+    "dev": "next dev --hostname 127.0.0.1",
+    "build": "next build",
+    "start": "next start --hostname 127.0.0.1",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "npm run test:offline && vitest run",
+    "inspector": "mcp-inspector",
+    "seed": "node scripts/seed.ts",
+    "preview:offline": "node tests/integration/preview/server.ts",
+    "test:preview": "node tests/integration/preview/smoke.ts",
+    "test:sdk": "vitest run tests/integration/sdk.test.ts",
+    "test:db": "vitest run tests/db/postgres.test.ts",
+    "test:checkout-db": "node -e \"if (!process.env.TEST_DATABASE_URL) { console.error('TEST_DATABASE_URL is required'); process.exit(1) }\" && node --test --test-timeout=90000 tests/domain/checkoutPostgres.pg.test.ts",
+    "test:checkout-route-db": "node -e \"if (!process.env.TEST_DATABASE_URL) { console.error('TEST_DATABASE_URL is required'); process.exit(1) }\" && node --test --test-timeout=90000 tests/mcp/checkoutRoute.pg.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/server": "2.6.0",
+    "next": "16.5.3",
+    "pg": "8.23.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/inspector": "2.20.0",
+    "@types/node": "24.x",
+    "@types/pg": "8.x",
+    "@types/react": "19.x",
+    "@types/react-dom": "19.x",
+    "eslint": "9.39.2",
+    "eslint-config-next": "16.5.3",
+    "typescript": "5.9.3",
+    "vite": "8.4.5",
+    "vitest": "5.1.2"
+  }
+}

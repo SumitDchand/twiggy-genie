@@ -1,0 +1,38 @@
+.DS_Store
+node_modules/
+.next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+.env*
+!.env.example
+*.log
+coverage/
+playwright-report/
+test-results/
+*.pem
+*.key
+*.zip
+.vercel/
+# Local reference documents and agent notes. Organizer data disposition is listed below.
+/*.pdf
+/*_HANDOFF.md
+/*_RESEARCH.md
+/AGENT_WORK_LOG.md
+/PROJECT_ROADMAP.md
+/DESIGN_STRUCTURE.md
+/FIRST_DRAFT_PROMPT.md
+
+/.tools/
+
+# Internal working notes and maps; review before sharing.
+/BRAINSTORM_REFERENCE.md
+/IDEA_MAP.md
+/DECISIONS_AND_STAR.md
+/PROJECT_DECISIONS.md
+/PROVIDER_CANDIDATE.md
+/*.drawio
+/*.drawio.crswap
+
+# Omit duplicate CSV copies of the organizer dataset.
+/twiggy_genie_v1/*.csv

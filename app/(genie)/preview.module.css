@@ -1,0 +1,38 @@
+.page {
+  min-height: 100vh;
+  background: #faf6ea;
+  color: #193e33;
+  font: 1rem/1.55 system-ui, sans-serif;
+}
+.sheet { width: min(90%, 46rem); margin: auto; padding: 2rem 0 4rem; }
+.sheet header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: .5rem;
+  flex-wrap: wrap;
+  border-bottom: 2px solid;
+  padding-bottom: .8rem;
+}
+.sheet strong { font-size: 1.3rem; letter-spacing: -.04em; }
+.sheet a { color: inherit; font-weight: 650; text-underline-offset: .25em; }
+.sheet span, .sheet caption {
+  font-size: .8rem;
+  font-weight: 650;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.sheet h1 {
+  margin: 3rem 0 1.2rem;
+  font: 500 clamp(2.8rem, 11vw, 6.3rem)/.97 Georgia, serif;
+  letter-spacing: -.055em;
+}
+.sheet em { color: #a03a1e; }
+.sheet p { max-width: 52ch; margin-bottom: 2.5rem; }
+.sheet table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.sheet caption { text-align: left; padding-bottom: .75rem; }
+.sheet th, .sheet td { padding: .65rem .8rem; text-align: right; border-bottom: 1px solid #c2c9bb; }
+.sheet th:first-child { text-align: left; }
+.sheet thead { background: #193e33; color: #fffdf7; }
+.sheet tbody th { font-weight: 500; }
+.sheet tfoot { font-weight: 700; background: #e3ebdc; }

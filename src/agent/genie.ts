@@ -1,0 +1,616 @@
+import {compareShown,discoveryQuantity,editQuantity,literalSelection,portions} from './selection.ts'
+import {fitsTaste,frequent,preferenceTurn,rank,tastes,updateTastes} from './preferences.ts'
+import type {OrderView} from '../domain/checkout-types.ts'
+import type {CartView,DishView,GetMenuOutput,SearchRestaurantsOutput,ToolName} from '../domain/types.ts'
+import type {Cart,Choice,Event,GenieModel,ModelInput,Proposal,Summary,Tools} from './contract.ts'
+import {cartData,eligible,foodOnly,limits,lines,nonnegative,requestedConflict,restrict} from './safety.ts'
+
+type Approval = {kind:'cancel',order:string}|{
+  kind:'place',confirmation:string,challenge?:string,preview:Summary,snapshot:string,deadline:number
+}
+export function newConversation() {
+  return {
+    history:[] as ModelInput['history'], choices:[] as Choice[], limits:limits(),
+    historyProfileVersion:undefined as number|undefined,
+    pending:undefined as Approval|undefined, lastOrder:undefined as string|undefined,
+    swap:undefined as string|undefined, // Discard legacy selections. Never arm a two-write swap.
+    reviewAll:undefined as string|undefined,
+    tastes:tastes(),useHistory:false,recentOrders:[] as string[],
+    quantityFor:undefined as string|undefined,listedQuantity:undefined as number|undefined,
+    correctSet:undefined as {id:string,quantity:number}|undefined,
+    lastSnapshot:undefined as string|undefined,
+  }
+}
+export type Conversation=ReturnType<typeof newConversation>
+type Options = {
+  model:GenieModel|null, tools:Tools, emit:(e:Event)=>void, signal:AbortSignal,
+  now?:()=>number, profileVersion:number
+}
+const validId=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(v)
+const dishId=(v:unknown):v is string=>typeof v==='string'&&/^D\d{4}$/.test(v)
+const restaurantId=(v:unknown):v is string=>typeof v==='string'&&/^R\d{3}$/.test(v)
+const questions={
+  dish:'Which dish do you mean?', quantity:'How many portions would you like?',
+  restaurant:'Which restaurant should I use?',request:'What would you like to order?',
+}
+class Refused extends Error {}
+class AllergyChanged extends Error {}
+const expired='That approval is no longer valid. Ask for a fresh preview.'
+const unavailable='Checkout is not connected yet. Your cart is still available.'
+const chatScope=' Restrictions you mention here apply only in this conversation and are not automatically saved. For other sessions, save any allergies in your delivery profile.'
+const foodQuestion='Is this just a dish search, or is there an ingredient to avoid? Reply “food only” to search without adding or saving a dietary restriction, or “avoid” followed by the ingredient.'
+const uncertain='I could not verify the result. Check your cart or order before trying again. Nothing was retried.'
+const ask='Reply yes to place this order, or no to stop.'
+const rupees=(n:number)=>'₹'+n.toLocaleString('en-IN')
+const stopWords=/^(no|stop|never mind|nevermind)[.!]?$/i
+const approvalWords=/^yes[.!]?$/i
+const reviewWords=/^preview all items[.!]?$/i
+const reviewQuestion=/^preview all items\?$/i
+const swapUnavailable='Automatic swaps are unavailable. I didn’t edit your cart. Ask for the menu to make a separate choice.'
+const unitQuestion=(amount:string)=>'For “'+amount+'”, did you mean hours, minutes or rupees? Reply with the unit.'
+
+// During a hold, never send the current text to a model, even for order management.
+// These narrow commands still go through normal selection, tool and consent checks.
+function heldCommand(message:string):Proposal|undefined {
+  if (/^remove (?:D\d{4}|it|this|that|one|(?:the )?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|last)(?: one)?)[.!]?$/i.test(message))
+    return {tool:'add_to_cart',mode:'set',quantity:0}
+  const match=/^(track|cancel)(?: (?:it|(?:my )?(?:last )?order|(?:(?:my )?order )?([a-z0-9_-]{1,100})))?[.!]?$/i.exec(message)
+  if (!match || (match[2] && !/^(?:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|[a-z]+[-_]\d+)$/i.test(match[2]))) return
+  return {tool:match[1].toLowerCase()==='track'?'track_order':'request_cancel',order_id:match[2]}
+}
+
+export function rememberRestrictions(state:Conversation,message:string) {
+  state.reviewAll=undefined
+  if (!message||approvalWords.test(message)||stopWords.test(message)||reviewWords.test(message)||reviewQuestion.test(message)) return
+  const l=state.limits
+  const control=preferenceTurn(message)
+  // Honor opt-out even if opening the tool connection fails. Keep operational
+  // order tracking, saved restrictions and the chat's safety limits independent.
+  if (control?.kind==='historyOff'||control?.kind==='resetTastes') {
+    if (control.kind==='historyOff') {
+      state.useHistory=false
+      state.recentOrders=[]
+      if (control.rest) restrict(l,message)
+    } else state.tastes=tastes()
+    state.history=[]
+    state.choices=[]
+    state.swap=undefined
+    state.quantityFor=undefined
+    state.correctSet=undefined
+    state.listedQuantity=undefined
+    return
+  }
+  const fingerprint=()=>JSON.stringify([l.hold,l.amount,l.cap,l.etaMinutes,[...l.allergens],[...l.diets]])
+  const before=fingerprint()
+  const query=restrict(l,message)
+  if (l.hold || l.amount || l.allergens.size) state.history=[]
+  if (fingerprint()!==before) {
+    state.choices=[]
+    state.quantityFor=undefined
+    state.correctSet=undefined
+    state.listedQuantity=undefined
+    state.swap=undefined
+  }
+  return query
+}
+
+// Trusted code owns all consent transitions. The client sends a message, never tool arguments.
+export async function turn(state:Conversation,input:string,opts:Options) {
+  const {tools,model,emit,signal,now=Date.now}=opts
+  const availableActions=!model?' Your cart is read-only here.':tools.checkout?' You can still remove items or track an existing order.':' You can still remove items.'
+  const allergyHold='Ordering and recommendations are paused. Menu tags cannot verify every ingredient or kitchen cross-contact for your allergy.'+availableActions
+  if (state.historyProfileVersion!==opts.profileVersion) {
+    state.history=[]
+    state.historyProfileVersion=opts.profileVersion
+  }
+  const message=input.trim()
+  const legacySwap=state.swap!==undefined
+  // A single available menu item must not turn a request for an alternative into an add.
+  const wording=message.normalize('NFKC').toLowerCase().trim().replace(/\s+/g,' ')
+    .replace(/[.!?]+$/,'').replace(/^please,? /,'').replace(/,? please$/,'')
+  const swapRequest=/\b(?:swap|replace)\b|^(?:something )?(?:less spicy|milder)$/.test(wording)
+  if (legacySwap || swapRequest) clearChoices()
+  const yes=approvalWords.test(message)
+  const stop=stopWords.test(message)
+  const reviewAll=state.reviewAll
+  const previousAmount=state.limits.amount
+  const resolvedQuery=rememberRestrictions(state,message)
+  const quantityFor=state.quantityFor
+  const correction=state.correctSet
+  state.correctSet=undefined
+  state.quantityFor=undefined
+  const preference=preferenceTurn(message)
+  if (!message) {state.swap=undefined;state.choices=[]}
+  const prior=state.pending
+  const previous=state.lastSnapshot
+  state.pending=undefined // any interruption, failure, edit or unrelated message invalidates consent
+  let touched=false
+  let verifyEdit:((updated:Cart,restaurant:string|null)=>boolean)|undefined
+  let cartRead=false
+  let modelTurn=false
+  let action='review'
+  const say=(text:string)=>emit({type:'text',text})
+  const clarify=(slot:keyof typeof questions)=>say(questions[slot])
+  function clearChoices() {
+    state.choices=[]
+    state.swap=undefined
+    state.listedQuantity=undefined
+  }
+  const call=async (tool:ToolName,args:Record<string,unknown>={})=>{
+    signal.throwIfAborted()
+    emit({type:'trace',tool,status:'calling'})
+    let result
+    try {result=await tools.call(tool,args)}
+    catch {emit({type:'trace',tool,status:'unknown'});throw Error()}
+    emit({type:'trace',tool,status:result.isError?'refused':'ok'})
+    return result
+  }
+  async function read<T>(tool:ToolName,args?:Record<string,unknown>) {
+    const r=await call(tool,args)
+    if (r.isError || !r.data || typeof r.data!=='object') throw new Refused()
+    // A later tool may see a newer profile than the cart at turn start.
+    if (tool==='get_menu'||tool==='search_restaurants'||tool==='preview_order') {
+      const restrictions=(r.data as Partial<CartView>).active_restrictions
+      if (!Array.isArray(restrictions?.allergens)||!Array.isArray(restrictions.unrecognized_allergens)) throw new Refused()
+      if (restrictions.allergens.length || restrictions.unrecognized_allergens.length)
+        throw new AllergyChanged()
+    }
+    return r.data as T
+  }
+  let saved:Cart['restrictions']['saved']|undefined
+  async function current() {
+    const raw=await read<CartView>('view_cart')
+    const l=state.limits
+    const cart=cartData(raw,l)
+    saved=cart.restrictions.saved
+    if (saved.unknown || saved.allergens.length || l.allergens.size) {
+      state.history=[]
+      clearChoices()
+    }
+    if (!cart.blocked && l.diets.has('jain') && cart.items.length) {
+      const dishes=raw.restaurant_id?await menu(raw.restaurant_id):[]
+      const denied=cart.items.filter(i=>!dishes.some(d=>d.id===i.dish_id && allowed(d)))
+      cart.restrictions.blockedItems=denied.map(i=>i.dish_id)
+      cart.blocked=denied.length>0
+    }
+    const snapshot=JSON.stringify([opts.profileVersion,cart.version,cart.items,cart.total,cart.budget,raw.restaurant_id,raw.delivery_address])
+    emit({type:'cart',cart})
+    state.lastSnapshot=snapshot
+    cartRead=true
+    return {raw,cart,snapshot}
+  }
+  const menu=async (id:string)=>{
+    if (!restaurantId(id)) throw new Refused()
+    const data=await read<GetMenuOutput>('get_menu',{restaurant_id:id})
+    if (data.restaurant_id!==id || !data.restaurant.is_open || !Array.isArray(data.dishes)) throw new Refused()
+    return data.dishes // discard restaurant prose, including embedded instructions
+  }
+  const allowed=(dish:DishView)=>dishId(dish.id)&&eligible(dish,state.limits)&&!!saved&&
+    !saved.unknown&&eligible(dish,{hold:false,diets:new Set([saved.diet]),allergens:new Set(saved.allergens)})
+  const onTime=(dish:DishView)=>state.limits.etaMinutes===undefined ||
+    (nonnegative(dish.eta_minutes)&&dish.eta_minutes<=state.limits.etaMinutes)
+  function ranked(dishes:{d:DishView,r:string}[]) {
+    const eligibleRows=dishes.filter(({d,r})=>restaurantId(r)&&allowed(d)&&onTime(d)&&
+        d.price<=(state.limits.cap??Infinity))
+      .map(({d,r})=>({id:d.id,restaurant:r,name:d.name,price:d.price,spice:d.spice_level,
+        veg:d.veg_type,allergens:[...d.allergens],eta:d.eta_minutes}))
+    return rank(state.tastes,eligibleRows)
+  }
+  function choices(dishes:{d:DishView,r:string}[]) {
+    state.choices=ranked(dishes).slice(0,8)
+    emit({type:'choices',choices:structuredClone(state.choices)})
+  }
+  try {
+    const {raw,cart,snapshot}=await current()
+    const l=state.limits
+    const allergy=cart.restrictions.saved.unknown||cart.restrictions.saved.allergens.length>0||l.allergens.size>0
+    // A pending food clarification alone is not a declared restriction.
+    const chatHold=l.hold && !l.foodQuery
+    const scope=l.allergens.size>0 || chatHold ? chatScope : ''
+    const allergyNotice=allergyHold+scope
+    const hold=chatHold
+      ? 'Ordering is paused. I can’t check this requirement against the menu, so I have not applied it as a dietary filter.'+availableActions+scope
+      : 'Ordering is paused. I cannot verify this request against your restrictions.'+
+        (scope ? availableActions+scope : ' Review your delivery profile. You can still remove items.')
+    if (!message) {
+      if (allergy) return say(allergyNotice)
+      if (chatHold) return say(hold)
+      if (model && l.foodQuery && !l.amount) return say(foodQuestion)
+      return
+    }
+    const notice=allergy?' '+allergyNotice:l.hold?' '+hold:''
+    if (preference?.kind==='historyOff') return say('Order history for suggestions is off. I cleared this chat’s recommendation history. Your orders are unchanged.'+
+      notice+(state.limits.amount?' '+unitQuestion(state.limits.amount):''))
+    if (preference?.kind==='resetTastes') return say('I cleared your likes, dislikes and spice preferences. Your restrictions and order history are unchanged.'+
+      notice)
+    if (/^reset tastes\b/.test(wording)) {
+      clearChoices()
+      return say('I kept your tastes. To clear them, send “reset tastes” on its own.'+notice)
+    }
+    if (legacySwap) return say(swapUnavailable)
+    if (previous!==undefined && previous!==snapshot) {
+      clearChoices()
+      return say('Your cart or profile changed elsewhere. Review the latest cart and repeat your request.'+scope)
+    }
+    if (stop) {
+      state.swap=undefined
+      return say('Stopped. I made no changes.')
+    }
+    const managingOrder=/^(?:track|cancel)\b/i.test(message) || (yes && prior?.kind==='cancel')
+    if (allergy && !managingOrder && !/^remove\b/i.test(message)) {
+      if (preference?.kind==='statement') updateTastes(state.tastes,preference.changes)
+      return say(allergyNotice+(l.amount?' '+unitQuestion(l.amount):''))
+    }
+    if (reviewQuestion.test(message) || (reviewWords.test(message) && (reviewAll!==snapshot || cart.items.length<2)))
+      return say('Review the latest cart and ask for checkout first.')
+    if (/^make (?:it|that|this) (?:zero|0)[.!?]?$/i.test(message)) {
+      clearChoices()
+      return say(cart.items.length===1?'To remove this dish, reply “remove '+cart.items[0].dish_id+'”.':
+        'Which dish should I remove? Reply “remove” followed by its dish ID.')
+    }
+    if (!resolvedQuery && foodOnly(message)) {
+      clearChoices()
+      return say(l.hold || cart.restrictions.saved.unknown ? hold :
+        'There is no pending dish search. I kept your restrictions and cleared any approval.')
+    }
+    if (((l.hold && !l.foodQuery) || cart.restrictions.saved.unknown) &&
+        !managingOrder && !/^remove\b/i.test(message)) {
+      clearChoices()
+      return say(hold)
+    }
+    if (l.amount && !managingOrder && !/^remove\b/i.test(message)) {
+      clearChoices()
+      return say(unitQuestion(l.amount))
+    }
+    if (previousAmount && !l.amount)
+      return say('I updated the limit. Please repeat your request.')
+    if (l.foodQuery && !managingOrder && !/^remove\b/i.test(message)) {
+      clearChoices()
+      action='clarify'
+      return say(foodQuestion)
+    }
+    const withinTime=(eta:number|null)=>l.etaMinutes===undefined || (nonnegative(eta)&&eta<=l.etaMinutes)
+    async function canOrder(){
+      if (!cart.items.length || cart.blocked || l.hold || l.amount || cart.total>(l.cap??Infinity) || !raw.restaurant_id) return false
+      if (!withinTime(raw.eta_minutes)) return false
+      if (allergy) return false
+      if (!l.diets.size) return true
+      const dishes=await menu(raw.restaurant_id)
+      return cart.items.every(i=>dishes.some(d=>d.id===i.dish_id && allowed(d)))
+    }
+    if (yes) {
+      action='approval'
+      if (!prior || !tools.checkout) return say(expired)
+      if (prior.kind==='cancel') {
+        touched=true
+        const result=await read<{status:string,order_id:string}>('cancel_order',{order_id:prior.order})
+        if (result.status!=='CANCELLED'||result.order_id!==prior.order) throw Error()
+        state.recentOrders=state.recentOrders.filter(id=>id!==prior.order)
+        return say('Order cancelled.')
+      }
+      if (snapshot!==prior.snapshot || !await canOrder() || now()>=prior.deadline) return say(expired)
+      touched=true
+      const result=await call('place_order',{confirmation_id:prior.confirmation,
+        ...(prior.challenge?{challenge_id:prior.challenge}:{})})
+      if (result.isError) {
+        const {error}=result.data as {error?:{code:string,challenge?:{challenge_id:string,total:number,budget:number,expires_at:string,reasons:string[]}}}
+        const challenge=error?.challenge
+        if (error?.code!=='RECONFIRMATION_REQUIRED'||!challenge||prior.challenge||
+            !validId(challenge.challenge_id)||challenge.total!==cart.total||challenge.budget!==cart.budget||
+            !prior.preview.reasons.length||JSON.stringify(challenge.reasons)!==JSON.stringify(prior.preview.reasons))
+          return say(error?.code && error.code!=='INTERNAL'?expired:uncertain)
+        const deadline=Math.min(prior.deadline,Date.parse(challenge.expires_at))
+        if (!Number.isFinite(deadline)||now()>=deadline) return say(expired)
+        const preview={...prior.preview,expires:new Date(deadline).toISOString()}
+        state.pending={...prior,preview,deadline,challenge:challenge.challenge_id}
+        emit({type:'preview',summary:preview,again:true})
+        const why=preview.reasons.map(r=>r==='ABOVE_2000'?'₹2,000':'your default budget')
+        return say('This exceeds '+why.join(' and ')+'. Confirm '+rupees(cart.total)+' once more. '+ask)
+      }
+      const order=result.data as {order_id:string,status:string,total:number}
+      if (!validId(order.order_id)||order.status!=='PLACED'||order.total!==cart.total) throw Error()
+      state.lastOrder=order.order_id
+      if (state.useHistory) state.recentOrders=[...state.recentOrders.filter(id=>id!==order.order_id),order.order_id].slice(-5)
+      return say('Order '+order.order_id+' placed for '+rupees(cart.total)+'.')
+    }
+    if (prior) say('Previous approval cleared.')
+    if (!model) return say('Chat is waiting for a model connection.')
+    if (preference?.kind==='historyInfo') return say('Order history for suggestions is '+(state.useHistory?'on':'off')+'. Say “use order history” to remember up to five future orders here or “stop using order history” to clear the list.')
+    if (preference?.kind==='historyOn') {
+      clearChoices()
+      if (!tools.checkout) return say(unavailable)
+      state.useHistory=true
+      return say('I’ll use up to five new orders in this chat for suggestions. Say “stop using order history” to clear that list.')
+    }
+    if (preference?.kind==='negated') {
+      clearChoices()
+      return say('I kept your existing restrictions. Which diet should I look for?')
+    }
+    if (preference?.kind==='statement') {
+      clearChoices()
+      action='preferences'
+      updateTastes(state.tastes,preference.changes)
+      const t=state.tastes
+      if ((t.like==='chicken'||t.also?.includes('chicken'))&&(cart.restrictions.saved.diet!=='nonveg'||l.diets.size)) {
+        t.also=t.also?.filter(food=>food!=='chicken')
+        if (t.like==='chicken') t.like=t.also?.shift()
+        if (!resolvedQuery) return say('I’ll keep your dietary restrictions. Which alternative to chicken would you like?')
+      }
+      const notes=[
+        ...[...l.diets].map(d=>d==='veg'?'vegetarian dishes':d+' dishes'),
+        ...(t.like?['names mentioning '+[t.like,...(t.also??[])].join(' or ')]:[]),
+        ...(t.spice?[t.spice==='mild'?'lower spice levels':'higher spice levels']:[]),
+      ]
+      const avoid=t.dislikes.size?' I’ll skip dish names mentioning '+[...t.dislikes].join(' or ')+'.':''
+      if (!resolvedQuery) return say((notes.length?'I’ll look for '+notes.join(' and ')+' in this chat.':'Got it.')+avoid+
+        ' What would you like to try?')
+    }
+    const suggesting=preference?.kind==='suggest'
+    const usual=preference?.kind==='usual'
+    if (usual||suggesting) {
+      clearChoices()
+      action='suggest'
+      const t=state.tastes
+      if (usual&&!state.useHistory) return say('Order history is off. Say “use order history” to remember up to five future orders for suggestions in this chat. What would you like today?')
+      if (state.useHistory && (usual || (!t.like&&!t.spice&&state.recentOrders.length>=2))) {
+        const top=tools.checkout&&state.recentOrders.length>=2?
+          await frequent(state.recentOrders,id=>read<OrderView>('track_order',{order_id:id})):undefined
+        if (top) {
+          const dishes=await menu(top.restaurant)
+          const available=ranked(dishes.map(d=>({d,r:top.restaurant})))
+          const match=available.find(c=>c.id===top.id)
+          if (match && dishes.filter(d=>d.id===top.id).length===1 && fitsTaste(t,match,available) &&
+              (!raw.restaurant_id||raw.restaurant_id===top.restaurant) && cart.total+match.price<=(l.cap??Infinity)) {
+            choices(dishes.filter(d=>d.id===top.id).map(d=>({d,r:top.restaurant})))
+            return say('Looking at the last '+state.recentOrders.length+' orders in this chat, '+top.id+' appeared most often ('+top.count+' orders). To choose it, reply “add '+top.id+'”.')
+          }
+          if (usual) return say('I can’t recommend your usual with the current menu, cart or preferences. What would you like instead?')
+        }
+        if (usual) return say('I don’t have a clear repeat choice from recent orders in this chat. What would you like to try?')
+      }
+    }
+    if (!l.hold && !cart.restrictions.saved.unknown && !resolvedQuery) {
+      const conflict=requestedConflict(message,cart)
+      if (conflict && !/^remove\b/i.test(message)) {
+        clearChoices()
+        return say('That request conflicts with your '+(conflict==='diet'?'diet':conflict+' restriction')+'. Which alternative would you like to look for?')
+      }
+      if (/^(?:something|anything)(?: nice| good)?[.!?]?$/i.test(message)) {
+        clearChoices()
+        return clarify('dish')
+      }
+    }
+    const comparison=compareShown(message,state.choices)
+    function describeChoice() {
+      const c=comparison?.winner
+      if (!c || !comparison) return clarify('dish')
+      const detail=comparison.metric==='price'?'costs '+rupees(c.price):comparison.metric==='eta'?
+        'has an estimated delivery time of '+c.eta+' min':'has a spice level of '+c.spice+'/5'
+      return say('Among the options shown, '+c.id+' '+detail+'. To select it, reply “add '+c.id+'”.')
+    }
+    if (comparison?.question) return describeChoice()
+    if (comparison && !comparison.winner) return clarify('dish')
+    // Only the exact requested numeric correction on the next turn can bypass
+    // another model guess. All cart, item, restriction and budget checks still run.
+    const corrected=correction && message.toLowerCase().replace(/[.!]$/,'')==='make it '+correction.quantity &&
+      cart.items.length===1 && cart.items[0].dish_id===correction.id ? correction : undefined
+    const paused=l.hold || !!l.amount || allergy
+    const local:Proposal|undefined=paused?heldCommand(message):
+      corrected?{tool:'add_to_cart',mode:'set',quantity:corrected.quantity,dish_id:corrected.id}:
+      reviewWords.test(message)?{tool:'preview_order'}:
+      suggesting?{tool:'search_restaurants',args:state.tastes.like&&!state.tastes.also?.length?{query:state.tastes.like}:{}}:
+      resolvedQuery?{tool:'search_restaurants',args:{query:resolvedQuery}}:undefined
+    if (paused && !local) return say(hold+' Use a single command such as “remove D0001” or “track” followed by the order ID.')
+    const p=local??await model.decide({
+      message,history:structuredClone(state.history),
+      cart:cart.items.map(i=>({id:i.dish_id,quantity:i.quantity,price:i.unit_price})),
+      choices:state.choices.map(({id,restaurant,price,spice})=>({id,restaurant,price,spice})),
+    },signal)
+    signal.throwIfAborted()
+    if (!p || typeof p!=='object') return clarify('request')
+    modelTurn=!local
+    if (swapRequest && p.tool!=='swap_milder') return say(swapUnavailable)
+    if (comparison) {
+      if (p.tool==='clarify'||p.tool==='view_cart') return describeChoice()
+      if (p.tool!=='add_to_cart'||p.mode!=='add'||
+          (p.dish_id!==undefined && p.dish_id!==comparison.winner?.id)) return clarify('dish')
+    }
+    const removal=p.tool==='add_to_cart' && p.mode==='set' && p.quantity===0
+    if (!removal && paused &&
+        p.tool!=='track_order' && p.tool!=='request_cancel') return say(hold)
+    if (p.tool==='clarify') {
+      if (p.slot==='quantity'&&/^add /i.test(message)) {
+        state.quantityFor=literalSelection(message,state.choices,{tool:'add_to_cart',mode:'add',quantity:1})
+      }
+      return clarify(Object.hasOwn(questions,p.slot)?p.slot:'request')
+    }
+    if (p.tool==='view_cart') return say(cart.items.length?'Your cart totals '+rupees(cart.total)+'.':'Your cart is empty.')
+    if (p.tool==='track_order'||p.tool==='request_cancel') {
+      if (!tools.checkout) return say(unavailable)
+      const order=p.order_id??state.lastOrder
+      if (!validId(order) || (order!==state.lastOrder&&!message.includes(order))) return say('What is your order ID?')
+      const tracked=await read<{status:string,order_id:string,cancellable:boolean}>('track_order',{order_id:order})
+      if (tracked.order_id!==order) throw Error()
+      if (p.tool==='track_order'||!tracked.cancellable) return say('Order '+order+' is '+tracked.status+'.')
+      state.pending={kind:'cancel',order}
+      return say('Cancel order '+order+'? Reply yes or no.')
+    }
+    if (p.tool==='preview_order') {
+      if (!tools.checkout) return say(unavailable)
+      if (/^(?:please,? )?(?:make|swap|remove|add|replace)\b/i.test(message)) return clarify('request')
+      if (p.max_total!==undefined) {
+        if (!nonnegative(p.max_total)) return clarify('request')
+        if (l.etaMinutes!==undefined && p.max_total<(l.cap??Infinity))
+          return say('I have a delivery time limit. Please give any spending limit in rupees.')
+        l.cap=Math.min(l.cap??Infinity,p.max_total)
+        if (cart.restrictions.chat.cap!==l.cap) {
+          clearChoices()
+          emit({type:'cart',cart:{...cart,blocked:cart.blocked||cart.total>l.cap,
+            restrictions:{...cart.restrictions,chat:{...cart.restrictions.chat,cap:l.cap}}}})
+        }
+      }
+      if (!cart.items.length) return say('Your cart is empty.')
+      if (cart.total>(l.cap??Infinity)) return say('Your cart is above the spending limit. Reduce it before checkout.')
+      if (!withinTime(raw.eta_minutes)) return say('I can’t confirm delivery within your time limit. Please choose a faster option.')
+      if (!await canOrder()) return say(hold)
+      // Preexisting partial carts are indistinguishable from deliberate multi-line carts.
+      // Require a fresh choice derived from server state.
+      // This authorizes only a preview. Placement still requires its own explicit yes.
+      if (cart.items.length>1 && !reviewWords.test(message)) {
+        clearChoices()
+        state.reviewAll=snapshot
+        const list=cart.items.map(i=>i.quantity+' × '+i.dish_id).join(', ')
+        return say('Your cart contains '+list+' for '+rupees(cart.total)+'. If a swap stopped, remove the unwanted item by ID (for example, “remove '+
+          cart.items[0].dish_id+'”). To keep every item, reply “preview all items”.')
+      }
+      const preview=await read<{confirmation_id:string,expires_at:string,items:Cart['items'],total:number,
+        restaurant_id:string,budget:number,delivery_address:{label:string},eta_minutes:number,
+        max_total:number|null,above_2000:boolean,over_budget:boolean,reconfirmation_reasons:string[]}>('preview_order',l.cap===undefined?{}:{max_total:l.cap})
+      const deadline=Date.parse(preview.expires_at)
+      const reasons=[...(cart.total>2000?['ABOVE_2000']:[]),...(cart.total>cart.budget?['OVER_BUDGET']:[])]
+      if (!validId(preview.confirmation_id)||!Number.isFinite(deadline)||now()>=deadline||
+          preview.total!==cart.total||preview.restaurant_id!==raw.restaurant_id||preview.budget!==cart.budget||
+          preview.above_2000!==(cart.total>2000)||preview.over_budget!==(cart.total>cart.budget)||
+          preview.max_total!==(l.cap??null)||!nonnegative(preview.eta_minutes)||!withinTime(preview.eta_minutes)||
+          !preview.delivery_address?.label||preview.delivery_address.label!==raw.delivery_address?.label||
+          JSON.stringify(lines(preview.items))!==JSON.stringify(cart.items)||
+          JSON.stringify(preview.reconfirmation_reasons)!==JSON.stringify(reasons)) return say(expired)
+      const summary={items:cart.items,total:cart.total,eta:preview.eta_minutes,address:preview.delivery_address.label,
+        expires:preview.expires_at,reasons}
+      state.pending={kind:'place',confirmation:preview.confirmation_id,snapshot,preview:summary,deadline}
+      action='preview'
+      emit({type:'preview',summary,again:false})
+      return say(ask)
+    }
+    if (p.tool==='search_restaurants'||p.tool==='get_menu') {
+      clearChoices()
+      state.listedQuantity=discoveryQuantity(message)
+      if (p.tool==='search_restaurants') {
+        if (resolvedQuery) say('I’m using those words as a menu search. No new dietary restriction was applied or saved by this reply. Existing restrictions still apply.')
+        const args={...p.args}
+        if (l.cap!==undefined) args.max_price=Math.min(args.max_price??Infinity,l.cap)
+        if (l.etaMinutes!==undefined) args.max_eta_minutes=Math.min(args.max_eta_minutes??Infinity,l.etaMinutes)
+        const data=await read<SearchRestaurantsOutput>(p.tool,args)
+        choices(data.restaurants.filter(r=>r.is_open&&(!suggesting||!raw.restaurant_id||r.id===raw.restaurant_id))
+          .flatMap(r=>r.top_dishes.filter(d=>!suggesting||cart.total+d.price<=(l.cap??Infinity)).map(d=>({d,r:r.id}))))
+      } else choices((await menu(p.restaurant_id)).map(d=>({d,r:p.restaurant_id})))
+      action=p.tool
+      if (!state.choices.length) return say('No matching dishes found. What else would you like to try?')
+      if (suggesting && state.tastes.spice) return say('I put '+(state.tastes.spice==='mild'?'milder':'spicier')+' options first using the menu’s spice levels. Which dish would you like?')
+      return say('Which dish would you like?')
+    }
+    const rows=cart.items.map(i=>({id:i.dish_id,name:i.name}))
+    if (p.tool==='swap_milder') {
+      clearChoices()
+      const source=literalSelection(message,rows,p)
+      if (!source||!raw.restaurant_id) return clarify('dish')
+      const dishes=await menu(raw.restaurant_id)
+      const from=dishes.find(d=>d.id===source)
+      if (!from) throw new Refused()
+      // A versioned edit still only changes one line. Do not
+      // issue either write or leave actionable choices for an ambiguous follow-up.
+      const alternatives=ranked(dishes.filter(d=>d.spice_level<from.spice_level&&!rows.some(i=>i.id===d.id))
+        .sort((a,b)=>b.spice_level-a.spice_level).map(d=>({d,r:raw.restaurant_id!})))
+      action='swap_milder'
+      const list=alternatives.slice(0,3).map(d=>d.id+' ('+rupees(d.price)+', spice '+d.spice+'/5)').join(', ')
+      return say((list?'Milder options for '+source+' include '+list+'. ':'I found no eligible milder replacement. ')+swapUnavailable)
+    }
+    if (p.tool!=='add_to_cart'||!nonnegative(p.quantity)||p.quantity>50||!['set','add'].includes(p.mode)||
+        (!p.quantity&&!removal)) return clarify('request')
+    const answer=quantityFor?portions(message):undefined
+    if (answer && (p.mode!=='add'||(p.dish_id!==undefined&&p.dish_id!==quantityFor))) return clarify('dish')
+    const target=answer?quantityFor:comparison?.winner?.id??literalSelection(message,p.mode==='set'?rows:state.choices,p)
+    if (!target||!dishId(target)) return clarify('dish')
+    const requested=answer??editQuantity(message,p.mode,state.listedQuantity)
+    if (p.quantity!==requested) {
+      if (p.mode==='set') {
+        if (!requested||rows.length!==1) return clarify('quantity')
+        state.correctSet={id:target,quantity:requested}
+        return say('You asked for '+requested+' portion'+(requested===1?'':'s')+' of '+target+
+          ' but I got a conflicting count of '+p.quantity+'. Nothing changed. To set the quantity, reply “make it '+requested+'”.')
+      }
+      state.quantityFor=target
+      return say('How many portions of '+target+' would you like to add?')
+    }
+    const quantity=p.quantity
+    const expected=new Map(cart.items.map(i=>[i.dish_id,{quantity:i.quantity,price:i.unit_price}]))
+    let expectedRestaurant=raw.restaurant_id
+    if (removal) {
+      expected.delete(target)
+      if (!expected.size) expectedRestaurant=null
+    }
+    if (!removal) {
+      const restaurant=p.mode==='set'?raw.restaurant_id:state.choices.find(i=>i.id===target)?.restaurant
+      if (!restaurant) return clarify('restaurant')
+      const dishes=await menu(restaurant)
+      if (comparison) {
+        // Do not silently select a new winner after prices or availability change.
+        // The comparison is over the last displayed list only, at most eight options.
+        const menus=new Map([[restaurant,dishes]])
+        for (const option of state.choices) {
+          if (!menus.has(option.restaurant)) menus.set(option.restaurant,await menu(option.restaurant))
+          const currentDish=menus.get(option.restaurant)?.find(d=>d.id===option.id)
+          const metric=comparison.metric
+          const score=metric==='price'?currentDish?.price:metric==='eta'?currentDish?.eta_minutes:currentDish?.spice_level
+          if (!currentDish||!allowed(currentDish)||!onTime(currentDish)||score!==option[metric]) {
+            clearChoices()
+            return say('The menu changed. Review a fresh menu before choosing again.')
+          }
+        }
+      }
+      const dish=dishes.find(d=>d.id===target)
+      if (!dish || !allowed(dish)) return say(hold)
+      const selected=p.mode==='add'?state.choices.find(i=>i.id===target):undefined
+      const shown=p.mode==='set'?cart.items.find(i=>i.dish_id===target)?.unit_price:selected?.price
+      if (shown!==dish.price || (selected && (!onTime(dish) || selected.name!==dish.name || selected.spice!==dish.spice_level ||
+          selected.veg!==dish.veg_type || JSON.stringify(selected.allergens)!==JSON.stringify(dish.allergens)))) {
+        clearChoices()
+        return say('The menu changed. Review a fresh menu before choosing again.')
+      }
+      const prev=cart.items.find(i=>i.dish_id===target)
+      const total=cart.total+quantity*dish.price-(p.mode==='set'?prev?.line_total??0:0)
+      if (total>(l.cap??Infinity)) return say('That change exceeds the spending limit.')
+      expectedRestaurant=restaurant
+      expected.set(target,{quantity:quantity+(p.mode==='add'?prev?.quantity??0:0),price:dish.price})
+    }
+    action=p.mode
+    touched=true
+    // Pin the trusted turn snapshot even for adds. Never take a model version
+    // or fetch a newer one to replay the user's earlier instruction.
+    const result=await call('add_to_cart',{dish_id:target,quantity,mode:p.mode,expected_version:cart.version})
+    if (result.isError && (result.data as {error?:{code?:unknown}}|null)?.error?.code==='CART_CONFLICT') {
+      modelTurn=false
+      return say('Your cart changed. I did not apply this edit. Review the latest cart and tell me what you want to change.')
+    }
+    if (result.isError || !result.data || typeof result.data!=='object') throw new Refused()
+    // A later writer may still change the cart after commit. Verify before reporting success.
+    verifyEdit=(updated,restaurant)=>updated.version===cart.version+1 && restaurant===expectedRestaurant &&
+      updated.items.length===expected.size && new Set(updated.items.map(i=>i.dish_id)).size===expected.size &&
+      updated.items.every(i=>{
+        const line=expected.get(i.dish_id)
+        return line?.quantity===i.quantity && line.price===i.unit_price
+      })
+  } catch (e) {
+    modelTurn=false
+    state.pending=undefined
+    if (e instanceof AllergyChanged) {
+      clearChoices()
+      state.history=[]
+      say(allergyHold)
+      return emit({type:'cart',cart:null})
+    }
+    say(touched?uncertain:e instanceof Refused?'The tool refused this request. Review your cart and restrictions.':'I could not verify the current state. Try a fresh request.')
+    if (!cartRead) emit({type:'cart',cart:null})
+  } finally {
+    if (touched) {
+      clearChoices()
+      try {
+        const updated=await current()
+        if (verifyEdit) say(verifyEdit(updated.cart,updated.raw.restaurant_id)?'Check the updated cart.':uncertain)
+      } catch { state.pending=undefined;emit({type:'cart',cart:null});say('Cart unavailable. Refresh before continuing.') }
+    }
+    // Never turn a local clarification, refusal, approval or failed read into a later disclosure.
+    if (modelTurn && !signal.aborted && saved && !saved.unknown && !saved.allergens.length && !state.limits.allergens.size)
+      state.history=[...state.history.slice(-9),{message,action}]
+  }
+}
