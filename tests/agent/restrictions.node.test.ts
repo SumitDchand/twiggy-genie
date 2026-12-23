@@ -90,7 +90,7 @@ test('R24 F1 · removal and confirmed order management stay local under a dietar
 })
 
 test('R24 controls · food only explains a dish-name lookup, preserves limits and never approves',async()=>{
-  for (const query of ['kottu','khichdi','masala uttapam']) {
+  for (const query of ['kottu','appam','masala uttapam']) {
     const f=fixture()
     const question=await f.send('find me '+query+' under 500',search)
     for(const events of [question,await f.send('')]) {

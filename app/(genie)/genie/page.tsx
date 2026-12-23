@@ -7,6 +7,7 @@ import {presentation,type Availability} from '../../../src/agent/availability.ts
 import {accountChanged,begin,checkLines,DEADLINE,empty,profileChanged,receive,request,SESSION_CHANNEL,sessionGuard,settle,WARNINGS,type Shown} from './view.ts'
 import {allergyPause,chatNotices,hasChatRestrictions,type Caps} from '../allergyNotice.ts'
 import {noticeKind,type Notice} from '../session.ts'
+import type {TrackFrame} from '../../../src/agent/tracking.ts'
 import s from './genie.module.css'
 
 const money=(n:number)=>'₹'+n.toLocaleString('en-IN')
@@ -14,6 +15,46 @@ const reasons:Record<string,string>={ABOVE_2000:'above ₹2,000',OVER_BUDGET:'ab
 const status={calling:'Running',ok:'Complete',refused:'Declined',unknown:'Unverified'}
 const labels={veg:'Vegetarian',nonveg:'Non-vegetarian',egg:'Contains egg',eggetarian:'Eggetarian',jain:'Jain'}
 const tags=(values:string[])=>values.map(v=>v.replaceAll('_',' ')).join(', ')
+
+const STEPS=['PLACED','ACCEPTED','PREPARING','OUT_FOR_DELIVERY','DELIVERED'] as const
+const stepLabel:Record<string,string>={PLACED:'Placed',ACCEPTED:'Accepted',PREPARING:'Preparing',OUT_FOR_DELIVERY:'On the way',DELIVERED:'Delivered',CANCELLED:'Cancelled'}
+const clock=(iso:string|null)=>iso&&Number.isFinite(Date.parse(iso))?new Date(iso).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}):null
+
+// R31 (G3): live status pushed by /api/track (Server-Sent Events). Display only; order actions still go through chat.
+function OrderTracker({id}:{id:string}) {
+  const [frame,setFrame]=useState<TrackFrame|null>(null)
+  // Rendered only after a chat turn in the browser, so the capability check runs client-side.
+  const [note,setNote]=useState(()=>typeof EventSource==='undefined'?'Live tracking is unavailable here. Ask Genie to track the order.':'Connecting to live tracking…')
+  useEffect(()=>{
+    if (typeof EventSource==='undefined') return
+    const source=new EventSource('/api/track?order='+encodeURIComponent(id))
+    source.addEventListener('status',e=>{
+      try {
+        const next=JSON.parse((e as MessageEvent<string>).data) as TrackFrame
+        if (next.order_id===id && typeof next.status==='string' && Array.isArray(next.timeline)) {setFrame(next);setNote('Live')}
+      } catch {/* ignore a malformed frame */}
+    })
+    source.addEventListener('end',()=>{setNote('Final status');source.close()})
+    source.addEventListener('problem',e=>{
+      let message='Live tracking stopped. Ask Genie to track the order.'
+      try {const m=JSON.parse((e as MessageEvent<string>).data).message;if (typeof m==='string') message=m} catch {/* keep default */}
+      setNote(message);source.close()
+    })
+    source.onerror=()=>setNote(n=>n==='Final status'?n:'Reconnecting…')
+    return ()=>source.close()
+  },[id])
+  const status=frame?.status
+  const reached=new Set(frame?.timeline.filter(t=>t.reached).map(t=>t.status))
+  const eta=clock(frame?.estimated_delivery_at??null)
+  return <article className={s.tracker} aria-label={'Live tracking for order '+id}>
+    <div className={s.line}><h2>Order {id.length>14?id.slice(0,8)+'…':id}</h2>
+      <span className={s.badge} data-status={status??'PENDING'}>{status?stepLabel[status]??status:'Waiting'}</span></div>
+    {status==='CANCELLED'?<p>This order was cancelled.</p>:<ol className={s.steps}>
+      {STEPS.map(step=><li key={step} data-reached={reached.has(step)||undefined} aria-current={status===step?'step':undefined}>{stepLabel[step]}</li>)}
+    </ol>}
+    <small aria-live="polite">{note}{eta&&status!=='DELIVERED'&&status!=='CANCELLED'?' · Estimated arrival '+eta:''} · Simulated order</small>
+  </article>
+}
 
 function Restrictions({cart,caps}:{cart:Cart,caps:Caps}) {
   const {saved,chat,blockedItems}=cart.restrictions
@@ -96,9 +137,19 @@ export default function Genie() {
     return ()=>{clearTimeout(start);guard.change()}
   },[guard])
   function submit(e:FormEvent) {e.preventDefault();if (message.trim()) void send(message.trim())}
+  // R31: a fresh conversation. The server cancels any pending preview and chat-only limits; the cart and profile stay.
+  function newChat() {
+    if (!window.confirm('Start a new chat? Any order preview waiting for “yes” is cancelled, and restrictions you mentioned only in this chat stop applying. Your cart and saved profile stay.')) return
+    setShown(old=>({...old,rows:[],warning:null,from:0}))
+    void send('start new chat')
+  }
+  const lastPreview=rows.findLastIndex(r=>r.type==='preview')
+  const previewOpen=lastPreview>=0 && !rows.slice(lastPreview+1).some(r=>r.type==='user')
+  const canChat=!busy && !!ready?.model
+  const suggestions=['Veg biryani under ₹300','Something mild for lunch','Paneer dishes, kam teekha','Show my cart']
   return <main className={s.page}>
     <header><Link href="/" className={s.brand}><span aria-hidden="true">✳</span> Twiggy Genie</Link>
-      <Link href="/account">Delivery profile ↗</Link></header>
+      <nav aria-label="Main"><Link href="/genie" aria-current="page">Genie</Link><Link href="/account">Delivery profile</Link></nav></header>
     <div className={s.workspace}>
       <section className={s.chat} aria-label="Chat with Genie">
         <div ref={log} role="log" aria-live="polite" className={s.log}>
@@ -107,13 +158,17 @@ export default function Genie() {
             <h1>{view.title}</h1>
             <p>{view.detail}</p>
             {availability.kind==='signedOut'&&<Link href="/account">Log in or sign up</Link>}
+            {ready?.model&&<div className={s.chips} aria-label="Try asking">{suggestions.map(text=>
+              <button type="button" key={text} disabled={!canChat} onClick={()=>void send(text)}>{text}</button>)}</div>}
           </div>}
           {rows.map((r,i)=>{
-            if (r.type==='trace') return <div className={s.trace} key={i}><code>{r.tool}</code><span>{status[r.status]}</span></div>
+            if (r.type==='order') return <OrderTracker key={i} id={r.order_id}/>
+            if (r.type==='trace') return <div className={s.trace} data-status={r.status} key={i}><code>{r.tool}</code><span>{status[r.status]}</span></div>
             if (r.type==='choices') return <ol className={s.choices} key={i}>{r.choices.map(c=>
-              <li key={c.id}><strong>{c.name}</strong> · {money(c.price)}<br/>
-                <small>{c.id} · {c.restaurant} · Spice {c.spice}/5{c.eta!==null && ' · About '+c.eta+' min'}</small><br/>
+              <li key={c.id}><strong>{c.name}</strong><span className={s.price}>{money(c.price)}</span>
+                <small>{c.id} · {c.restaurant} · Spice {c.spice}/5{c.eta!==null && ' · About '+c.eta+' min'}</small>
                 <small>{labels[c.veg]} · {c.allergens.length?'Tagged '+tags(c.allergens):'No allergen tags listed'}</small>
+                {ready?.model&&<button type="button" disabled={!canChat} aria-label={'Add '+c.name+' to cart'} onClick={()=>void send('add 1 '+c.id)}>Add</button>}
               </li>)}</ol>
             if (r.type==='preview') return <article className={s.summary} key={i}>
               <h2>{r.again?'Confirm again':'Review your order'}</h2>
@@ -123,43 +178,56 @@ export default function Genie() {
               {r.summary.reasons.length>0 && <p className={s.warning}>This is {r.summary.reasons.map(reason=>reasons[reason]).join(' and ')}.</p>}
               <ul aria-label="Checks for this review">{checkLines(r.checks).map((line,j)=><li key={j}><small>{line}</small></li>)}</ul>
               <small>Valid until {new Date(r.summary.expires).toLocaleTimeString()}</small>
+              {i===lastPreview&&previewOpen&&ready?.model&&<div className={s.actions}>
+                <button type="button" disabled={!canChat} onClick={()=>void send('yes')}>{r.again?'Confirm again':'Place order'} · {money(r.summary.total)}</button>
+                <button type="button" className={s.secondary} disabled={!canChat} onClick={()=>void send('no')}>Cancel</button>
+              </div>}
             </article>
             return <p key={i} className={r.type==='user'?s.user:s.reply}>{r.text}</p>
           })}
           {shown.warning && <p role="alert" className={s.warning}>{WARNINGS[shown.warning]}</p>}
         </div>
         <div className={s.composer}>
-          <div role="status" className={s.notice}>{view.notice}</div>
           <form onSubmit={submit}>
             <input aria-label="Message Genie" disabled={busy||!ready?.model} value={message} maxLength={1000}
-              placeholder={busy?'Checking with Twiggy…':ready?.model?'Ask Genie about a dish':'Chat unavailable'} onChange={e=>setMessage(e.target.value)}/>
+              placeholder={busy?'Checking with Twiggy…':ready?.model?'Ask for a dish, a budget or “checkout”':'Chat unavailable'} onChange={e=>setMessage(e.target.value)}/>
             <button disabled={!message.trim()||busy||!ready?.model}>Send ↑</button>
           </form>
+          <div role="status" className={s.notice}>{view.notice}</div>
         </div>
       </section>
       <aside className={s.cart} aria-label="Server cart">
         <div className={s.line}><h2>Your cart</h2>
           {availability.kind!=='signedOut'&&availability.kind!=='origin'&&
-            <button type="button" disabled={busy} onClick={()=>void send('')}>Refresh</button>}</div>
-        {!cart?<p>{view.cart||'Checking your cart…'}</p>:<>
-          {!cart.items.length && <p>Your cart is empty.</p>}
+            <button type="button" className={s.link} disabled={busy} onClick={()=>void send('')}>Refresh</button>}</div>
+        {!cart?<p className={s.empty}>{view.cart||'Checking your cart…'}</p>:<>
+          {!cart.items.length && <p className={s.empty}>Your cart is empty.</p>}
           {cart.items.map(item=><div className={s.line} key={item.dish_id}>
-            <span>{item.quantity} × {item.name}<small>{item.dish_id} · {money(item.unit_price)} each</small></span>
+            <span className={s.item}>{item.name}<small>{item.dish_id} · {money(item.unit_price)} each</small></span>
+            {ready?.model?<span className={s.stepper}>
+              <button type="button" disabled={!canChat} aria-label={(item.quantity>1?'Decrease ':'Remove ')+item.name}
+                onClick={()=>void send(item.quantity>1?'set '+item.dish_id+' to '+(item.quantity-1):'remove '+item.dish_id)}>−</button>
+              <output aria-label={'Quantity of '+item.name}>{item.quantity}</output>
+              <button type="button" disabled={!canChat||item.quantity>=50} aria-label={'Increase '+item.name}
+                onClick={()=>void send('set '+item.dish_id+' to '+(item.quantity+1))}>+</button>
+            </span>:<span>× {item.quantity}</span>}
             <strong>{money(item.line_total)}</strong></div>)}
           <div className={s.total}><span>Total</span><b>{money(cart.total)}</b></div>
           <p>Default budget · {money(cart.budget)}</p>
           {cart.total>cart.budget && <p className={s.warning}>{money(cart.total-cart.budget)} over budget</p>}
           <small>From view_cart · Revision {cart.version}</small>
+          {ready?.model&&ready.checkout&&cart.items.length>0&&<button type="button" className={s.ghost} disabled={!canChat} onClick={()=>void send('checkout')}>Review order</button>}
           <Restrictions cart={cart} caps={{chat:!!ready?.model,checkout:!!ready?.model&&!!ready.checkout}}/>
         </>}
         {ready?.model&&ready.checkout&&<section className={s.limits} aria-label="Order suggestions">
           <strong>Order history for suggestions · {ready.useHistory?'On':'Off'}</strong>
           <p>When on, Genie remembers up to five new orders in this chat. Turning it off clears this list and keeps your orders and restrictions.</p>
-          <button type="button" disabled={busy} onClick={()=>void send(ready.useHistory?'stop using order history':'use order history')}>
+          <button type="button" className={s.link} disabled={busy} onClick={()=>void send(ready.useHistory?'stop using order history':'use order history')}>
             {ready.useHistory?'Turn off and clear list':'Use order history'}</button>
         </section>}
-        {ready?.model&&<button type="button" disabled={busy} onClick={()=>void send('reset tastes')}>Reset likes, dislikes and spice preferences</button>}
-        {cart&&<p className={s.note}>{ready?.model&&'Depending on server configuration, chat messages may be sent to an external AI model provider; don’t include personal or health details. Refreshing clears approvals. Chat understands limited English. '}Save restrictions in your profile. Menu tags cannot verify kitchen cross-contact.</p>}
+        {ready?.model&&<button type="button" className={s.ghost} disabled={busy} onClick={newChat}>Start new chat</button>}
+        {ready?.model&&<button type="button" className={s.link} disabled={busy} onClick={()=>void send('reset tastes')}>Reset likes, dislikes and spice preferences</button>}
+        {cart&&<p className={s.note}>{ready?.model&&'Depending on server configuration, chat messages may be sent to an external AI model provider; don’t include personal or health details. Refreshing clears approvals. Chat understands English and some Hinglish. '}Save restrictions in your profile. Menu tags cannot verify kitchen cross-contact.</p>}
       </aside>
     </div>
   </main>

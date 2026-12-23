@@ -15,10 +15,13 @@ This is a **reviewable draft, not a release**. Read the status table before rely
 | Web account `/account`, `/api/auth` | Implemented, needs [src/db/accounts.sql](src/db/accounts.sql) | Signup, login, profile and logout |
 | Genie page `/genie`, `/api/chat` | Implemented, **chat off unless a planner is chosen** | `GENIE_MODEL_PROVIDER=local` uses the deterministic rule planner (no network, no key). `gemini` uses the Gemini REST adapter (needs `GEMINI_API_KEY`). Streams a tool trace, choices, cart and preview |
 | Hosted model adapters | Gemini, xAI Grok, Groq (OpenAI-compatible) | Same closed action set and argument checks for all three; restaurant text is never sent. Gemini answered live (`gemini-3.1-flash-lite`); xAI and Groq are tested with a fake network only |
+| Live order tracking (G3) | Implemented (R31) | `GET /api/track?order=…` streams Server-Sent Events: a status frame on each change, `end` at DELIVERED or CANCELLED, and a self-close at about 55 s so the browser reconnects. The Genie page shows a live progress card after each order. Read-only, owner-only |
+| Streaming tool trace (G1) | Implemented | Every tool call streams as a live step (running, complete, declined) in the chat |
+| Preference memory (G2) | Partial | Likes, dislikes and spice level are kept for the signed-in session in PostgreSQL. They are not yet saved across sessions; allergies and diet live in the delivery profile |
 | Intent evaluation (M6) | **Measured on a local stack with the rule planner: 24/40 success, 0 constraint violations** | See [Intent evaluation](#intent-evaluation-m6). Not a live-LLM or deployed measurement |
 
-**Verified locally (R29, 23 Dec 2026):**
-- **Test environment:** a production build (`next build`), loopback only, against a disposable PostgreSQL 17 database with the seeded catalogue. Used synthetic users and simulated orders. Run with `TWIGGY_CHECKOUT=on` and `GENIE_MODEL_PROVIDER=local`.
+**Verified locally (R31, 24 Dec 2026):**
+- **Test environment:** a production build (`next build`), loopback only, against a disposable PostgreSQL 17 database with the seeded catalogue and all four schemas. Used synthetic users and simulated orders. Run with `TWIGGY_CHECKOUT=on` and `GENIE_MODEL_PROVIDER=local`.
 - **HTTP smoke: 35/35.** Covers:
   - pages;
   - eval token;
@@ -28,9 +31,21 @@ This is a **reviewable draft, not a release**. Read the status table before rely
   - signup, login, profile and logout;
   - the web-chat order lifecycle: search → add → "make it two" → preview → "yes" places exactly one order → track → cancel only after "yes";
   - injection-style text places nothing.
-- **Tests:** offline 562/562; Vitest 31/31 (PostgreSQL and SDK); checkout PostgreSQL suites 21/21. Typecheck and lint are clean.
+- **R31 end-to-end probe: 25/25.** Covers:
+  - Hinglish price cap ("300 ke andar");
+  - one-click Add and the − / + steppers;
+  - preview → yes → one order;
+  - the live tracking stream: first frame PLACED, no restaurant text, another user refused, no session 401, cross-site 403;
+  - hold exits ("show my cart", plain-language removal, adds still blocked) and Start new chat;
+  - benign phrasing not held;
+  - a saved allergy still pauses recommendations;
+  - no reply calls a dish safe.
+- **Tests:** offline 591/591; Vitest 31/31 (PostgreSQL and SDK); PostgreSQL suites 30/30 (checkout 21, chat memory 9). Typecheck and lint are clean.
+- **M6 (rule planner): 24/40, 0 violations**, unchanged from R29.
 
-**Not verified:** a deployment, a live LLM provider, a third-party MCP client (Inspector or Claude Desktop) against the running route, or real-browser interaction for the R29 changes. No organizer results.
+**Production:** Vercel deploys from `main`. Neon has all schemas, including `tg_chat_sessions` (applied 24 Dec over the direct connection). Live checks after deploy are no-write only: pages, `/mcp` 401 without a bearer, foreign Origin 403. A signed-in walkthrough on the live site is left for the owner.
+
+**Not verified:** a live-LLM M6 run (Groq), a third-party MCP client (Inspector or Claude Desktop) against the deployed route, or real-browser interaction by Claude. No organizer results.
 
 ## Setup
 
@@ -79,6 +94,7 @@ npm run start
 npm run seed                                   # src/db/schema.sql + catalogue
 psql "$DATABASE_URL" -f src/db/accounts.sql
 psql "$DATABASE_URL" -f src/checkout-store/schema.sql
+psql "$DATABASE_URL" -f src/db/chat.sql        # chat-session memory (needed by /api/chat)
 export APP_ORIGIN=http://127.0.0.1:3000
 export GENIE_MODEL_PROVIDER=local              # or gemini, with GEMINI_API_KEY and GENIE_MODEL
 export TWIGGY_CHECKOUT=on                      # serve S2 tools and chat checkout (simulated orders)
@@ -111,6 +127,7 @@ The local planner is a small, deterministic English rule set, not an LLM. It is 
 | `npm run test:checkout-db` | `TEST_DATABASE_URL` | S2 checkout store on PostgreSQL (disposable schemas): placement, double-placement race, expiry, stale cart, profile or price, closed restaurant, catalog changes during lock waits, isolation, rollback |
 | `npm run test:checkout-route-db` | `TEST_DATABASE_URL` | SDK client → MCP route factory with checkout enabled, on PostgreSQL (disposable schemas, synthetic identities): journey, reconfirmation, one-use confirmation, staleness, isolation, failures. Exercises the staged composition, not the public route |
 | `node --test tests/eval/*.node.test.ts` | — | M6 scaffold with a fake transport: scoring, adversarial confirmation order, errors, timeouts, cleanup, CLI boundaries. Synthetic only; also in `test:offline` |
+| `node --test tests/agent/chatStore.pg.ts` | `TEST_DATABASE_URL` | Chat-session memory on PostgreSQL (disposable schemas): compare-and-set races, leases, expiry and sweep, corrupt state, and two route instances sharing one database (cross-instance approval, concurrent yes, crashed turn, profile change) |
 | `npm test` | `TEST_DATABASE_URL` for the database cases | `test:offline`, then every Vitest suite |
 | `node --test tests/agent/restrictions.node.test.ts` | — | Focused restriction parsing and controller checks (also in `test:offline`). Regression inputs, not intent-success measurement |
 | `npm run typecheck`, `npm run lint` | — | TypeScript and ESLint |
@@ -152,25 +169,24 @@ Connect an MCP client (for example `npm run inspector`) over Streamable HTTP to 
     - If only a soft preference (spice, rating or cuisine) emptied the results, it shows the closest options and names the preference it relaxed.
     - If the city does not serve the dish at all, it offers clearly labelled *different* dishes.
     - Both keep the price cap, delivery time, diet and allergy rules, and nothing is added until you pick.
+- **One-click controls (R31).** Dish cards have an **Add** button, the cart has **− / +** steppers, the preview has **Place order** and **Cancel**, and the sidebar has **Review order** and **Start new chat**. Each button sends an ordinary chat message (`add 1 D0001`, `set D0001 to 2`, `remove D0001`, `checkout`, `yes`, `no`, `start new chat`). The controller handles those exact commands without the model, and every cart, restriction, budget and consent check still runs. A button cannot place an order that a typed "yes" could not.
 - **Conversation controller.** The controller (`src/agent/genie.ts`) is covered by `tests/agent/*.node.test.ts`, with scripted model proposals and synthetic tool responses. With the local planner it also ran end-to-end against the real route (above):
-- **Conversation controller (offline-tested only).** The controller that will sit behind chat is exercised by `tests/agent/*.node.test.ts`. These tests use scripted model proposals and synthetic tool responses, and they describe intended behaviour, not a working chat feature:
-  - **Limited English detection.** It recognizes a small English vocabulary by pattern matching. Phrasing outside that vocabulary can be missed or misread, including some common contractions and time phrases, and other languages. Treat it as a draft.
+  - **English plus a small Hinglish lexicon.** Pattern matching covers a limited English vocabulary. A versioned lexicon (`normalizeLexicon` in `src/agent/safety.ts`) rewrites listed phrases first: "kam teekha" → mild, "300 ke andar" → under 300, "do plate" → two portions, "mujhe X chahiye", "X dikhao", "jaldi", plus common spellings (panir, biriyani). The lexicon never adds or removes a restriction. Other phrasing can still be missed.
   - **Dish-name clarification.** For an unfamiliar dish name, Genie asks whether it is only a dish search.
     - "food only" resumes the search, and Genie states that no dietary restriction was applied or saved.
     - "avoid peanuts" records a conversation-local restriction and pauses recommendations and ordering.
     - Neither reply approves a purchase.
-  - **Holds last for the whole conversation.** Wording that looks like a dietary or health requirement is not applied as a filter. Examples: "diabetic meals", "low sodium food", "keto", "lactose friendly".
+  - **Holds last for the conversation, with clear exits.** Wording that looks like a dietary or health requirement is not applied as a filter. Examples: "diabetic meals", "low sodium food", "keto", "lactose friendly", "no onion", "without garlic".
     - It pauses recommendations and ordering for the rest of that conversation, and "food only" does not release it.
-    - Only a new chat conversation clears the hold, for example after signing out and back in, or after a restart.
-    - Removing items still works. When checkout is enabled, tracking or cancelling an order still works, with cancellation needing a yes.
-  - **False positives.** The same cue matching also holds some ordinary dish requests. Examples found in offline probes: "boneless chicken", "seedless grapes", "salted lassi", "sugarcane juice", "diet coke", "low price meals". This is a deliberate conservative cost.
+    - **Exits stay open (R31):** plain removals ("remove the paneer one", "delete D0522", "pav bhaji hata do"), "show my cart", tracking, cancelling with a yes, and **Start new chat**. A new chat clears the hold and anything said only in that chat, cancels a waiting preview, and keeps the cart and saved profile.
+  - **Fewer false positives (R31).** Ordinary request words ("only", "can you", "proceed", "okay") and catalogue dish words (noodles, thali, chole, gulab jamun…) no longer trigger a hold, and "no rush" or "not too spicy" are read as timing or spice. Avoidance phrasing ("no X", "without X", "X-free", "allergic to X") and health words are still held. `tests/agent/benignPhrasing.node.test.ts` checks 19 benign phrases and 15 phrases that must still pause ordering. Some ordinary requests ("boneless chicken", "diet coke", "low price meals") are still held, which is a deliberate conservative cost.
     - Conversely, some health-related wording, such as "pcos" or "high protein", is still treated as a dish name, with the "food only" warning above.
     - Neither list is exhaustive.
   - An unsupported allergy such as sesame keeps ordering paused; items can still be removed.
-  - **Not saved, not a guarantee.** Chat history, chat-stated restrictions and holds are process-local.
-    - They are not saved to the delivery profile.
-    - They can disappear on restart or in a new session.
-    - They do not reach other sessions or direct MCP clients.
+  - **Kept for the session, not saved to the profile, not a guarantee.** Chat history, chat-stated restrictions, holds and a pending preview are stored server-side in PostgreSQL (`tg_chat_sessions`), so they survive serverless instance changes.
+    - They belong to one signed-in session and expire with it. Cleanup deletes expired and logged-out sessions' rows.
+    - They are not saved to the delivery profile and do not reach other sessions or direct MCP clients.
+    - While a turn runs, the stored copy has no pending approval, so a crashed turn can never leave a usable "yes" behind.
     - Save restrictions in the delivery profile.
     - No chat restriction, hold or menu tag is a dietary or allergy safety guarantee.
 

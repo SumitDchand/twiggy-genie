@@ -22,8 +22,44 @@ const ordinary=new Set((
   'check out cart view checkout preview place order track status cancel delivery total how much is cost '+
   'vegetarian veg jain eggetarian nonveg indian south north dessert desserts street chinese healthy seafood '+
   'light nice quick office house whatever they recommend chicken prawn prawns fish mutton fried '+
-  'rice curry paneer butter masala dal biryani biryanis pizza dosa idli chaat roti'
+  'rice curry paneer butter masala dal biryani biryanis pizza dosa idli chaat roti '+
+  // R31 (owner-approved): ordinary request words and catalogue dish words. None names an ingredient to avoid or a
+  // health condition; avoidance phrasing ("no X", "without X", "X-free", "allergic to X") is still parsed separately.
+  'only can you could will need give have some any also just now today tonight okay ok thanks thank proceed continue go ahead keep '+
+  'items item good tasty popular top rated hungry cheap affordable people family friends party kids portion plates plate '+
+  'combo large regular special salad vada puri fry grilled bowl millet khichdi sprouts tikka hyderabadi quinoa dum gulab jamun '+
+  'rasmalai mysore rava upma manchurian bhaji bhel medu lemon chilli hakka noodles fruit custard chocolate brownie chettinad '+
+  'sambar schezwan dabeli kathi roll kung pao pani jeera makhani kadai chole bhature aloo paratha rogan josh coastal pav fish thali'
 ).split(' '))
+// R31: a small, versioned Hinglish and spelling lexicon. It rewrites only listed phrases into English the parser already
+// handles; it never adds or removes a restriction on its own. Shared by the controller before parsing and the model.
+export const LEXICON_VERSION=1
+const lexicon:[RegExp,string][]=[
+  [/\b(?:thoda kam|kam) (?:teekha|tikha|teekhi|spicy|mirch)\b|\bless (?:teekha|tikha|teekhi|mirch)\b|\bnot (?:too|very|so) spicy\b/g,'mild'],
+  [/\b(?:zyada|jyada|bahut|extra) (?:teekha|tikha|teekhi|spicy)\b/g,'spicy'],
+  [/\b(?:teekha|tikha|teekhi)\b/g,'spicy'],
+  [/\bno (?:rush|hurry|worries|pressure)\b|\bjaldi nahi\b/g,' '],
+  [/\bjaldi(?: se)?\b/g,'quick'],
+  [/\b(?:pure veg|shuddh shakahari|shakahari)\b/g,'veg'],
+  [/\b(?:non[- ]veg|maansahari|nonvegetarian)\b/g,'nonveg'],
+  [/\bek plate\b/g,'one portion'],[/\bdo plates?\b/g,'two portions'],[/\bteen plates?\b/g,'three portions'],
+  [/(\d+)\s*(?:rs|rupees?|₹)?\s*(?:ke andar|ke under|se kam)\b/g,'under $1'],
+  [/(\d+)\s*(?:rs|rupees?|₹)?\s*tak\b/g,'up to $1'],
+  [/\b(?:khana|khaana)\b/g,'food'],
+  [/^mujhe (.+?) (?:chahiye|chahie|chaiye)$/,'i want $1'],
+  [/^(.+?) (?:dikhao|dikha do)$/,'show $1'],
+  [/\b(?:panir|paner)\b/g,'paneer'],[/\b(?:biriyani|biriani|briyani|biryanni)\b/g,'biryani'],
+  [/\b(?:chiken|chikken|chicken)\b/g,'chicken'],[/\bdosai\b/g,'dosa'],
+]
+export function normalizeLexicon(text:string) {
+  const trimmed=text.trim()
+  let s=trimmed.normalize('NFKC').toLowerCase().replaceAll('’',"'").replace(/\s+/g,' ')
+  const before=s
+  for (const [pattern,replacement] of lexicon) s=s.replace(pattern,replacement)
+  s=s.replace(/\s+/g,' ').replace(/ ([,.!?])/g,'$1').trim()
+  // Unchanged text keeps its original casing (dish ids, order ids).
+  return s===before?trimmed:s
+}
 const prohibition=/\b(?:(?:(?:can ?not|can't|don't|do not|must not|mustn't|shouldn't|should not|unable to|not able to)\s+(?:eat|have|tolerate|consume))|allergic to|allergy to|allergies:|sensitive to|intolerant to|stay away from|avoid|without|no)\s+(.+)$/u
 const price=/\b(under|below|at most|up to|no more than|budget(?: of)?|max(?:imum)?)\s*[:=]?\s*(₹|rs\.?|inr)?\s*(\d+(?:,\d+)*(?:\.\d+)?)(?:\s*(rupees?|rs|inr)\b)?/g
 const deliveryTime=/\b(arrives? in|within|in|under|below|up to|at most|no more than|max(?:imum)?)\s+(\d{1,4}(?:\.\d{1,4})?|an?)\s*[-‐‑–]?\s*(minutes?|mins?|m|hours?|hrs?|h)\b(?:\s+(?:and )?(\d{1,2})\s*(?:minutes?|mins?|m)\b)?/g

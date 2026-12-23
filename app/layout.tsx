@@ -2,8 +2,8 @@ import type { Metadata } from 'next'
 import type { ReactNode } from 'react'
 
 export const metadata: Metadata = {
-  title: 'Twiggy Genie · Catalog preview',
-  description: 'A first look at the supplied Twiggy restaurant catalog.',
+  title: 'Twiggy Genie · AI food-ordering assistant',
+  description: 'Order food by asking: an AI assistant that previews every order and waits for your yes. Simulated orders only.',
 }
 
 export default function RootLayout({ children }: { children: ReactNode }) {

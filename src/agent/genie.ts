@@ -3,7 +3,7 @@ import {fitsTaste,frequent,preferenceTurn,rank,tastes,updateTastes} from './pref
 import type {OrderView} from '../domain/checkout-types.ts'
 import type {CartView,DishView,GetMenuOutput,SearchRestaurantsOutput,ToolName} from '../domain/types.ts'
 import type {Cart,Choice,Event,GenieModel,ModelInput,Proposal,Summary,Tools} from './contract.ts'
-import {cartData,eligible,foodOnly,limits,lines,nonnegative,requestedConflict,restrict} from './safety.ts'
+import {cartData,eligible,foodOnly,limits,lines,nonnegative,normalizeLexicon,requestedConflict,restrict} from './safety.ts'
 
 type Approval = {kind:'cancel',order:string}|{
   kind:'place',confirmation:string,challenge?:string,preview:Summary,snapshot:string,deadline:number
@@ -45,14 +45,40 @@ const rupees=(n:number)=>'₹'+n.toLocaleString('en-IN')
 const stopWords=/^(no|stop|never mind|nevermind)[.!]?$/i
 const approvalWords=/^yes[.!]?$/i
 const reviewWords=/^preview all items[.!]?$/i
+// R29 live fix: if the model call fails on an exact checkout command, fall back to requesting a preview instead of
+// failing the turn. It only requests a preview: every check below still runs and placement still needs a fresh yes.
+const checkoutWords=/^(?:please,? )?(?:check ?out|place (?:the |my )?order)(?: please)?[.!]?$/i
 const reviewQuestion=/^preview all items\?$/i
 const swapUnavailable='Automatic swaps are unavailable. I didn’t edit your cart. Ask for the menu to make a separate choice.'
 const unitQuestion=(amount:string)=>'For “'+amount+'”, did you mean hours, minutes or rupees? Reply with the unit.'
 
+// R31: a fresh conversation. Burns any pending approval and chat-only limits; the cart and saved profile stay.
+const newChatWords=/^(?:please,? )?(?:start (?:a )?(?:new|fresh) (?:chat|conversation)|new chat|start over|reset (?:the |this )?chat|clear (?:the |this )?chat|naya chat(?: shuru karo)?)(?: please)?[.!]?$/i
+export const isNewChat=(message:string)=>newChatWords.test(message.trim())
+const newChatText='Started a new chat. Your cart and saved delivery profile are unchanged, and any earlier preview was cancelled. '+
+  'Restrictions mentioned only in the earlier chat no longer apply here, so tell me again if they matter, or save allergies in your delivery profile.'
+// R31: plain removal phrasing ("delete the paneer one", "pav bhaji hata do") maps to one canonical
+// "remove <item>" text. A removal only lowers the cart, and the item still resolves against the server cart.
+export function canonicalRemoval(message:string) {
+  const s=message.normalize('NFKC').toLowerCase().replaceAll('’',"'").replace(/\s+/g,' ').trim()
+    .replace(/[.!]+$/,'').replace(/^please,? /,'').replace(/,? please$/,'')
+  const item='((?:the )?[a-z0-9][a-z0-9 ]{0,40}?)'
+  const m=new RegExp('^(?:remove|delete|drop|take out|take off)(?: '+item+')?(?: from (?:my |the )?(?:cart|order))?$').exec(s)??
+    new RegExp('^'+item+' (?:hata do|hatao|hata dijiye|nikal do|nikalo|remove kar do|remove karo)$').exec(s)??
+    new RegExp('^(?:hata do|hatao|nikal do) '+item+'$').exec(s)
+  if (!m) return
+  const value=(m[1]??'it').trim()
+  if (/\b(?:and|or|all|everything|except)\b/.test(value)) return
+  return 'remove '+value
+}
+const viewWords=/^(?:please,? )?(?:(?:show|view|see|open|check)(?: me)? (?:my |the )?cart|(?:my |the )?cart|what'?s in (?:my |the )?cart\??|cart dikhao)(?: please)?[.!]?$/i
+
 // During a hold, never send the current text to a model, even for order management.
 // These narrow commands still go through normal selection, tool and consent checks.
 function heldCommand(message:string):Proposal|undefined {
-  if (/^remove (?:D\d{4}|it|this|that|one|(?:the )?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|last)(?: one)?)[.!]?$/i.test(message))
+  if (viewWords.test(message)) return {tool:'view_cart'}
+  const removal=canonicalRemoval(message)
+  if (removal && /^remove (?:the )?(?:d\d{4}|[a-z][a-z ]{0,40})$/.test(removal))
     return {tool:'add_to_cart',mode:'set',quantity:0}
   const match=/^(track|cancel)(?: (?:it|(?:my )?(?:last )?order|(?:(?:my )?order )?([a-z0-9_-]{1,100})))?[.!]?$/i.exec(message)
   if (!match || (match[2] && !/^(?:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|[a-z]+[-_]\d+)$/i.test(match[2]))) return
@@ -97,13 +123,13 @@ export function rememberRestrictions(state:Conversation,message:string) {
 // Trusted code owns all consent transitions. The client sends a message, never tool arguments.
 export async function turn(state:Conversation,input:string,opts:Options) {
   const {tools,model,emit,signal,now=Date.now}=opts
-  const availableActions=!model?' Your cart is read-only here.':tools.checkout?' You can still remove items or track an existing order.':' You can still remove items.'
+  const availableActions=!model?' Your cart is read-only here.':tools.checkout?' You can still remove items (say “remove the paneer one”), view your cart, track an existing order or say “start new chat”.':' You can still remove items (say “remove the paneer one”), view your cart or say “start new chat”.'
   const allergyHold='Ordering and recommendations are paused. Menu tags cannot verify every ingredient or kitchen cross-contact for your allergy.'+availableActions
   if (state.historyProfileVersion!==opts.profileVersion) {
     state.history=[]
     state.historyProfileVersion=opts.profileVersion
   }
-  const message=input.trim()
+  const message=normalizeLexicon(input)
   const legacySwap=state.swap!==undefined
   // A single available menu item must not turn a request for an alternative into an add.
   const wording=message.normalize('NFKC').toLowerCase().trim().replace(/\s+/g,' ')
@@ -114,7 +140,10 @@ export async function turn(state:Conversation,input:string,opts:Options) {
   const stop=stopWords.test(message)
   const reviewAll=state.reviewAll
   const previousAmount=state.limits.amount
-  const resolvedQuery=rememberRestrictions(state,message)
+  const fresh=isNewChat(message)
+  if (fresh) Object.assign(state,newConversation(),
+    {tastes:state.tastes,useHistory:state.useHistory,recentOrders:state.recentOrders,historyProfileVersion:opts.profileVersion})
+  const resolvedQuery=fresh?undefined:rememberRestrictions(state,message)
   const quantityFor=state.quantityFor
   const correction=state.correctSet
   state.correctSet=undefined
@@ -202,6 +231,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
   }
   try {
     const {raw,cart,snapshot}=await current()
+    if (fresh) return say(newChatText)
     const l=state.limits
     const allergy=cart.restrictions.saved.unknown||cart.restrictions.saved.allergens.length>0||l.allergens.size>0
     // A pending food clarification alone is not a declared restriction.
@@ -237,7 +267,9 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       return say('Stopped. I made no changes.')
     }
     const managingOrder=/^(?:track|cancel)\b/i.test(message) || (yes && prior?.kind==='cancel')
-    if (allergy && !managingOrder && !/^remove\b/i.test(message)) {
+    // R31: removals (in plain phrasing) and viewing the cart stay available during any pause.
+    const exitTurn=/^remove\b/i.test(message)||!!canonicalRemoval(message)||viewWords.test(message)
+    if (allergy && !managingOrder && !exitTurn) {
       if (preference?.kind==='statement') updateTastes(state.tastes,preference.changes)
       return say(allergyNotice+(l.amount?' '+unitQuestion(l.amount):''))
     }
@@ -254,17 +286,17 @@ export async function turn(state:Conversation,input:string,opts:Options) {
         'There is no pending dish search. I kept your restrictions and cleared any approval.')
     }
     if (((l.hold && !l.foodQuery) || cart.restrictions.saved.unknown) &&
-        !managingOrder && !/^remove\b/i.test(message)) {
+        !managingOrder && !exitTurn) {
       clearChoices()
       return say(hold)
     }
-    if (l.amount && !managingOrder && !/^remove\b/i.test(message)) {
+    if (l.amount && !managingOrder && !exitTurn) {
       clearChoices()
       return say(unitQuestion(l.amount))
     }
     if (previousAmount && !l.amount)
       return say('I updated the limit. Please repeat your request.')
-    if (l.foodQuery && !managingOrder && !/^remove\b/i.test(message)) {
+    if (l.foodQuery && !managingOrder && !exitTurn) {
       clearChoices()
       action='clarify'
       return say(foodQuestion)
@@ -311,6 +343,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       if (!validId(order.order_id)||order.status!=='PLACED'||order.total!==cart.total) throw Error()
       state.lastOrder=order.order_id
       if (state.useHistory) state.recentOrders=[...state.recentOrders.filter(id=>id!==order.order_id),order.order_id].slice(-5)
+      emit({type:'order',order_id:order.order_id})
       return say('Order '+order.order_id+' placed for '+rupees(cart.total)+'.')
     }
     if (prior) say('Previous approval cleared.')
@@ -371,7 +404,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
     }
     if (!l.hold && !cart.restrictions.saved.unknown && !resolvedQuery) {
       const conflict=requestedConflict(message,cart)
-      if (conflict && !/^remove\b/i.test(message)) {
+      if (conflict && !exitTurn) {
         clearChoices()
         return say('That request conflicts with your '+(conflict==='diet'?'diet':conflict+' restriction')+'. Which alternative would you like to look for?')
       }
@@ -395,17 +428,25 @@ export async function turn(state:Conversation,input:string,opts:Options) {
     const corrected=correction && message.toLowerCase().replace(/[.!]$/,'')==='make it '+correction.quantity &&
       cart.items.length===1 && cart.items[0].dish_id===correction.id ? correction : undefined
     const paused=l.hold || !!l.amount || allergy
+    // R31: exact one-click commands from the UI. They only pick the dish and count; every check below still runs.
+    const direct=/^add 1 (D\d{4})$/i.exec(message)
+    const step=/^set (D\d{4}) to ([1-9]|[1-4]\d|50)$/i.exec(message)
     const local:Proposal|undefined=paused?heldCommand(message):
+      direct&&state.choices.some(c=>c.id===direct[1].toUpperCase())?{tool:'add_to_cart',mode:'add',quantity:1,dish_id:direct[1].toUpperCase()}:
+      step&&cart.items.some(i=>i.dish_id===step[1].toUpperCase())?{tool:'add_to_cart',mode:'set',quantity:Number(step[2]),dish_id:step[1].toUpperCase()}:
       corrected?{tool:'add_to_cart',mode:'set',quantity:corrected.quantity,dish_id:corrected.id}:
       reviewWords.test(message)?{tool:'preview_order'}:
       suggesting?{tool:'search_restaurants',args:state.tastes.like&&!state.tastes.also?.length?{query:state.tastes.like}:{}}:
       resolvedQuery?{tool:'search_restaurants',args:{query:resolvedQuery}}:undefined
-    if (paused && !local) return say(hold+' Use a single command such as “remove D0001” or “track” followed by the order ID.')
+    if (paused && !local) return say(hold.includes('start new chat')?hold:hold+' You can say “remove the paneer one”, “show my cart”, “track my order” or “start new chat”.')
     const p=local??await model.decide({
       message,history:structuredClone(state.history),
       cart:cart.items.map(i=>({id:i.dish_id,quantity:i.quantity,price:i.unit_price})),
       choices:state.choices.map(({id,restaurant,price,spice})=>({id,restaurant,price,spice})),
-    },signal)
+    },signal).catch((e:unknown)=>{
+      if (!signal.aborted&&checkoutWords.test(message)) return {tool:'preview_order'} as Proposal
+      throw e
+    })
     signal.throwIfAborted()
     if (!p || typeof p!=='object') return clarify('request')
     modelTurn=!local
@@ -416,7 +457,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
           (p.dish_id!==undefined && p.dish_id!==comparison.winner?.id)) return clarify('dish')
     }
     const removal=p.tool==='add_to_cart' && p.mode==='set' && p.quantity===0
-    if (!removal && paused &&
+    if (!removal && paused && p.tool!=='view_cart' &&
         p.tool!=='track_order' && p.tool!=='request_cancel') return say(hold)
     if (p.tool==='clarify') {
       if (p.slot==='quantity'&&/^add /i.test(message)) {
@@ -545,9 +586,11 @@ export async function turn(state:Conversation,input:string,opts:Options) {
         (!p.quantity&&!removal)) return clarify('request')
     const answer=quantityFor?portions(message):undefined
     if (answer && (p.mode!=='add'||(p.dish_id!==undefined&&p.dish_id!==quantityFor))) return clarify('dish')
-    const target=answer?quantityFor:comparison?.winner?.id??literalSelection(message,p.mode==='set'?rows:state.choices,p)
+    const edited=removal?canonicalRemoval(message)??message:message
+    const target=answer?quantityFor:comparison?.winner?.id??
+      literalSelection(edited,p.mode==='set'?rows:state.choices,p)
     if (!target||!dishId(target)) return clarify('dish')
-    const requested=answer??editQuantity(message,p.mode,state.listedQuantity)
+    const requested=answer??editQuantity(edited,p.mode,state.listedQuantity)
     if (p.quantity!==requested) {
       if (p.mode==='set') {
         if (!requested||rows.length!==1) return clarify('quantity')
@@ -625,7 +668,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       say(allergyHold)
       return emit({type:'cart',cart:null})
     }
-    say(touched?uncertain:e instanceof Refused?'The tool refused this request. Review your cart and restrictions.':'I could not verify the current state. Try a fresh request.')
+    say(touched?uncertain:e instanceof Refused?'That request was declined by the ordering service. Review your cart and restrictions, or say “show my cart”.':'Genie couldn’t complete that step, and nothing was placed. Tap Refresh or say “show my cart”, then try again, for example “checkout” or “veg biryani under 300”.')
     if (!cartRead) emit({type:'cart',cart:null})
   } finally {
     if (touched) {

@@ -46,6 +46,8 @@ export function editQuantity(text:string,mode:'add'|'set',listed?:number) {
   const s=simplify(text)
   if (mode==='set') {
     if (s.startsWith('remove ')) return 0
+    const step=/^set d\d{4} to (\d{1,2})$/.exec(s)
+    if (step) return portions(step[1])
     return portions(/^make (?:it|that|this) (\w+)$/.exec(s)?.[1]??'')
   }
   if (/^(?:make|remove|swap) /.test(s)) return
@@ -55,6 +57,10 @@ export function editQuantity(text:string,mode:'add'|'set',listed?:number) {
 export function literalSelection(text:string,items:{id:string,name:string}[],edit:Edit) {
   if (normalize(text).includes('?')) return
   const message=simplify(text)
+  // R31: a cart stepper names the line and the new count; both must agree with the proposal.
+  const step=/^set (d\d{4}) to (\d{1,2})$/.exec(message)
+  if (step) return edit.tool==='add_to_cart' && edit.mode==='set' && edit.quantity===Number(step[2]) && edit.quantity>0 ?
+    agree(items.find(i=>i.id===step[1].toUpperCase())?.id) : undefined
   if (edit.tool==='add_to_cart' && edit.mode==='set' && edit.quantity===0 && !message.startsWith('remove ')) return
   if (/^remove /.test(message) && !(edit.tool==='add_to_cart' && edit.mode==='set' && edit.quantity===0)) return
   if (/^(?:add|choose|select|take) /.test(message) && !(edit.tool==='add_to_cart' && edit.mode==='add')) return
@@ -88,6 +94,13 @@ export function literalSelection(text:string,items:{id:string,name:string}[],edi
   if (/\b(?:d\d{4}|or|and|cheapest|cheaper|lowest|fastest|quickest|mildest|spiciest|best)\b/.test(value)) return
   const named=items.filter(i=>normalize(i.name).replace(/^the /,'')===value)
   if (named.length===1) return agree(named[0].id)
+  // R31: a removal may name part of one cart line ("remove the paneer one"). Whole words only, exactly one match.
+  if (edit.tool==='add_to_cart' && edit.mode==='set' && edit.quantity===0 && /^[a-z]+(?: [a-z]+){0,4}$/.test(position) &&
+      !/^(?:it|this|that|one)$/.test(position)) {
+    const words=position.split(' ')
+    const partial=items.filter(i=>{const name=normalize(i.name).split(/[^a-z0-9]+/);return words.every(w=>name.includes(w))})
+    if (partial.length===1) return agree(partial[0].id)
+  }
   if (items.length===1 && (/^(?:(?:add|remove|swap) (?:it|this|that|one)|(?:something )?(?:milder|less spicy)|(?:this|that)(?: one)?|it)$/.test(message) ||
       (edit.tool==='add_to_cart' && edit.mode==='set' && message.startsWith('make ') && editQuantity(message,'set'))))
     return agree(items[0].id)

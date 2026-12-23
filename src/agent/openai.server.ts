@@ -18,9 +18,14 @@ export const MAX_TIMEOUT_MS=30000
 
 type Config={provider:CompatibleProvider,model:string,apiKey:string,fetch:typeof fetch,timeoutMs?:number}
 
+// Optional fields accept null, the OpenAI function-calling convention for "not given" that Groq validates
+// server-side. A null is dropped before validation, so it can never stand in for a real value.
 const tools=Object.entries(actions).map(([name,{description,properties,required}])=>({
-  type:'function',function:{name,description,parameters:{type:'object',properties,required,additionalProperties:false}},
+  type:'function',function:{name,description,parameters:{type:'object',required,additionalProperties:false,
+    properties:Object.fromEntries(Object.entries(properties).map(([key,field])=>
+      [key,required.includes(key)?field:{...field,type:[field.type,'null']}]))}},
 }))
+const withoutNulls=(args:unknown)=>object(args)?Object.fromEntries(Object.entries(args).filter(([,v])=>v!==null)):args
 
 function body(model:string,input:ModelInput) {
   const json=JSON.stringify({
@@ -43,7 +48,16 @@ function parse(payload:unknown):Proposal {
   if (!object(call)||call.type!=='function'||!object(call.function)) throw Error()
   const {name,arguments:raw}=call.function
   if (typeof raw!=='string'||raw.length>4096) throw Error()
-  return proposal(name,JSON.parse(raw))
+  return proposal(name,withoutNulls(JSON.parse(raw)))
+}
+
+async function toolUseFailed(response:Response) {
+  try {
+    const text=await response.text()
+    if (text.length>32768) return false
+    const body=JSON.parse(text)
+    return object(body)&&object(body.error)&&body.error.code==='tool_use_failed'
+  } catch { return false }
 }
 
 export function createOpenAICompatibleModel(config:Config):GenieModel {
@@ -64,9 +78,14 @@ export function createOpenAICompatibleModel(config:Config):GenieModel {
         interrupt=()=>reject(Error())
         signal.addEventListener('abort',interrupt,{once:true})
       })
-      const request=send(target.url,{method:'POST',redirect:'error',cache:'no-store',credentials:'omit',signal,
+      const attempt=()=>send(target.url,{method:'POST',redirect:'error',cache:'no-store',credentials:'omit',signal,
         headers:{'content-type':'application/json','authorization':'Bearer '+apiKey},body:json})
-        .then(response=>readJson(response,signal)).then(parse)
+      // One retry, only when the provider itself rejected a malformed tool call (Groq: 400 tool_use_failed).
+      // Any other status, or a second rejection, fails closed.
+      const request=attempt().then(async response=>{
+        if (response.status===400&&await toolUseFailed(response)) response=await attempt()
+        return parse(await readJson(response,signal))
+      })
       return await Promise.race([request,cancelled])
     } catch {
       throw Error('Model request unavailable')

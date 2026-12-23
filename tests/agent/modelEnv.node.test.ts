@@ -81,7 +81,12 @@ test('chat route: model comes only from the server bootstrap; no literal provide
   assert.equal(bootstrap.split('process.env').length - 1, 0, 'the bootstrap takes env as an argument')
   // Checkout has its own default-off switch, independent of the model.
   assert.match(readFileSync(new URL('../../src/agent/mcp.ts', import.meta.url), 'utf8'), /const checkoutApproved=opts\.checkout===true/)
-  assert.match(route, /open:signal=>openMcp\(site,bearer,signal,\{checkout\}\)/)
+  // R31: the chat and tracking routes share one session helper that opens tools with the same switch.
+  assert.match(route, /session:webSession\(store,checkout\)/)
+  assert.match(readFileSync(new URL('../../src/server/webSession.ts', import.meta.url), 'utf8'),
+    /open:\(signal:AbortSignal\)=>openMcp\(site,bearer,signal,\{checkout\}\)/)
+  assert.match(readFileSync(new URL('../../app/api/track/route.ts', import.meta.url), 'utf8'),
+    /session:webSession\(postgresAccounts\(database\),checkoutEnabled\(process\.env\)\)/)
   assert.match(readFileSync(new URL('../../app/mcp/route.ts', import.meta.url), 'utf8'),
     /checkout \? createMcpRoute\(checkoutRuntime, \{ checkout: true \}\) : createMcpRoute\(services\)/)
 })

@@ -21,6 +21,7 @@ export type Event =
   | {type:'choices',choices:Choice[]}
   | {type:'preview',summary:Summary,again:boolean}
   | {type:'text',text:string}
+  | {type:'order',order_id:string} // R31: a placed order; the page opens its live tracking feed
   | {type:'done',cursor:string,model:boolean,checkout:boolean,useHistory:boolean}
 
 // The model proposes one next action. Only the controller can authorize a placement or cancellation.

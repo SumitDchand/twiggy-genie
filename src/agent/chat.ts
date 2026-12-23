@@ -1,17 +1,21 @@
 import {randomUUID} from 'node:crypto'
-import {newConversation,rememberRestrictions,turn,type Conversation} from './genie.ts'
+import {isNewChat,newConversation,rememberRestrictions,turn} from './genie.ts'
 import type {Event,GenieModel,Tools} from './contract.ts'
+import {memoryChatStore,type ChatRow,type ChatStore} from './chatStore.ts'
 
 // Session key is server-derived. A new cursor is issued only at the end of each stream.
 // Never reconstruct a preview, history, owner or tool result from browser input.
 export type Session = {key:string,profileVersion:number,expires:number,open:(signal:AbortSignal)=>Promise<Tools&{close():Promise<void>}>}
-type Entry = {state:Conversation,cursor:string,busy:boolean,expires:number,profileVersion:number}
+// A turn holds a lease longer than its own 45 s abort, so an instance that dies mid-turn unlocks the session.
+const LEASE_MS=60000
 interface Options {
   session:(request:Request,origin:string)=>Promise<Session|null>
   origin:string|undefined
   accountConfigured?:boolean
   model:GenieModel|null
   now?:()=>number
+  /** Shared conversation storage. Defaults to process memory; production passes PostgreSQL (chatStore.ts). */
+  store?:ChatStore
 }
 
 async function input(req:Request) {
@@ -34,8 +38,7 @@ async function input(req:Request) {
   return {message,cursor}
 }
 
-export function createChat({session,origin,accountConfigured,model,now=Date.now}:Options) {
-  const entries=new Map<string,Entry>()
+export function createChat({session,origin,accountConfigured,model,now=Date.now,store=memoryChatStore()}:Options) {
   const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff',
     ...(!model?{'X-Genie-Chat':'disabled'}:{})}
   const fail=(status:number)=>new Response(null,{status,headers})
@@ -49,22 +52,34 @@ export function createChat({session,origin,accountConfigured,model,now=Date.now}
     const user=await session(req,origin).catch(()=>undefined)
     if (user===undefined) return fail(503)
     if (!user||user.expires<=now()) return fail(401)
-    for (const [key,e] of entries) if (e.expires<=now()&&!e.busy) entries.delete(key)
-    const existing=entries.get(user.key)
-    if (existing?.busy || (data.message && (!data.cursor||existing?.cursor!==data.cursor))) return fail(409)
-    if (!existing&&entries.size>=500) return fail(503)
-    const entry:Entry=existing??{state:newConversation(),cursor:'',busy:false,expires:user.expires,profileVersion:user.profileVersion}
-    if (entry.profileVersion!==user.profileVersion) {
-      entry.state.pending=undefined
-      entry.state.choices=[]
-      entry.state.swap=undefined
-      entry.profileVersion=user.profileVersion
-      if (data.message) {entry.cursor='';return fail(409)}
-    }
-    if (data.message && !model) return fail(503)
-    entry.busy=true
-    entry.cursor=''
-    entries.set(user.key,entry)
+    let version:number
+    let entry:ChatRow
+    try {
+      await store.sweep(now())
+      const existing=await store.load(user.key,now())
+      if ((existing?.busyUntil??0)>now() || (data.message && (!data.cursor||existing?.cursor!==data.cursor))) return fail(409)
+      entry=existing??{state:newConversation(),cursor:'',busyUntil:null,expires:user.expires,profileVersion:user.profileVersion,version:0}
+      const expected=existing?existing.version:null
+      if (entry.profileVersion!==user.profileVersion) {
+        entry.state.pending=undefined
+        entry.state.choices=[]
+        entry.state.swap=undefined
+        entry.profileVersion=user.profileVersion
+        if (data.message) {
+          await store.write(user.key,expected,{...entry,cursor:'',busyUntil:null},{now:now(),idle:true})
+          return fail(409)
+        }
+      }
+      if (data.message && !model) return fail(503)
+      // Claim with compare-and-set. The stored copy never carries a pending approval while the turn runs: if this
+      // instance dies or loses its lease, no "yes" can act on the old preview (it must be shown again).
+      const claimed=await store.write(user.key,expected,
+        {...entry,state:{...entry.state,pending:undefined},cursor:'',busyUntil:now()+LEASE_MS,expires:user.expires},{now:now(),idle:true})
+      if (claimed==='full') return fail(503)
+      if (claimed===null) return fail(409)
+      version=claimed
+    } catch { return fail(503) }
+    const state=entry.state
     const abort=new AbortController()
     const signal=AbortSignal.any([req.signal,abort.signal,AbortSignal.timeout(45000)])
     const encoder=new TextEncoder()
@@ -74,19 +89,26 @@ export function createChat({session,origin,accountConfigured,model,now=Date.now}
           if (!abort.signal.aborted) controller.enqueue(encoder.encode(JSON.stringify(event)+'\n'))
         }
         let tools:Awaited<ReturnType<Session['open']>>|undefined
+        let cursor=''
         try {
           tools=await user.open(signal)
-          await turn(entry.state,data.message,{model,tools,emit,signal,now,profileVersion:user.profileVersion})
+          await turn(state,data.message,{model,tools,emit,signal,now,profileVersion:user.profileVersion})
           signal.throwIfAborted()
-          entry.cursor=randomUUID()
-          emit({type:'done',cursor:entry.cursor,model:!!model,checkout:tools.checkout,useHistory:entry.state.useHistory})
+          cursor=randomUUID()
         } catch {
-          if (!tools) rememberRestrictions(entry.state,data.message)
-          entry.state.pending=undefined
+          if (!tools && !isNewChat(data.message)) rememberRestrictions(state,data.message)
+          state.pending=undefined
           if (!tools) emit({type:'cart',cart:null})
           else emit({type:'text',text:'Connection interrupted. Check your cart before continuing.'})
+        }
+        // Release the lease with the new state. The cursor is issued only if this exact claim was saved; a lost
+        // save keeps the claim-time copy, which has no pending approval.
+        const saved=await store.write(user.key,version,
+          {state,cursor,busyUntil:null,expires:user.expires,profileVersion:user.profileVersion},{now:now(),idle:false}).catch(()=>null)
+        try {
+          if (cursor && typeof saved==='number') emit({type:'done',cursor,model:!!model,checkout:tools!.checkout,useHistory:state.useHistory})
+          else if (cursor) emit({type:'text',text:'Connection interrupted. Check your cart before continuing.'})
         } finally {
-          entry.busy=false
           if (!abort.signal.aborted) controller.close()
           await tools?.close().catch(()=>{})
         }

@@ -66,6 +66,7 @@ function validFrame(e:unknown):e is Event {
   switch (e.type) {
     case 'cart': return e.cart===null||validCart(e.cart)
     case 'text': return text(e.text)
+    case 'order': return typeof e.order_id==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(e.order_id)
     case 'trace': return member(BRIEF_TOOL_NAMES,e.tool)&&member(['calling','ok','refused','unknown'],e.status)
     case 'choices': return Array.isArray(e.choices)&&e.choices.length<=8&&e.choices.every(c=>
       record(c)&&dish(c.id)&&text(c.restaurant)&&/^R\d{3}$/.test(c.restaurant)&&text(c.name)&&

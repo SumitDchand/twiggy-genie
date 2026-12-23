@@ -5,6 +5,7 @@ import Link from 'next/link'
 import {CITIES} from '../../../src/domain/types.ts'
 import {announceAccountChange,noticeFor} from '../session.ts'
 import {accountAllergyNotice} from '../allergyNotice.ts'
+import {passwordStrength} from '../passwordStrength.ts'
 import styles from './account.module.css'
 
 type Snapshot = {
@@ -28,6 +29,9 @@ export default function Account() {
   const [saved,setSaved]=useState<Snapshot|null>(null)
   const [message,setMessage]=useState('')
   const [busy,setBusy]=useState(false)
+  // Sign-up only: the password stays in this component for the live strength meter and is never stored or sent by it.
+  const [draft,setDraft]=useState({username:'',password:''})
+  const strength=passwordStrength(draft.password,draft.username)
   const profile=saved?.profile
   useEffect(()=>{
     const abort=new AbortController()
@@ -56,7 +60,7 @@ export default function Account() {
         return
       }
       if (data.signedOut) {setSaved(null);setMode('login');setMessage('You’re signed out.')}
-      else { setSaved(data);setMode('update');setMessage(mode==='update'?'Delivery profile saved.':'You’re signed in.') }
+      else { setDraft({username:'',password:''});setSaved(data);setMode('update');setMessage(mode==='update'?'Delivery profile saved.':'You’re signed in.') }
       // Other open Genie tabs drop in-flight results and resync: a new session (R21) or a saved profile (R25).
       const notice=noticeFor(body.get('action'),res.status,data)
       if (notice) announceAccountChange(undefined,notice)
@@ -84,11 +88,18 @@ export default function Account() {
             <fieldset disabled={busy}>
               <legend>{mode==='update'?'Delivery details':mode==='signup'?'Create your account':'Log in'}</legend>
               {mode!=='update' && <>
-                <label>Username<input required name="username" autoComplete="username" pattern="[A-Za-z0-9_]{3,32}" maxLength={32}/>
+                <label>Username<input required name="username" autoComplete="username" pattern="[A-Za-z0-9_]{3,32}" maxLength={32}
+                  onChange={e=>mode==='signup'&&setDraft(d=>({...d,username:e.target.value}))}/>
                   <small>3–32 letters, numbers or underscores</small></label>
                 <label>Password<input required type="password" name="password" autoComplete={mode==='login'?'current-password':'new-password'}
-                  minLength={mode==='signup'?15:1} maxLength={256}/>
-                  {mode==='signup' && <small>Use at least 15 characters</small>}</label>
+                  minLength={mode==='signup'?15:1} maxLength={256} aria-describedby={mode==='signup'?'password-strength':undefined}
+                  onChange={e=>mode==='signup'&&setDraft(d=>({...d,password:e.target.value}))}/>
+                  {mode==='signup' && <span id="password-strength" className={styles.strength} data-tone={draft.password?strength.tone:undefined}>
+                    <span className={styles.bars} aria-hidden="true">{[1,2,3,4].map(n=><span key={n} data-on={n<=strength.bars||undefined}/>)}</span>
+                    {draft.password
+                      ? <small><strong aria-live="polite">Password strength: {strength.label}</strong> · {strength.hint}</small>
+                      : <small>Use at least 15 characters. A few unrelated words work well.</small>}
+                  </span>}</label>
               </>}
               {mode!=='login' && <>
                 <label>Delivery address<input name="address" required maxLength={180} autoComplete="street-address" defaultValue={profile?.address}/></label>
@@ -111,7 +122,7 @@ export default function Account() {
           {saved?<form onSubmit={submit} method="post" action="/api/auth">
             <input type="hidden" name="action" value="logout"/><button className={styles.link} disabled={busy}>Log out</button>
           </form>:<button className={styles.link} disabled={busy} type="button"
-            onClick={()=>{setMode(mode==='signup'?'login':'signup');setMessage('')}}>
+            onClick={()=>{setMode(mode==='signup'?'login':'signup');setMessage('');setDraft({username:'',password:''})}}>
             {mode==='signup'?'Already registered? Log in':'New to Twiggy? Create an account'}</button>}
         </>}
         <div role="status" aria-live="polite">{message}</div>

@@ -60,6 +60,7 @@ The chat route reaches the catalog and cart **only** through the app's own `/mcp
 | Chat checkout | `src/agent/mcp.ts` (`openMcp(..., {checkout})`) | **Default-off.** Follows the same `TWIGGY_CHECKOUT` switch. When off, the agent never calls S2 tools, even if a server advertises them. |
 | Planners | `src/agent/planner.ts`, `src/server/model.server.ts`, `src/agent/{provider,gemini}.server.ts` | **Local rule planner: implemented** (deterministic, no network, no key). It returns one proposal from a fixed action set and never proposes placement. **Gemini: wired, not called live.** The key is read on the server only and sent only in a request header; tests use a fake network. |
 | ETA | `src/domain/eta.ts`, `ETA_MODEL` in `src/domain/types.ts` | **Simulated.** Haversine distance × road factor ÷ fixed speed, plus prep time. Addresses use a labelled **city centroid** (`src/auth/delivery.ts`); there is no geocoding or traffic. |
+| Live tracking push (G3) | `app/api/track/route.ts`, `src/agent/tracking.ts`, `OrderTracker` in `app/(genie)/genie/page.tsx` | **Implemented (R31).** Server-Sent Events. After a placement the controller emits an `order` event and the page opens `GET /api/track?order=…`. The route reads the order through the signed-in user's own `track_order` every 3 s and pushes a `status` frame only when something changes: status, timeline and ETA, with no restaurant text or address. It sends `end` at DELIVERED or CANCELLED, and closes itself at about 55 s (`maxDuration` 60) so EventSource reconnects with a fresh snapshot. It refuses cross-site requests (403), a missing session (401) and bad ids (400). Another user's order returns a `problem` frame with no details. Read-only. |
 | Order lifecycle | `src/domain/orderTimeline.ts` | **Simulated.** Status is derived from the placed snapshot and the clock: PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED. Cancellation is allowed while PLACED or ACCEPTED. No background jobs. |
 | Test kitchen | `tests/integration/preview/*` (`npm run preview:offline`) | **Test harness.** Loopback only, in-memory, fixed clock and fixture identities. Calls S1 handlers in process through test paths. It is not the public `/mcp` contract. |
 | M6 evaluation | `src/eval/{intents,runner,score}.ts`, `scripts/eval-stack.ts` | **Implemented.** 40 intents through the real controller, `/mcp` and PostgreSQL with the rule planner: 24/40 success, 0 violations (README). Not an LLM measurement. |
@@ -84,14 +85,17 @@ The chat route reaches the catalog and cart **only** through the app's own `/mcp
   - `tg_challenges`: a one-use reconfirmation for orders above ₹2,000 or over budget.
   - `tg_orders`: an immutable snapshot that includes `prep_minutes + travel_minutes = eta_minutes`. `confirmation_id` is unique, so one confirmation gives at most one order.
 
-### In-process state (not persisted)
+### Chat-session memory (`src/db/chat.sql`, `src/agent/chatStore.ts`)
 
-- **Chat conversations** (`src/agent/chat.ts`). Kept in a map keyed by the session-bearer digest. Each holds:
-  - transcript cursor and history;
-  - chat-stated restrictions and holds;
-  - taste preferences and pending choices or approvals.
+- **`tg_chat_sessions`**: one row per signed-in web session, keyed by `session_digest` (FK to `tg_sessions`, cascade on delete).
+  - Columns: `version` (compare-and-set), `cursor`, `profile_version`, `expires_ms`, a turn lease `busy_until_ms`, and `state jsonb` (at most 256 KiB).
+  - The state holds the history, chat-stated restrictions and holds, tastes, choices and any pending approval. The codec turns `Set`s into tagged arrays. Malformed state decodes to a fresh conversation with no approval.
+- **Writes are compare-and-set**: `UPDATE … WHERE version=$v`, or `INSERT … ON CONFLICT DO UPDATE … WHERE` the old row expired and is idle. Of two racing requests exactly one wins; the loser gets 409.
+- **Leases.** A turn claims a 60 s lease (the turn aborts at 45 s). The claimed copy is stored **without** the pending approval. The new cursor is issued only after the final write succeeds against the claimed version.
+- **Expiry and reset.** Rows expire with the session. A throttled sweep deletes expired idle rows and rows of revoked or expired sessions. A profile change clears approvals and choices, as before.
+- **Why.** Serverless instances share no memory (see §7), and the old per-process map lost conversations between instances.
+- **Memory store.** Tests and single-process runs use the in-memory store, with the same contract and codec.
 
-  They are lost on restart and never seen by other sessions or direct MCP clients.
 - **Browser view state** (`app/(genie)/genie/view.ts`). The UI mirrors the server cart only. The cart shown always comes from `view_cart`.
 
 ## 4. Key flows
@@ -108,7 +112,9 @@ The chat route reaches the catalog and cart **only** through the app's own `/mcp
 2. The server derives the session key and opens MCP to its own `/mcp` with the server-held bearer.
 3. The controller reads the cart and applies chat limits. It treats the model's output as a **proposal**, validated against the tool allow-list, current choices, cart snapshot and restrictions.
 4. Restaurant text from tools is dropped before the model sees it.
-5. Events stream back as NDJSON: trace, cart, choices, preview, text, done.
+5. Events stream back as NDJSON: trace, cart, choices, preview, text, order, done.
+7. **One-click controls (R31).** Buttons send ordinary chat text: Add (`add 1 D####`, only for a dish on the current list), the − / + steppers (`set D#### to N`, only for a cart line), `remove D####`, `checkout`, `yes` / `no` on the preview, and `start new chat`. The controller turns those exact strings into a local proposal without the model, and every eligibility, budget, price-drift and consent check still runs. A button has no more authority than typed text.
+8. **Lexicon (R31).** `normalizeLexicon` (`src/agent/safety.ts`, versioned) rewrites a short list of Hinglish and misspelt phrases into English before parsing. It never adds or removes a restriction.
 6. The browser drops a late result if the account or profile changed meanwhile (`sessionGuard` in `view.ts`).
 
 **Checkout (`TWIGGY_CHECKOUT=on`).**
@@ -130,7 +136,9 @@ Price cap, delivery time, diet and allergy rules are never relaxed. Nothing is a
 - **Fail-closed allergy boundary instead of availability.** Tags are incomplete, so any saved allergy pauses search results, additions and ordering.
   - Cost: 27 of the 40 organizer sample intents carry an allergen and cannot order.
   - Chat-stated allergies pause only that conversation, and they are not saved.
-- **Conversation-long chat holds instead of recovery.** Wording that looks like an unverifiable dietary or health requirement holds ordering until a new conversation.
+- **Conversation-long chat holds, with exits.** Wording that looks like an unverifiable dietary or health requirement holds ordering until a new conversation.
+  - R31 keeps that rule and adds exits: plain removals, viewing the cart, tracking, and **Start new chat** (clears chat-only limits and burns any pending preview; the cart and saved profile stay).
+  - R31 widened the ordinary vocabulary (request words and catalogue dish words) and reads "no rush" or "not too spicy" as timing or spice. Avoidance phrasing and health words still hold.
   - Known false positives: "boneless chicken", "salted lassi", "diet coke", "low price meals".
   - Detection is limited English pattern matching. It can miss requests or hold ordinary ones.
 - **Agent through its own MCP endpoint instead of direct domain calls.** One contract and one set of checks for the agent and external clients, at the cost of an extra loopback hop per tool call.
@@ -146,7 +154,7 @@ Price cap, delivery time, diet and allergy rules are never relaxed. Nothing is a
 - A live LLM run: Gemini with an approved key, M6 repeated over several trials (pass^k), and a comparison with the rule planner.
 - A deployed HTTPS environment with hosted PostgreSQL and the three schemas applied: origin allow-list, cookie prefix, shared rate limiting (none today), password recovery (none).
 - A third-party MCP client (Inspector, Claude Desktop) against the running `/mcp` with checkout on.
-- A rendered-browser check of the Genie and account pages after R29.
+- A rendered-browser check of the Genie, account and home pages after the R31 redesign (owner to verify on the live site).
 - Real geocoding, ETA and traffic. A verified ingredient and cross-contact source, which would be needed before relaxing the allergy boundary.
 
 ## 7. Design references
@@ -166,6 +174,14 @@ The design follows published patterns rather than relying on model obedience:
 - **Excessive agency / least privilege:** OWASP Top 10 for LLM Applications.
   - The chat agent uses the same bearer-scoped `/mcp` contract as any external client.
   - It cannot reach S2 unless the server switch is on.
+- **Shared state outside the function instance (chat-session memory):**
+  - [Vercel Fluid compute](https://vercel.com/docs/fluid-compute) shares an instance between invocations, but promises no persistence or affinity. So conversation state lives in PostgreSQL, not process memory.
+  - [PostgreSQL Read Committed](https://www.postgresql.org/docs/17/transaction-iso.html): a second concurrent `UPDATE` waits, then re-evaluates its `WHERE` (`version=$v`) on the new row. That makes compare-and-set safe without explicit locks.
+  - [PostgreSQL `INSERT … ON CONFLICT`](https://www.postgresql.org/docs/17/sql-insert.html) guarantees an atomic insert-or-update. Rows failing the `DO UPDATE … WHERE` are not updated.
+  - [Neon connection pooling](https://neon.com/docs/connect/connection-pooling) uses PgBouncer in transaction mode, without session `SET`, SQL-level `PREPARE` or advisory locks. The store uses single parameterised statements only, so it works through the pooled URL.
+  - Neon recommends a direct (non-pooled) connection for schema migrations.
 - **Evaluation by observed state, plus consistency:** Yao et al., *τ-bench* (arXiv 2406.12045).
   - Scoring reads tool events, cart and preview state, with violations counted separately from success.
   - pass^k matters once a stochastic LLM planner is measured.
+- **Live push on serverless (G3):** [Vercel streaming functions](https://vercel.com/docs/functions/streaming-functions) and [function duration](https://vercel.com/docs/functions/configuring-functions/duration). Vercel's [WebSockets guidance](https://vercel.com/docs/functions/websockets) points one-way updates to SSE. Streams count toward `maxDuration`, so the route closes itself before 60 s and EventSource reconnects. Order status is a pure function of the stored timestamps (`statusAt()`), so no background job or pub/sub is needed.
+- **Research behind R31:** `reports/MCP food ordering agents.md` (internal, not published) compares Swiggy's and Zomato's official MCP servers, community quick-commerce servers, ACP / UCP / AP2 / Shopify checkout, MCP spec 2026-07-28 and the TS SDK v2. It scores each technique against this stack.

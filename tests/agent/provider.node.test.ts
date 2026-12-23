@@ -253,17 +253,17 @@ test('known allergy pauses communication and clears model history',async()=>{
 
 test('P1 a recoverable food question never enters later provider history, normal model turns still do',async()=>{
   const {f,sent,send}=conversation()
-  await send('I want khichdi')
+  await send('I want kottu')
   assert.ok(f.state.limits.hold)
   await send('food only')
   assert.equal(f.state.limits.hold,false)
-  assert.deepEqual(f.argsFor('search_restaurants'),[{query:'khichdi'}])
+  assert.deepEqual(f.argsFor('search_restaurants'),[{query:'kottu'}])
   await send('show menu')
   await send('view cart')
   assert.equal(sent.length,2)
   assert.deepEqual(sent[0].history,[])
   assert.deepEqual(sent[1].history.map(h=>h.message),['show menu'])
-  assert.doesNotMatch(JSON.stringify(sent),/khichdi|food only/)
+  assert.doesNotMatch(JSON.stringify(sent),/kottu|food only/)
 })
 
 test('P1 amount clarification, failed cart read and unsupported saved restriction cannot seed later context',async()=>{
