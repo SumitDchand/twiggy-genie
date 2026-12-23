@@ -118,4 +118,6 @@ test('pages render the notices from these helpers; session wiring is untouched',
   assert.match(account, /\{accountAllergyNotice\(saved\.profile\.allergens,saved\.unsupported\) && <p role="alert">/)
   assert.match(genie, /accountChange=useEffectEvent\(\(kind:Notice\)=>\{\s*guard\.change\(\)\s*setBusy\(false\)/)
   assert.equal(account.split('announceAccountChange(').length - 1, 1)
+  assert.match(genie, /\{ready\?\.model&&'Depending on server configuration, chat messages may be sent to an external AI model provider; don’t include personal or health details\./,
+    'R29: provider disclosure shown only when a model is connected')
 })

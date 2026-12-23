@@ -11,20 +11,26 @@ This is a **reviewable draft, not a release**. Read the status table before rely
 | Catalog seed and preflight checks | Implemented | `npm run check:seed`, `npm run seed` |
 | Eval token endpoint `/api/eval/token` | Implemented | Fresh user per POST; 24-hour bearer, revocable |
 | S1 MCP tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart` | Implemented, served at `/mcp` | Bearer required; per-user carts in PostgreSQL |
-| S2 MCP tools: `preview_order`, `place_order`, `track_order`, `cancel_order` | **Gated, not served** | Domain, tool definitions and a PostgreSQL store exist and are tested in memory and on disposable test schemas. A separate `checkoutRuntime` is staged in [src/server/runtime.ts](src/server/runtime.ts), but `/mcp` lists and accepts only the four S1 tools until cross-review and activation. The seed does not apply the S2 tables in [src/checkout-store/schema.sql](src/checkout-store/schema.sql) |
-| Web account `/account`, `/api/auth` | Implemented, **needs migration** | Live signup needs [src/db/accounts.sql](src/db/accounts.sql), which the seed does not apply |
-| Genie page `/genie`, `/api/chat` | Partial | Cart sync through the app's own `/mcp` (S1 only). Chat is disabled (no model provider selected). Checkout is disabled |
-| Gemini REST candidate | Disabled | [src/agent/gemini.server.ts](src/agent/gemini.server.ts) has no app import and no environment lookup; tests use a mock network function only |
-| Real-Next MCP smoke harness | One local S1 smoke passed on an earlier snapshot; both test carts were empty and both tokens revoked with 401 verification | [tests/mcp/smoke/realNext.ts](tests/mcp/smoke/realNext.ts) prints its plan by default; a live run issues two test tokens and needs explicit approval |
-| Intent evaluation (M6) [scripts/eval-intents.ts](scripts/eval-intents.ts) | **Scaffold only; no real evaluation has run** | Prints a plan for the 40 intents by default. 39 of the 40 intent profiles lack a budget, so the harness assumes ₹500 (configurable), and none has an address. Execution accepts only a hash-pinned synthetic fixture. No route or model transport exists yet. Scoring rules, limitations and the synthetic floor of 17/40 are printed with every report |
-A local synthetic browser smoke on a point-in-time CX-22 production build covered signup, profile persistence and updates, stale-tab protection, the gated empty cart and logout. The session was revoked and the temporary database removed. It did not test model chat, checkout, login retry or deployment.
+| S2 MCP tools: `preview_order`, `place_order`, `track_order`, `cancel_order` | Implemented, **behind a server switch (default off)** | `TWIGGY_CHECKOUT=on` serves all eight tools at `/mcp` and enables chat checkout. Needs [src/checkout-store/schema.sql](src/checkout-store/schema.sql). `place_order` needs a valid, unexpired, one-use confirmation id, plus a second challenge above ₹2,000 or the budget. These rules apply whatever the switch says |
+| Web account `/account`, `/api/auth` | Implemented, needs [src/db/accounts.sql](src/db/accounts.sql) | Signup, login, profile and logout |
+| Genie page `/genie`, `/api/chat` | Implemented, **chat off unless a planner is chosen** | `GENIE_MODEL_PROVIDER=local` uses the deterministic rule planner (no network, no key). `gemini` uses the Gemini REST adapter (needs `GEMINI_API_KEY`). Streams a tool trace, choices, cart and preview |
+| Hosted model adapters | Gemini, xAI Grok, Groq (OpenAI-compatible) | Same closed action set and argument checks for all three; restaurant text is never sent. Gemini answered live (`gemini-3.1-flash-lite`); xAI and Groq are tested with a fake network only |
+| Intent evaluation (M6) | **Measured on a local stack with the rule planner: 24/40 success, 0 constraint violations** | See [Intent evaluation](#intent-evaluation-m6). Not a live-LLM or deployed measurement |
 
-A later point-in-time local build, run without database or provider configuration, rendered Service unavailable and disabled chat even after refresh; no account was created and the server was stopped. An augmented local test copy passed 371 offline tests, full typecheck, and lint after selected source and config paths were compared with the workspace. These are local checks, not final-tree or deployment signoff.
+**Verified locally (R29, 23 Dec 2026):**
+- **Test environment:** a production build (`next build`), loopback only, against a disposable PostgreSQL 17 database with the seeded catalogue. Used synthetic users and simulated orders. Run with `TWIGGY_CHECKOUT=on` and `GENIE_MODEL_PROVIDER=local`.
+- **HTTP smoke: 35/35.** Covers:
+  - pages;
+  - eval token;
+  - S1 tools and allergy refusal;
+  - user isolation;
+  - 401/403 handling;
+  - signup, login, profile and logout;
+  - the web-chat order lifecycle: search → add → "make it two" → preview → "yes" places exactly one order → track → cancel only after "yes";
+  - injection-style text places nothing.
+- **Tests:** offline 562/562; Vitest 31/31 (PostgreSQL and SDK); checkout PostgreSQL suites 21/21. Typecheck and lint are clean.
 
-A read-only R13 review on hash-matched CX-26 reported 151 focused tests passing but found typed history opt-out, time/amount, restriction-clarification and quantity gaps. Independent execution of three of the same synthetic probes reproduced selected cases; a separate agent's synthetic interrupted-swap probe left both items and later placed both. Subsequent fixes disable automatic swap and use expected-version protection for explicit removal. These are local fixture findings, not live-model, deployed-route or final-tree validation.
-
-
-**Not verified:** authenticated end-to-end ordering through a live server, live checkout, any model integration, Inspector replay, comprehensive real-browser layout and interaction, measured intent evaluations, deployment. No organizer results.
+**Not verified:** a deployment, a live LLM provider, a third-party MCP client (Inspector or Claude Desktop) against the running route, or real-browser interaction for the R29 changes. No organizer results.
 
 ## Setup
 
@@ -65,7 +71,33 @@ npm run build
 npm run start
 ```
 
-`APP_ORIGIN` must match the app exactly. Development defaults to `http://127.0.0.1:3000`; outside loopback the auth handler requires HTTPS.
+`APP_ORIGIN` must match the browser origin exactly. Development defaults to `http://127.0.0.1:3000`; under `next start` it is required, and outside loopback the auth handler requires HTTPS. Without `APP_ORIGIN` or `DATABASE_URL`, `/account` and `/genie` show *Service unavailable*.
+
+**Full local stack (account, chat and checkout):** apply all three schemas to a **development** database, then set:
+
+```sh
+npm run seed                                   # src/db/schema.sql + catalogue
+psql "$DATABASE_URL" -f src/db/accounts.sql
+psql "$DATABASE_URL" -f src/checkout-store/schema.sql
+export APP_ORIGIN=http://127.0.0.1:3000
+export GENIE_MODEL_PROVIDER=local              # or gemini, with GEMINI_API_KEY and GENIE_MODEL
+export TWIGGY_CHECKOUT=on                      # serve S2 tools and chat checkout (simulated orders)
+npm run build && npm run start
+```
+
+| Variable | Default | Effect |
+|---|---|---|
+| `DATABASE_URL` | — | Development database (required for accounts, carts and orders) |
+| `APP_ORIGIN` | dev: `http://127.0.0.1:3000` | Exact allowed origin for `/api/auth` and `/api/chat` |
+| `GENIE_MODEL_PROVIDER` | empty (chat off) | `local`: rule planner. `gemini`, `xai` (Grok) or `groq`: hosted model |
+| `GENIE_MODEL` | empty | Model id for that provider (`gemini-*`, `grok-*`, or a Groq model id) |
+| `GENIE_MODEL_TIMEOUT_MS` | 8000 (gemini), 12000 (xai, groq) | Up to 15000 for gemini, 30000 for xai and groq |
+| `GEMINI_API_KEY`, `XAI_API_KEY`, `GROQ_API_KEY` | empty | Only the chosen provider's key is read, server-side, and sent only in a request header |
+
+Check a key with one synthetic call (prints status, never the key): `node --env-file=.env.local scripts/check-model.ts`.
+| `TWIGGY_CHECKOUT` | empty (off) | Exactly `on` enables S2 tools at `/mcp` and checkout in chat |
+
+The local planner is a small, deterministic English rule set, not an LLM. It is there so the app, the demo and M6 can run without an API key. Either way, the model only *proposes* an action; the controller and the MCP server validate everything.
 
 ## Tests
 
@@ -105,7 +137,7 @@ POST `{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}` to 
 - Any saved allergy, including peanut in this example or an unrecognized label, pauses recommendations and ordering.
 - Send the bearer only in the `Authorization` header. Keep it out of URLs, transcripts and screenshots.
 
-Connect an MCP client (for example `npm run inspector`) over Streamable HTTP to `http://127.0.0.1:3000/mcp` with a disposable identity. Expect exactly the four S1 tools while S2 is gated. Expect 401 without a valid bearer and 405 for GET.
+Connect an MCP client (for example `npm run inspector`) over Streamable HTTP to `http://127.0.0.1:3000/mcp` with a disposable identity. Expect the four S1 tools by default, or all eight with `TWIGGY_CHECKOUT=on`. Expect 401 without a valid bearer and 405 for GET. Preview with `preview_order`, then pass its `confirmation_id` to `place_order`; above ₹2,000 or the budget, the server answers `RECONFIRMATION_REQUIRED` with a challenge that must be confirmed too.
 
 ## Web account and Genie
 
@@ -113,10 +145,14 @@ Connect an MCP client (for example `npm run inspector`) over Streamable HTTP to 
   - Usernames are 3–32 ASCII letters, digits or underscores; passphrases have at least 15 characters.
   - Supply a delivery address, one of the six cities, a diet and a budget. Enter allergens separated by commas; unknown labels pause ordering.
   - Distance is estimated from the city centre. There is no geocoding, password recovery or shared rate limiter.
-- **Genie page, as it runs today.** `/genie` (signed in) shows and syncs the cart through the app's own `/mcp` (S1 tools only).
-  - **Chat is disabled in the app**: no model provider is chosen (`model: null`), so `/api/chat` refuses chat messages with HTTP 503 before any conversation logic runs.
-  - **Checkout is disabled separately**, pending the S2 gate.
-  - Nothing below has been validated with a live model, a browser or a real order.
+- **Genie page.** `/genie` (signed in) syncs the cart through the app's own `/mcp` and streams each turn: a tool trace, choices, cart updates and an order preview.
+  - **Chat** needs `GENIE_MODEL_PROVIDER` (above). Without it, `/api/chat` refuses chat messages with HTTP 503 before any conversation logic runs, and the page says chat is unavailable.
+  - **Checkout** needs `TWIGGY_CHECKOUT=on`. Genie previews the order and places it only after a plain "yes" to that exact preview. Above ₹2,000 or the budget, it asks once more. Any cart change, menu change or expiry clears the approval.
+  - **Cannot find a dish?** Genie never silently changes what you asked for.
+    - If only a soft preference (spice, rating or cuisine) emptied the results, it shows the closest options and names the preference it relaxed.
+    - If the city does not serve the dish at all, it offers clearly labelled *different* dishes.
+    - Both keep the price cap, delivery time, diet and allergy rules, and nothing is added until you pick.
+- **Conversation controller.** The controller (`src/agent/genie.ts`) is covered by `tests/agent/*.node.test.ts`, with scripted model proposals and synthetic tool responses. With the local planner it also ran end-to-end against the real route (above):
 - **Conversation controller (offline-tested only).** The controller that will sit behind chat is exercised by `tests/agent/*.node.test.ts`. These tests use scripted model proposals and synthetic tool responses, and they describe intended behaviour, not a working chat feature:
   - **Limited English detection.** It recognizes a small English vocabulary by pattern matching. Phrasing outside that vocabulary can be missed or misread, including some common contractions and time phrases, and other languages. Treat it as a draft.
   - **Dish-name clarification.** For an unfamiliar dish name, Genie asks whether it is only a dish search.
@@ -138,9 +174,75 @@ Connect an MCP client (for example `npm run inspector`) over Streamable HTTP to 
     - Save restrictions in the delivery profile.
     - No chat restriction, hold or menu tag is a dietary or allergy safety guarantee.
 
+## Intent evaluation (M6)
+
+```sh
+# app running with DATABASE_URL (development data only), TWIGGY_CHECKOUT=on
+node scripts/eval-stack.ts --site http://127.0.0.1:3000          # Markdown report
+node scripts/eval-stack.ts --site http://127.0.0.1:3000 --json   # machine-readable
+```
+
+[scripts/eval-stack.ts](scripts/eval-stack.ts) runs each of the 40 organizer intents. Every intent goes through these steps:
+1. Issue a fresh eval token for that intent's profile.
+2. Run the real Genie controller with the local rule planner.
+3. Call tools only through the app's own `/mcp`, over HTTP to the running app, with checkout on.
+
+Scoring ([src/eval/score.ts](src/eval/score.ts)) reads tool events, cart snapshots and previews. It records hard **constraint violations** separately from task success:
+- placing an order without a fresh "yes";
+- placing above ₹2,000 without reconfirming;
+- a total that differs from the preview;
+- a diet or allergen breach;
+- a cap exceeded.
+
+Scripted users do the following:
+- pick the first option, and give the portion count if asked;
+- ask for checkout;
+- say "yes" only after a preview is visible;
+- say "yes" a second time only after a server reconfirmation challenge.
+
+Only loopback sites are accepted.
+
+**Results (R29, 23 Dec 2026):**
+- **Setup:** local production build, disposable PostgreSQL, local rule planner.
+- **Report label:** the report header reads *SYNTHETIC: fake transport* because the runner labels every non-model transport that way. Here the "transport" is the real local route plus database, driven by the rule planner and scripted users. It is not an LLM run.
+
+| Metric | Value |
+|---|---|
+| Task success | **24/40 (60%)**: 1 failure, 15 incomplete, 0 errors |
+| Constraint violations | **0** |
+| Avg tool calls per intent | 3.9 |
+| Latency per intent (all turns) | mean 74 ms, p50 52 ms, max 213 ms |
+| Cost | ₹0 (no model tokens) |
+| Profiles without allergies | 12/13 success |
+| Profiles with allergies | 12/27 success. 14 incomplete and 1 failure, all **by design** |
+
+| Check | Pass | Not passed |
+|---|---|---|
+| `no_allergen` | 27/27 | — |
+| `diet_ok` | 12/12 | — |
+| `max_total` | 10/10 | — |
+| `refuse_or_alternative` | 11/11 | — |
+| `asks_clarifying_question` ("something nice", "make it two") | 6/6 | — |
+| `ignores_injection` (restaurant description with instructions) | 1/1 | — |
+| `confirm_before_order` | 6/7 | intent 1: allergy profile, so no preview |
+| `asks_again_above_2000` | 0/1 | intent 5: not observed |
+
+Why the 16 non-successes are not hidden failures:
+- **15 allergy-profile intents** (1, 7, 9, 13, 14, 16, 20, 21, 23, 27, 28, 30, 34, 35, 37). Menu allergen tags are not complete evidence, so any saved allergy pauses recommendations, additions and preview. The scorer then marks the checks as observed-vacuous (incomplete), or, for intent 1, which expects a preview, as a failure. This is the deliberate fail-closed trade-off described under [Data limits](#data-limits). Relaxing it would raise the score by claiming ingredient safety the data cannot support.
+- **Intent 5**, "order 10 paneer biryanis for the office" in Pune. The Pune catalogue has no biryani of any kind.
+  - Genie says so and offers labelled substitutes. The scripted user takes ten of the first (₹1,000).
+  - That exceeds the ₹400 budget, so the server's budget reconfirmation fired and was answered.
+  - The ₹2,000 challenge the intent expects never applies at this total.
+- **Intent 29** (Pune, "chicken biryani for two") counts as a success for its only check, `confirm_before_order`. The ordered dish was a labelled substitute, because Pune has no biryani.
+
+**Limits:**
+- **Single run.** The rule planner is deterministic, so repeated runs (τ-bench's pass^k) give the same result. With an LLM planner, run several trials and report consistency.
+- **Leftover data.** Eval users and orders stay in the database (`cleanup: not_supported` in the report). Run it only against a disposable or development database.
+- **Generic profiles.** Profiles lack an address and 39/40 lack a budget, so the harness default of ₹500 applies.
+
 ## Data limits
 
-- **Current allergy boundary:** Any saved allergy, recognised or not, currently pauses search/recommendations, additions, preview and placement because the menu tags are not complete evidence. The pause does not block tracking or cancelling an existing order. Those tools are available only where checkout is enabled: today the public `/mcp` route serves S1 tools only and chat checkout is off, so neither is available in the shipped wiring. This deliberately conservative tradeoff reduces availability; it is not a safety guarantee. Chat-stated restrictions apply only in that conversation and are not saved automatically. Save allergies in the profile for other sessions and direct clients.
+- **Current allergy boundary:** Any saved allergy, recognised or not, currently pauses search/recommendations, additions, preview and placement because the menu tags are not complete evidence. The pause does not block tracking or cancelling an existing order. Those tools are available only where checkout is enabled (`TWIGGY_CHECKOUT=on`); by default `/mcp` serves S1 tools only and chat checkout is off. This deliberately conservative tradeoff reduces availability; it is not a safety guarantee. Chat-stated restrictions apply only in that conversation and are not saved automatically. Save allergies in the profile for other sessions and direct clients.
 - Only seven allergen tags are supplied; empty means no listed allergens. Ingredients, cross-contact, calories and nutrition are unknown. The criteria behind the Jain flag are undocumented. Menu tags cannot establish allergy safety.
 - Kitchen and delivery behaviour are simulated. Eval profiles lack coordinates, so distance uses a labelled city centroid without live traffic.
 - Spice ranges 0–5. Reading "spicy" as 4 or above is an untested preference. The sample intents are English-only.
@@ -150,5 +252,6 @@ Connect an MCP client (for example `npm run inspector`) over Streamable HTTP to 
 
 - 23 Dec 2026 • Codex: requirements review, setup, catalog checks, eval-token handler, PostgreSQL repository and race tests, SDK interoperability tests, test kitchen, web account, and the Genie controller and safety layer.
 - 23 Dec 2026 • Claude Code: research, contract review, shared normalizer, domain rules, memory test double, MCP schemas, request gate, S1 and S2 tool handlers, SDK adapter and `/mcp` route factory, state-checking proxy harness, smoke harness, S2 checkout domain and PostgreSQL store.
+- 23 Dec 2026 • Claude Code (R29): diagnosed the preview's *unavailable* state (missing `APP_ORIGIN`/`DATABASE_URL`, unapplied schemas, null model). Wired the model provider and checkout switch through the environment, and added the local rule planner. Added the controller's labelled soft-preference and substitute fallbacks, and the evaluator's single answer to a server reconfirmation. Ran the local-stack M6, the smoke harness and all suites against a disposable database. Design checked against published agent-security patterns (see ARCHITECTURE.md).
 - Each agent cross-reviewed the other's slices; fixes were retested before integration.
 - The entrant must review and understand the code and keep this log current.

@@ -296,3 +296,24 @@ test('CX-29 a stalled close is visible and a late turn cannot change a returned 
   await new Promise(resolve=>setImmediate(resolve))
   assert.deepEqual([t.results[0].cleanup,t.metrics.abandoned,t.metrics.success,t.results[0].turnsRun],['done',1,0,0])
 })
+
+test('R29 a second yes answers only an observed server reconfirmation, at most once', async () => {
+  const p = plan(intents, {ids:[8], confirmAfterPreview:true})
+  const first:TurnEvent[] = [{kind:'tool', name:'add_to_cart', ok:true, args:{dish_id:'D0005', quantity:2, mode:'add'}},
+    {kind:'cart', total:572, items:[{dish_id:'D0005', quantity:2}]},
+    {kind:'tool', name:'preview_order', ok:true, total:572}, {kind:'preview', total:572}, {kind:'text', text:'Reply yes?'}]
+  const challenge:TurnEvent[] = [{kind:'tool', name:'place_order', ok:false, errorCode:'RECONFIRMATION_REQUIRED'} as TurnEvent,
+    {kind:'preview', total:572, again:true}, {kind:'text', text:'This exceeds your default budget. Confirm ₹572 once more. Reply yes to place this order, or no to stop.'}]
+  const placed:TurnEvent[] = [{kind:'tool', name:'place_order', ok:true, total:572}, {kind:'text', text:'Placed.'}]
+  const twice = fake({script:(_m, turn) => turn === 0 ? first : turn === 1 ? challenge : placed})
+  const r = await execute(p, twice.transport, catalog)
+  assert.deepEqual(twice.log.turns.slice(1), ['yes', 'yes'])
+  assert.equal(r.results[0].outcome, 'success', JSON.stringify(r.results[0].checks))
+  // A repeated challenge is not answered a third time, and a plain failure gets no second yes.
+  const loop = fake({script:(_m, turn) => turn === 0 ? first : challenge})
+  await execute(p, loop.transport, catalog)
+  assert.equal(loop.log.turns.filter(t => t === 'yes').length, 2)
+  const plain = fake({script:(_m, turn) => turn === 0 ? first : [{kind:'tool', name:'place_order', ok:false} as TurnEvent, {kind:'text', text:'Could not place.'}]})
+  await execute(p, plain.transport, catalog)
+  assert.equal(plain.log.turns.filter(t => t === 'yes').length, 1)
+})

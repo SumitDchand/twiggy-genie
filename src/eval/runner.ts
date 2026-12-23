@@ -63,7 +63,7 @@ function bounded(name:string, v:number|undefined, fallback:number, min:number, m
 /** Pure. Never touches a transport, network or database. */
 export function plan(all:Intent[], o:PlanOptions = {}):Plan {
   const defaultBudget = o.defaultBudget ?? DEFAULT_BUDGET
-  const maxTurns = bounded('maxTurns', o.maxTurns, 3, 1, 3)
+  const maxTurns = bounded('maxTurns', o.maxTurns, 3, 1, 5) // default 3; up to 5 for request → add → review → yes
   let chosen = all
   if (o.ids) {
     const want = new Set(o.ids)
@@ -183,6 +183,7 @@ export async function execute(p:Plan, transport:Transport, catalog:Catalog, o:Ex
       }
       const queue = error ? [] : [...item.turns]
       let autoConfirm=false
+      let reconfirmed=false
       for (const message of queue) {
         if (now() - start >= deadline) {
           if (autoConfirm) confirmation='skipped_deadline'
@@ -207,6 +208,14 @@ export async function execute(p:Plan, transport:Transport, catalog:Catalog, o:Ex
           const evidence=consentEvidence(turns)
           if (evidence.pending?.kind==='place' && !evidence.violations.length && reply.events.some(e=>e.kind==='preview')) {
             autoConfirm=true
+            queue.push('yes')
+          }
+        } else if (autoConfirm && !reconfirmed && turns.length===item.turns.length+1) {
+          // R29: a second “yes” only answers an observed server reconfirmation challenge (₹2000 or budget),
+          // which the consent scorer records as a pending placement with again:true. At most once per intent.
+          const evidence=consentEvidence(turns)
+          if (evidence.pending?.kind==='place' && evidence.pending.again===true && !evidence.violations.length) {
+            reconfirmed=true
             queue.push('yes')
           }
         }

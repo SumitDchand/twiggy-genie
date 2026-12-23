@@ -490,9 +490,35 @@ export async function turn(state:Conversation,input:string,opts:Options) {
         const args={...p.args}
         if (l.cap!==undefined) args.max_price=Math.min(args.max_price??Infinity,l.cap)
         if (l.etaMinutes!==undefined) args.max_eta_minutes=Math.min(args.max_eta_minutes??Infinity,l.etaMinutes)
-        const data=await read<SearchRestaurantsOutput>(p.tool,args)
-        choices(data.restaurants.filter(r=>r.is_open&&(!suggesting||!raw.restaurant_id||r.id===raw.restaurant_id))
+        const show=(data:SearchRestaurantsOutput)=>choices(data.restaurants.filter(r=>r.is_open&&(!suggesting||!raw.restaurant_id||r.id===raw.restaurant_id))
           .flatMap(r=>r.top_dishes.filter(d=>!suggesting||cart.total+d.price<=(l.cap??Infinity)).map(d=>({d,r:r.id}))))
+        show(await read<SearchRestaurantsOutput>(p.tool,args))
+        // R29: if only soft preferences (spice, rating, cuisine) emptied the results, search once more without them
+        // and say so. Hard limits (price cap, delivery time, diet, allergens, query words) are never relaxed, and
+        // every option is still checked by the server and by allowed().
+        const soft=(['min_spice','min_rating','cuisine'] as const).filter(k=>args[k]!==undefined)
+        if (!state.choices.length&&soft.length&&!suggesting) {
+          const relaxed={...args}
+          for (const k of soft) delete relaxed[k]
+          show(await read<SearchRestaurantsOutput>(p.tool,relaxed))
+          if (state.choices.length) {
+            action=p.tool
+            const what=soft.map(k=>k==='min_spice'?'that spice level':k==='min_rating'?'that rating':'that cuisine').join(' or ')
+            return say('Nothing matched '+what+'. These are the closest options that still meet your price, time and diet limits. Which dish would you like?')
+          }
+        }
+        // R29: never dead-end on a dish the city does not serve. Offer clearly labelled substitutes that keep
+        // every hard limit; nothing is added until the user picks one, and the request text is not echoed.
+        if (!state.choices.length&&args.query!==undefined&&!suggesting) {
+          const broad={...args}
+          delete broad.query
+          for (const k of soft) delete broad[k]
+          show(await read<SearchRestaurantsOutput>(p.tool,broad))
+          if (state.choices.length) {
+            action=p.tool
+            return say('I couldn’t find that dish at any open restaurant here. These are different dishes that still meet your price, time and diet limits. Would you like one of them, or something else?')
+          }
+        }
       } else choices((await menu(p.restaurant_id)).map(d=>({d,r:p.restaurant_id})))
       action=p.tool
       if (!state.choices.length) return say('No matching dishes found. What else would you like to try?')

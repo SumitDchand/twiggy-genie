@@ -159,7 +159,7 @@ export default function Genie() {
             {ready.useHistory?'Turn off and clear list':'Use order history'}</button>
         </section>}
         {ready?.model&&<button type="button" disabled={busy} onClick={()=>void send('reset tastes')}>Reset likes, dislikes and spice preferences</button>}
-        {cart&&<p className={s.note}>{ready?.model&&'Refreshing clears approvals. Chat understands limited English. '}Save restrictions in your profile. Menu tags cannot verify kitchen cross-contact.</p>}
+        {cart&&<p className={s.note}>{ready?.model&&'Depending on server configuration, chat messages may be sent to an external AI model provider; don’t include personal or health details. Refreshing clears approvals. Chat understands limited English. '}Save restrictions in your profile. Menu tags cannot verify kitchen cross-contact.</p>}
       </aside>
     </div>
   </main>
