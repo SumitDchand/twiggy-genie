@@ -173,18 +173,19 @@ test('Q2 punctuation permits only an immediate unambiguous correction',async()=>
   }
 })
 
-test('M4 a grounded milder suggestion is read-only and cannot become an add by selection',async()=>{
+test('M4 a grounded milder swap offers options, then replaces the line in one write only on an explicit pick',async()=>{
   const f=fixture(2)
   f.dishes[0].name='Paneer'
   const events=await f.send(namedSwap,swap)
-  assert.match(reply(events),/automatic swaps are unavailable/i)
-  assert.match(reply(events),/D0002/)
-  assert.equal(events.some(e=>e.type==='choices'&&e.choices.length),false)
-  assert.deepEqual(f.state.choices,[])
-  assert.equal(f.state.swap,undefined)
-  for (const text of ['first','D0002','Rice','add D0002']) await f.send(text,{...add,dish_id:'D0002'})
+  assert.match(reply(events),/Milder options than Paneer \(spice 4\/5\): 1\. Rice \(₹200, spice 1\/5\)/)
+  assert.match(reply(events),/keeping 2 portions/)
+  assert.deepEqual(f.state.choices.map(c=>c.id),['D0002'])
   assert.deepEqual(f.argsFor('add_to_cart'),[])
-  assert.deepEqual([...f.cart],[['D0001',2]])
+  const picked=await f.send('first',{...add,dish_id:'D0002'})
+  assert.match(reply(picked),/^Swapped Paneer for 2 × Rice \(₹200 each\)\. Your cart total is now ₹400 for 2 items\./)
+  for (const text of ['D0002','Rice','add D0002']) await f.send(text,{...add,dish_id:'D0002'})
+  assert.deepEqual(f.argsFor('add_to_cart'),[{dish_id:'D0002',quantity:2,mode:'add',expected_version:1,replace_dish_id:'D0001'}])
+  assert.deepEqual([...f.cart],[['D0002',2]])
   for (const why of ['unrelated','duplicate','wrong id','question','allergy','spice','stale']) {
     const g=fixture(1)
     if (why!=='unrelated') g.dishes[0].name='Paneer'
@@ -199,7 +200,7 @@ test('M4 a grounded milder suggestion is read-only and cannot become an add by s
     if (why==='spice') g.dishes[1].spice_level=4
     const result=await g.send(namedSwap+(why==='question'?'?':''),why==='wrong id'?{...swap,dish_id:'D0002'}:swap)
     if (why==='stale') g.stats.revision++
-    else assert.doesNotMatch(reply(result),/D0002/,why)
+    else assert.doesNotMatch(reply(result),/D0002|Rice/,why)
     await g.send('first',add)
     assert.deepEqual(g.argsFor('add_to_cart'),[],why)
   }
@@ -252,9 +253,9 @@ test('multi-line preview requires a fresh explicit choice bound to the displayed
   }
 })
 
-// On CX-27, run B exactly at the second write, after A's verification read.
-// With no second write, still run the full B sequence against the resulting cart.
-for (const race of ['preview','edit']) test('R16 '+race+' in another session never sees or loses a swap write',async()=>{
+// R34: the swap is one versioned write (replace_dish_id), so there is no intermediate cart to observe. Run B exactly
+// before A's write: B's change bumps the version, A's write is rejected as a conflict and changes nothing.
+for (const race of ['preview','edit']) test('R16 '+race+' in another session never sees a half swap, and a swap never overwrites it',async()=>{
   const f=fixture(1)
   const other=newConversation()
   const events:Event[]=[]
@@ -266,30 +267,22 @@ for (const race of ['preview','edit']) test('R16 '+race+' in another session nev
   await f.send('something less spicy',swap)
   const call=f.tools.call
   const orders:string[][]=[]
-  let ran=false
-  async function intervene() {
-    ran=true
-    if (race==='edit') await call('add_to_cart',{dish_id:'D0001',mode:'set',quantity:3,expected_version:1})
-    else for (const m of ['','checkout','preview all items','yes']) await second(m)
-  }
   f.tools.call=async(t,a)=>{
     if (t==='place_order') orders.push([...f.cart.keys()])
-    if (t==='add_to_cart' && a.quantity===0) await intervene()
+    if (t==='add_to_cart' && a.replace_dish_id!==undefined) {
+      if (race==='edit') await call('add_to_cart',{dish_id:'D0001',mode:'set',quantity:3,expected_version:1})
+      else for (const m of ['','checkout','yes']) await second(m)
+    }
     return call(t,a)
   }
   const result=await f.send('first',add)
-  if (!ran) await intervene()
-  assert.deepEqual(orders,[])
-  assert.deepEqual([...f.cart],[['D0001',race==='edit'?3:1]])
-  assert.deepEqual(f.argsFor('add_to_cart'),race==='edit'?[{dish_id:'D0001',mode:'set',quantity:3,expected_version:1}]:[])
-  assert.doesNotMatch(reply(result),/updated cart/i)
-  if (race==='preview') {
-    assert.deepEqual(events.filter(e=>e.type==='preview').map(e=>e.summary.items.map(i=>i.dish_id)),[['D0001']])
-    // A regular fresh checkout and yes for just the original still works.
-    await second('checkout')
-    await second('yes')
-    assert.deepEqual(orders,[['D0001']])
-  }
+  assert.deepEqual([...f.cart],race==='edit'?[['D0001',3]]:[])
+  assert.deepEqual(orders,race==='edit'?[]:[['D0001']])
+  assert.deepEqual(f.argsFor('add_to_cart'),[...race==='edit'?[{dish_id:'D0001',mode:'set',quantity:3,expected_version:1}]:[],
+    {dish_id:'D0002',quantity:1,mode:'add',expected_version:1,replace_dish_id:'D0001'}])
+  assert.match(reply(result),/cart changed.*did not apply/i)
+  assert.doesNotMatch(reply(result),/swapped|your cart (?:total )?is now/i)
+  assert.ok(events.filter(e=>e.type==='preview').every(e=>e.type==='preview'&&JSON.stringify(e.summary.items.map(i=>i.dish_id))==='["D0001"]'))
 })
 
 test('U1 a time limit cannot silently become a model price or be ignored on the current cart',async()=>{
@@ -365,12 +358,14 @@ test('R16 a concurrent edit while A is choosing survives, including a new conver
     await f.tools.call('add_to_cart',{dish_id:'D0001',mode:'set',quantity:3,expected_version:1})
     return add
   }},tools:f.tools,now:()=>now,signal:new AbortController().signal,emit:()=>{},profileVersion:1})
+  // A's swap was pinned to the version it offered on, so it is rejected and B's edit survives.
   assert.deepEqual([...f.cart],[['D0001',3]])
-  assert.equal(f.argsFor('add_to_cart').length,1)
+  assert.equal(f.argsFor('add_to_cart').length,2)
+  assert.equal(f.argsFor('add_to_cart')[1].replace_dish_id,'D0001')
   Object.assign(f.state,newConversation())
   await f.send('')
   await f.send('first',add)
-  assert.equal(f.argsFor('add_to_cart').length,1)
+  assert.equal(f.argsFor('add_to_cart').length,2)
 })
 
 test('on a two-line cart even an explicit keep-all requires both high-value approvals',async()=>{
@@ -387,14 +382,17 @@ test('on a two-line cart even an explicit keep-all requires both high-value appr
   assert.equal(f.stats.placed,1)
 })
 
-test('R16 no fallback to a write or preview on swap phrasing, stale suggestions or a legacy selection',async()=>{
+test('R16 swap phrasing never falls back to a plain write or preview, stale suggestions or a legacy selection',async()=>{
+  // R34: whatever the model proposes, swap phrasing only shows fresh milder options (no write). The next explicit pick
+  // is the one atomic swap; "yes" without a preview places nothing.
   for (const proposal of [add,remove,preview,swap]) {
     const f=fixture(1)
     await f.send('show menu',menu)
     await f.send('something less spicy',proposal)
+    assert.deepEqual(f.argsFor('add_to_cart'),[],proposal.tool)
     await f.send('first',add)
     await f.send('yes')
-    assert.deepEqual(f.argsFor('add_to_cart'),[],proposal.tool)
+    assert.deepEqual(f.argsFor('add_to_cart'),[{dish_id:'D0002',quantity:1,mode:'add',expected_version:1,replace_dish_id:'D0001'}],proposal.tool)
     assert.deepEqual(f.argsFor('preview_order'),[],proposal.tool)
     assert.equal(f.stats.placed,0)
   }
@@ -433,25 +431,28 @@ for (const fault of ['none','noop','unchanged version','extra version','other li
     if (fault==='none') {
       assert.deepEqual([...f.cart],[['D0002',1]])
       const verified=events.findIndex(e=>e.type==='cart'&&e.cart?.items.length===1&&e.cart.items[0].dish_id==='D0002')
-      assert.ok(verified>=0 && events.findIndex(e=>e.type==='text'&&/updated cart/i.test(e.text))>verified)
+      assert.ok(verified>=0 && events.findIndex(e=>e.type==='text'&&/^Removed .+\. Your cart total is now ₹[\d,]+ for 1 item\./.test(e.text))>verified)
     } else {
-      assert.doesNotMatch(reply(events),/updated cart|removed/i)
+      assert.doesNotMatch(reply(events),/updated cart|removed|your cart (?:total )?is now/i)
       assert.match(reply(events),/couldn’t confirm whether that went through|unavailable/i)
     }
     await f.send('yes')
     assert.equal(f.stats.placed,0)
   })
 
-test('R16 polite milder requests cannot silently add the sole stale menu option',async()=>{
+test('R16 polite milder requests cannot silently add the sole stale menu option; only an explicit pick swaps',async()=>{
   for (const message of ['something   less spicy please','milder please','Please, something milder!',
     'something less spicy, please.','ｍｉｌｄｅｒ','less spicy!!']) {
     const f=fixture(1)
     f.dishes[0].allowed=false
     await f.send('show menu',menu)
     assert.deepEqual(f.state.choices.map(c=>c.id),['D0002'])
+    // The stale menu list is withdrawn: the milder request only offers fresh options and writes nothing.
     await f.send(message,add)
-    await f.send('first',add)
     assert.deepEqual(f.argsFor('add_to_cart'),[],message)
+    // The explicit pick is a swap of the cart line, never a plain add of the stale option.
+    await f.send('first',add)
+    assert.deepEqual(f.argsFor('add_to_cart'),[{dish_id:'D0002',quantity:1,mode:'add',expected_version:1,replace_dish_id:'D0001'}],message)
   }
 })
 
@@ -468,7 +469,9 @@ test('R16 a second session can only preview the original while a milder follow-u
     return add
   }}})
   assert.deepEqual(events.filter(e=>e.type==='preview').map(e=>e.summary.items.map(i=>i.dish_id)),[['D0001']])
-  assert.deepEqual(f.argsFor('add_to_cart'),[])
+  // B's preview did not change the cart, so A's swap applies in one write; B's earlier approval cannot place it.
+  assert.deepEqual(f.argsFor('add_to_cart'),[{dish_id:'D0002',quantity:1,mode:'add',expected_version:1,replace_dish_id:'D0001'}])
+  await turn(b,'yes',{...options,model:{async decide(){return preview}},emit:e=>events.push(e)})
   assert.equal(f.stats.placed,0)
 })
 
@@ -486,7 +489,7 @@ test('explicit single-line removal preserves the newer quantity and never retrie
   const text=reply(await f.send('remove D0001',remove))
   assert.equal(attempts,1)
   assert.match(text,/cart changed.*did not apply/i)
-  assert.doesNotMatch(text,/updated cart|removed/i)
+  assert.doesNotMatch(text,/updated cart|removed|your cart (?:total )?is now/i)
   assert.equal(f.stats.revision,2)
   assert.deepEqual([...f.cart],[['D0001',3]])
   assert.equal(f.argsFor('add_to_cart').at(-1)?.expected_version,1)
@@ -494,7 +497,7 @@ test('explicit single-line removal preserves the newer quantity and never retrie
   await f.send('yes')
   assert.equal(f.stats.placed,0)
   assert.equal(f.stats.revision,2)
-  assert.match(reply(await f.send('remove D0001',remove)),/updated cart/i)
+  assert.match(reply(await f.send('remove D0001',remove)),/^Removed .+\. Your cart is now empty\.$/)
   assert.equal(f.argsFor('add_to_cart').at(-1)?.expected_version,2)
   assert.equal(f.cart.size,0)
 })
@@ -525,8 +528,9 @@ test('F4 mixed reset explains the standalone command and preserves exclusions, h
     await f.send('reset tastes')
     assert.equal(f.state.tastes.like,undefined)
     assert.equal(f.state.useHistory,true)
+    // R34: a recognised allergen is kept (and pauses ordering); an unrecognised one is a hold.
     if (suffix==='no peanuts') assert.ok(f.state.limits.allergens.has('peanut'))
-    assert.ok(f.state.limits.hold)
+    else assert.ok(f.state.limits.hold)
     await f.send('checkout',preview)
     await f.send('yes')
     assert.equal(f.stats.placed,0)

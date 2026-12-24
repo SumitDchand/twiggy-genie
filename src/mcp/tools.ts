@@ -68,6 +68,7 @@ export const TOOL_DEFS: readonly ToolDef[] = [
     description:
       'mode "add" (default) increases a dish\'s quantity; mode "set" sets it, and quantity 0 removes the line. ' +
       "Supply expected_version from the reviewed cart for every set or removal. Optional for add. " +
+      "To swap one line for another dish atomically, add the new dish with replace_dish_id set to the line it replaces. " +
       "Removal remains available with restrictions. A saved allergy blocks positive edits unless the user acknowledged tag-based ordering. The server rejects dishes that conflict with the user's diet, closed restaurants, " +
       "other restaurants and lines above 50, and leaves the cart unchanged. Prices come from the catalog. Returns the updated cart. " +
       "On CART_CONFLICT, show error.current_cart or refresh view_cart and ask for a new instruction. Never retry automatically.",

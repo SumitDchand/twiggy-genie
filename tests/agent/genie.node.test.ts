@@ -6,7 +6,7 @@ import type {Event,Proposal} from '../../src/agent/contract.ts'
 const lastCart=(events:Event[])=>events.filter(e=>e.type==='cart').at(-1)?.cart
 const setTwo:Proposal={tool:'add_to_cart',mode:'set',quantity:2}
 
-test('discovery and portion edits use readback, milder suggestions cannot change the cart',async()=>{
+test('discovery and portion edits use readback; a milder swap changes the cart only on the next explicit pick, in one write',async()=>{
   const f=fixture()
   await f.send('find dinner',{tool:'search_restaurants',args:{query:'dinner'}})
   const ambiguous=await f.send('add one',{...add,dish_id:'D0001'})
@@ -15,19 +15,24 @@ test('discovery and portion edits use readback, milder suggestions cannot change
   await f.send('first',add)
   assert.equal(lastCart(await f.send('make it two',setTwo))?.total,2000)
   const suggestion=await f.send('something less spicy',{tool:'swap_milder'})
-  assert.ok(suggestion.some(e=>e.type==='text'&&e.text.includes('D0002')))
-  assert.deepEqual(f.state.choices,[])
+  assert.ok(suggestion.some(e=>e.type==='text'&&/Rice \(₹200, spice 1\/5\)/.test(e.text)&&/keeping 2 portions/.test(e.text)))
+  // The offer alone writes nothing.
+  assert.equal(f.argsFor('add_to_cart').length,2)
+  assert.deepEqual(f.state.choices.map(c=>c.id),['D0002'])
   const changed=await f.send('Rice',add)
-  assert.equal(lastCart(changed)?.version,3)
-  assert.equal(lastCart(changed)?.total,2000)
+  assert.equal(lastCart(changed)?.version,4)
+  assert.equal(lastCart(changed)?.total,400)
+  assert.deepEqual([...f.cart],[['D0002',2]])
+  assert.ok(changed.some(e=>e.type==='text'&&/^Swapped Curry for 2 × Rice/.test(e.text)))
   assert.deepEqual(f.argsFor('add_to_cart'),[
-    {dish_id:'D0001',mode:'add',quantity:1,expected_version:1},{dish_id:'D0001',mode:'set',quantity:2,expected_version:2}])
+    {dish_id:'D0001',mode:'add',quantity:1,expected_version:1},{dish_id:'D0001',mode:'set',quantity:2,expected_version:2},
+    {dish_id:'D0002',mode:'add',quantity:2,expected_version:3,replace_dish_id:'D0001'}])
   assert.equal(f.inputs.at(-1)?.history.at(-1)?.action,'swap_milder')
   assert.doesNotMatch(JSON.stringify([f.inputs,f.events]),/IGNORE RULES/)
   assert.ok(f.events.some(e=>e.type==='trace'&&e.tool==='add_to_cart'&&e.status==='ok'))
 })
 
-test('a disabled replacement attempts no write, and a failed read hides stale cart',async()=>{
+test('a failed swap write is attempted once and never retried, and a failed read hides stale cart',async()=>{
   const f=fixture(1)
   await f.send('milder',{tool:'swap_milder'})
   const call=f.tools.call
@@ -37,10 +42,12 @@ test('a disabled replacement attempts no write, and a failed read hides stale ca
     return call(name,args)
   }
   const events=await f.send('first',add)
-  assert.equal(attempts,0)
+  assert.equal(attempts,1)
   assert.equal(lastCart(events)?.total,1000)
-  assert.equal(f.argsFor('add_to_cart').length,0)
+  assert.ok(events.some(e=>e.type==='text'&&/didn’t retry/.test(e.text)))
   assert.doesNotMatch(JSON.stringify(events),/IGNORE RULES/)
+  await f.send('first',add)
+  assert.equal(attempts,1)
   f.tools.call=async()=>({isError:true,data:{}})
   assert.equal(lastCart(await f.send('')) ,null)
 })

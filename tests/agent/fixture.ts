@@ -53,6 +53,12 @@ export function fixture(qty=0,budget=2000) {
         if (args.expected_version!==undefined && args.expected_version!==view.version)
           return result({error:{code:'CART_CONFLICT',current_cart:view}},true)
         const id=String(args.dish_id)
+        // R34: replace_dish_id swaps one line for another in the same single versioned write (as the domain does).
+        if (args.replace_dish_id!==undefined) {
+          if (args.mode!=='add'||args.expected_version===undefined||!cart.has(String(args.replace_dish_id)))
+            return result({error:{code:'VALIDATION'}},true)
+          cart.delete(String(args.replace_dish_id))
+        }
         const q=Number(args.quantity)+(args.mode==='add'?cart.get(id)??0:0)
         if (q) cart.set(id,q)
         else cart.delete(id)

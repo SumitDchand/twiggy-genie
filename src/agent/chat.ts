@@ -75,6 +75,7 @@ export function createChat({session,origin,accountConfigured,model,now=Date.now,
         entry.state.pending=undefined
         entry.state.choices=[]
         entry.state.swap=undefined
+        entry.state.replace=undefined
         entry.profileVersion=user.profileVersion
         if (data.message) {
           await store.write(user.key,expected,{...entry,cursor:'',busyUntil:null},{now:now(),idle:true})

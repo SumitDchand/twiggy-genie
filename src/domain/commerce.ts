@@ -163,6 +163,7 @@ export function createCommerceService(repo: CommerceRepo) {
     const v = validateAddToCart(input);
     if (!v.ok) return v;
     const { dish_id, quantity, mode, expected_version } = v.value;
+    const replace = "replace_dish_id" in v.value ? v.value.replace_dish_id : undefined;
     const removal = mode === "set" && quantity === 0;
 
     for (let attempt = 0; ; attempt++) {
@@ -177,7 +178,11 @@ export function createCommerceService(repo: CommerceRepo) {
         if (expected_version !== undefined && expected_version !== cart.version) return { kind: "conflict" };
         const dish = await tx.getDish(dish_id);
         if (!dish) return { kind: "error", error: { code: "NOT_FOUND", message: `Dish ${dish_id} not found`, details: { field: "dish_id" } } };
-        const existing = cart.lines.find((l) => l.dishId === dish.id);
+        // R34: a swap removes the replaced line in the same write, so no other reader ever sees both or neither.
+        if (replace !== undefined && !cart.lines.some((l) => l.dishId === replace))
+          return { kind: "error", error: { code: "NOT_FOUND", message: `Dish ${replace} is not in the cart`, details: { field: "replace_dish_id" } } };
+        const kept = replace === undefined ? cart.lines : cart.lines.filter((l) => l.dishId !== replace);
+        const existing = kept.find((l) => l.dishId === dish.id);
 
         if (removal) {
           if (!existing) return { kind: "noop", view: await buildCartView(tx, profile, cart.version, cart.lines) };
@@ -196,7 +201,7 @@ export function createCommerceService(repo: CommerceRepo) {
           return { kind: "error", error: { code: first.code, message: first.message, details } };
         }
         const cartRestaurants = new Set<string>();
-        for (const l of cart.lines) { const d = await tx.getDish(l.dishId); if (d) cartRestaurants.add(d.restaurant_id); }
+        for (const l of kept) { const d = await tx.getDish(l.dishId); if (d) cartRestaurants.add(d.restaurant_id); }
         if (cartRestaurants.size > 0 && !cartRestaurants.has(dish.restaurant_id)) {
           const [held] = [...cartRestaurants];
           return { kind: "error", error: { code: "DIFFERENT_RESTAURANT", message: `Cart holds ${held}; ${dish.id} is from ${dish.restaurant_id}` } };
@@ -205,7 +210,7 @@ export function createCommerceService(repo: CommerceRepo) {
         if (newQty > LIMITS.MAX_LINE_QUANTITY) {
           return { kind: "error", error: { code: "VALIDATION", message: `Line quantity would be ${newQty}; maximum is ${LIMITS.MAX_LINE_QUANTITY}`, details: { field: "quantity", reason: "LINE_LIMIT" } } };
         }
-        const next = [...cart.lines.filter((l) => l.dishId !== dish.id), { dishId: dish.id, quantity: newQty }];
+        const next = [...kept.filter((l) => l.dishId !== dish.id), { dishId: dish.id, quantity: newQty }];
         if (!(await tx.saveCart(user.userId, cart.version, next))) return { kind: "conflict" };
         return { kind: "saved", view: await buildCartView(tx, profile, cart.version + 1, next) };
       });

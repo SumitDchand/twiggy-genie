@@ -70,3 +70,53 @@ export function accountAllergyNotice(allergens:readonly string[], unsupported:re
   if (!allergens.some(a => !unsupported.includes(a))) return null
   return acknowledged && !unsupported.length ? ALLERGY_PAUSE.acknowledged : ALLERGY_PAUSE.saved
 }
+
+/** R33: one status card for the cart panel, highest priority first, or null when nothing needs attention.
+ *  The headline and summary stay visible; details hold the full wording (nothing is dropped, only folded).
+ *  Tone: alert = an allergy or an unknown saved restriction; caution = ordering paused or blocked; info = a question. */
+export type PanelStatus = {tone:'alert'|'caution'|'info', label:string, title:string, summary:string, details:string[], profileLink?:true}
+
+export const PANEL_TEXT = {
+  allergyTitle:'Ordering paused · allergy',
+  allergySummary:'Menu tags can’t confirm every ingredient or kitchen cross-contact, so Genie won’t suggest, add or order dishes.',
+  profileTip:'To order anyway, tick “Order using menu allergen tags” in your delivery profile.',
+  unknownTitle:'A saved restriction can’t be checked',
+  unknownSummary:'Ordering is paused until you review it in your delivery profile.',
+  questionTitle:'Genie asked you a question',
+  unclearSummary:'Reply in chat with “nothing to avoid”, or tell Genie what to avoid. Ordering waits for your answer.',
+  holdTitle:'Ordering paused in this chat',
+  holdSummary:'Genie couldn’t check a requirement you mentioned, so it won’t guess. Start a new chat to clear it.',
+  blockedTitle:'Some items can’t be ordered',
+  capTitle:'Over your chat spending limit',
+  checkoutTitle:'Checkout paused',
+  checkoutSummary:'Review your cart and restrictions.',
+} as const
+
+export function panelStatus(cart:Cart, caps:Caps):PanelStatus|null {
+  const {saved, chat, blockedItems} = cart.restrictions
+  const notices = chatNotices(cart, caps)
+  const extra = notices.lines.filter(line => line !== CHAT_NOTICE.scope)
+  const allergy = allergyPause(cart, caps)
+  if (allergy) {
+    const tip = !saved.acknowledged && saved.allergens.length > 0 && !chat.allergens.length ? [PANEL_TEXT.profileTip] : []
+    return {tone:'alert', label:'Allergy ordering pause', title:PANEL_TEXT.allergyTitle, summary:PANEL_TEXT.allergySummary,
+      details:[...allergy, ...extra.filter(line => !allergy.includes(line)), ...tip], ...(tip.length ? {profileLink:true as const} : {})}
+  }
+  if (saved.unknown)
+    return {tone:'alert', label:'Unchecked saved restriction', title:PANEL_TEXT.unknownTitle, summary:PANEL_TEXT.unknownSummary, details:[], profileLink:true}
+  if (caps.chat && chat.clarifyRequest)
+    return {tone:'info', label:'Question from Genie', title:PANEL_TEXT.questionTitle, summary:PANEL_TEXT.unclearSummary, details:[]}
+  if (notices.clarify)
+    return {tone:'info', label:'Question from Genie', title:PANEL_TEXT.questionTitle,
+      summary:'For “' + notices.clarify + '”, reply “food only” to search or “avoid” followed by the ingredient. Your existing restrictions stay active.', details:[]}
+  if (chat.unverified)
+    return {tone:'caution', label:'Chat ordering pause', title:PANEL_TEXT.holdTitle, summary:PANEL_TEXT.holdSummary, details:extra}
+  const names = blockedItems.map(id => cart.items.find(i => i.dish_id === id)?.name ?? id)
+  if (names.length)
+    return {tone:'caution', label:'Blocked items', title:PANEL_TEXT.blockedTitle, summary:names.join(', ') + ' — remove ' + (names.length === 1 ? 'it' : 'them') + ' to check out.', details:[]}
+  if (chat.cap !== null && cart.total > chat.cap)
+    return {tone:'caution', label:'Over chat limit', title:PANEL_TEXT.capTitle,
+      summary:chat.cap < 0 ? 'No order fits this limit.' : 'Reduce your cart by ₹' + (cart.total - chat.cap).toLocaleString('en-IN') + ' to check out.', details:[]}
+  if (cart.blocked) return {tone:'caution', label:'Checkout pause', title:PANEL_TEXT.checkoutTitle, summary:PANEL_TEXT.checkoutSummary, details:[]}
+  return null
+}

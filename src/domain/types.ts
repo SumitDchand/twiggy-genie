@@ -501,7 +501,7 @@ export type AddToCartInput = {
   dish_id: string;           // trimmed + upper-cased
   quantity?: number;         // default 1
 } & (
-  | { mode?: "add"; expected_version?: number }
+  | { mode?: "add"; expected_version?: number; replace_dish_id?: string } // R34: atomic swap of one line
   | { mode: "set"; expected_version: number } // version of the reviewed cart
 );
 

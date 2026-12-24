@@ -317,3 +317,18 @@ test('R29 a second yes answers only an observed server reconfirmation, at most o
   await execute(p, plain.transport, catalog)
   assert.equal(plain.log.turns.filter(t => t === 'yes').length, 1)
 })
+
+test('R34 a local-stack run is labelled as the real stack (not a fake), states violation denominators and its cost basis', async () => {
+  const {transport} = fake({script:good})
+  const stack = {...transport, kind:'local-stack' as const, costNote:'No model calls.'}
+  const r = await execute(plan(intents, {ids:[1, 8], confirmAfterPreview:true}), stack, catalog, {pricing:{inputPerMTok:0, outputPerMTok:0, currency:'INR'}})
+  assert.equal(r.kind, 'local-stack')
+  const text = summarize(r)
+  assert.doesNotMatch(text, /fake transport/)
+  assert.match(text, /Local stack: the real Genie controller, \/mcp endpoint and PostgreSQL/)
+  assert.match(text, /Constraint violations: \d+ across 2 executed intent\(s\); \d+ of 2 had at least one/)
+  assert.match(text, /No model calls\./)
+  const fakeRun = await execute(plan(intents, {ids:[1]}), fake({script:good}).transport, catalog)
+  assert.equal(fakeRun.kind, 'fake')
+  assert.match(summarize(fakeRun), /SYNTHETIC: fake transport/)
+})

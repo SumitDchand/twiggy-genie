@@ -323,3 +323,77 @@ test("I-06 search filters hold on the same dish and results are bounded", async 
   const long = await svc.searchRestaurants(FIX.u_example!, { query: "paneer wala kuch spicy 🌶️" });
   assert.ok(long.ok, "unicode/Hinglish query is handled without error");
 });
+
+/* ---------- R34: atomic milder swap (add_to_cart with replace_dish_id) ---------- */
+
+test("R34-S1 replace_dish_id swaps one line for another in a single versioned write; other lines are untouched", async () => {
+  const repo = repoWith();
+  const svc = createCommerceService(repo);
+  const u = FIX.u_nonveg_blr!;
+  await svc.addToCart(u, { dish_id: "D0001", quantity: 2 });
+  await svc.addToCart(u, { dish_id: "D0006" });
+  const before = await repo.getCart(u.userId);
+  const out = await svc.addToCart(u, { dish_id: "D0005", quantity: 2, mode: "add", expected_version: before.version, replace_dish_id: "D0001" });
+  assert.ok(out.ok, JSON.stringify(out));
+  assert.equal(out.value.version, before.version + 1, "exactly one version bump");
+  const sorted = async () => [...(await repo.getCart(u.userId)).lines].sort((a, b) => a.dishId.localeCompare(b.dishId));
+  assert.deepEqual(await sorted(), [{ dishId: "D0005", quantity: 2 }, { dishId: "D0006", quantity: 1 }]);
+  // Swapping onto a dish already in the cart merges into that line (still one write).
+  const merged = await svc.addToCart(u, { dish_id: "D0006", quantity: 1, mode: "add", expected_version: before.version + 1, replace_dish_id: "D0005" });
+  assert.ok(merged.ok && merged.value.version === before.version + 2);
+  assert.deepEqual(await sorted(), [{ dishId: "D0006", quantity: 2 }]);
+});
+
+test("R34-S2 replace_dish_id validation: needs expected_version and mode add, differs from dish_id, and must be in the cart", async () => {
+  const repo = repoWith();
+  const svc = createCommerceService(repo);
+  const u = FIX.u_nonveg_blr!;
+  await svc.addToCart(u, { dish_id: "D0001" });
+  const lines = (await repo.getCart(u.userId)).lines;
+  for (const input of [
+    { dish_id: "D0005", replace_dish_id: "D0001" },
+    { dish_id: "D0005", quantity: 1, mode: "set", expected_version: 1, replace_dish_id: "D0001" },
+    { dish_id: "D0001", quantity: 1, mode: "add", expected_version: 1, replace_dish_id: "D0001" },
+    { dish_id: "D0005", quantity: 1, mode: "add", expected_version: 1, replace_dish_id: 42 },
+    { dish_id: "D0005", quantity: 1, mode: "add", expected_version: 1, replace_dish_id: "not a dish" },
+  ]) {
+    const out = await svc.addToCart(u, input);
+    assert.ok(!out.ok && out.error.code === "VALIDATION", JSON.stringify(input));
+  }
+  const missing = await svc.addToCart(u, { dish_id: "D0005", quantity: 1, mode: "add", expected_version: 1, replace_dish_id: "D0006" });
+  assert.ok(!missing.ok && missing.error.code === "NOT_FOUND" && missing.error.details?.field === "replace_dish_id");
+  assert.deepEqual((await repo.getCart(u.userId)).lines, lines, "no rejected swap changes the cart");
+});
+
+test("R34-S3 a stale, blocked, cross-restaurant or CAS-failed swap leaves the original line in place (never a half swap)", async () => {
+  const repo = repoWith();
+  const svc = createCommerceService(repo);
+  const u = FIX.u_nonveg_blr!;
+  await svc.addToCart(u, { dish_id: "D0001" });
+  await svc.addToCart(u, { dish_id: "D0006" });
+  const original = (await repo.getCart(u.userId)).lines;
+  const stale = await svc.addToCart(u, { dish_id: "D0005", quantity: 1, mode: "add", expected_version: 1, replace_dish_id: "D0001" });
+  assert.ok(!stale.ok && stale.error.code === "CART_CONFLICT");
+  // The other line is still from R001, so a dish from R007 is refused.
+  const other = await svc.addToCart(u, { dish_id: "D0151", quantity: 1, mode: "add", expected_version: 2, replace_dish_id: "D0001" });
+  assert.ok(!other.ok && other.error.code === "DIFFERENT_RESTAURANT");
+  repo.faults.casFailures = 1;
+  const cas = await svc.addToCart(u, { dish_id: "D0005", quantity: 1, mode: "add", expected_version: 2, replace_dish_id: "D0001" });
+  assert.ok(!cas.ok && cas.error.code === "CART_CONFLICT", "a versioned swap is never retried");
+  repo.faults.casFailures = 0;
+  // Allergy on the locked profile: the replacement is refused and the original line stays.
+  repo.setProfile({ ...u, allergens: ["tree_nut"], profileVersion: 2 });
+  const blocked = await svc.addToCart(u, { dish_id: "D0003", quantity: 1, mode: "add", expected_version: 2, replace_dish_id: "D0001" });
+  assert.ok(!blocked.ok && blocked.error.code === "ALLERGEN_CONFLICT");
+  assert.deepEqual((await repo.getCart(u.userId)).lines, original);
+});
+
+test("R34-S4 a swap replacing the only line from another restaurant may move the cart to the new restaurant", async () => {
+  const repo = repoWith();
+  const svc = createCommerceService(repo);
+  const u = FIX.u_nonveg_blr!;
+  await svc.addToCart(u, { dish_id: "D0001" });
+  const out = await svc.addToCart(u, { dish_id: "D0153", quantity: 1, mode: "add", expected_version: 1, replace_dish_id: "D0001" });
+  assert.ok(out.ok && out.value.restaurant_id === "R007", JSON.stringify(out));
+  assert.deepEqual((await repo.getCart(u.userId)).lines, [{ dishId: "D0153", quantity: 1 }]);
+});

@@ -265,7 +265,7 @@ test('normal success: rows, the verified outcome and the cart are shown with no 
   await w.send('show menu')
   const r = await w.send('add D0005')
   assert.ok(ready(r))
-  assert.ok(texts(w.shown).includes('Check the updated cart.'))
+  assert.ok(texts(w.shown).some(t => /^Added 1 × .+ \(₹[\d,]+ each\)\. Your cart total is now ₹[\d,]+ for 1 item\./.test(t)))
   assert.deepEqual(w.shown.cart?.items.map(i => i.dish_id), ['D0005'])
   assert.equal(w.shown.warning, null)
   await w.send('checkout')

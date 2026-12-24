@@ -5,7 +5,7 @@ import {useEffect,useEffectEvent,useRef,useState,type FormEvent} from 'react'
 import type {Cart} from '../../../src/agent/contract.ts'
 import {presentation,type Availability} from '../../../src/agent/availability.ts'
 import {accountChanged,begin,checkLines,DEADLINE,empty,profileChanged,receive,request,SESSION_CHANNEL,sessionGuard,settle,WARNINGS,type Shown} from './view.ts'
-import {allergyPause,chatNotices,hasChatRestrictions,tagNotice,type Caps} from '../allergyNotice.ts'
+import {CHAT_NOTICE,panelStatus,tagNotice,type Caps} from '../allergyNotice.ts'
 import {noticeKind,type Notice} from '../session.ts'
 import type {TrackFrame} from '../../../src/agent/tracking.ts'
 import s from './genie.module.css'
@@ -56,32 +56,33 @@ function OrderTracker({id}:{id:string}) {
   </article>
 }
 
-function Restrictions({cart,caps}:{cart:Cart,caps:Caps}) {
-  const {saved,chat,blockedItems}=cart.restrictions
-  const allergy=allergyPause(cart,caps)
-  const notices=chatNotices(cart,caps)
-  const paused=!!allergy||saved.unknown||chat.unverified||blockedItems.length>0||
-    (chat.cap!==null && cart.total>chat.cap)
-  return <section className={s.limits} aria-label="Order restrictions">
-    <strong>Delivery profile</strong>
-    <div>{labels[saved.diet]}{saved.allergens.length>0 && ' · Avoid '+tags(saved.allergens)}</div>
-    {saved.unknown && <p className={s.warning}>A saved restriction cannot be checked. <Link href="/account">Review profile</Link></p>}
-    {tagNotice(cart) && <p role="note" className={s.note}>{tagNotice(cart)}</p>}
-    {hasChatRestrictions(cart) && <>
-      <strong>In this chat</strong>
-      {chat.diets.length>0 && <div>{chat.diets.map(d=>labels[d]).join(' · ')}</div>}
-      {chat.allergens.length>0 && <div>Avoid {tags(chat.allergens)}</div>}
-      {chat.etaMinutes!==undefined && <div>Search for delivery within {chat.etaMinutes} min · estimated</div>}
-      {chat.cap!==null && <div className={cart.total>chat.cap?s.warning:undefined}>
-        {chat.cap<0?'No order fits this limit.':'Spending limit · '+money(chat.cap)}
-        {chat.cap>=0 && cart.total>chat.cap && ' · Reduce by '+money(cart.total-chat.cap)}
-      </div>}
-      {notices.clarify && <p className={s.warning}>For “{notices.clarify}”, reply “food only” to search or “avoid” followed by the ingredient. Your existing restrictions stay active.</p>}
-      {notices.lines.map(line=><p key={line} className={s.warning}>{line}</p>)}
-    </>}
-    {allergy && <div role="note" aria-label="Allergy ordering pause" className={s.warning}>{allergy.map(line=><p key={line}>{line}</p>)}</div>}
-    {blockedItems.length>0 && <p className={s.warning}>Blocked items · {blockedItems.join(', ')}</p>}
-    {cart.blocked && !paused && <p className={s.warning}>Checkout paused. Review your cart and restrictions.</p>}
+// R33: the cart panel shows at most one status card (the most important), then a compact list of what is applied.
+// Full explanations are folded into native <details>, which are keyboard and screen-reader accessible.
+function Status({cart,caps}:{cart:Cart,caps:Caps}) {
+  const status=panelStatus(cart,caps)
+  if (!status) return null
+  return <div role={status.tone==='info'?'status':'note'} aria-label={status.label} className={s.callout} data-tone={status.tone}>
+    <strong>{status.title}</strong>
+    <p>{status.summary}</p>
+    {status.profileLink && <Link href="/account">Open delivery profile</Link>}
+    {status.details.length>0 && <details><summary>Why, and what you can still do</summary>
+      {status.details.map(line=><p key={line}>{line}</p>)}</details>}
+  </div>
+}
+
+function Restrictions({cart}:{cart:Cart}) {
+  const {saved,chat}=cart.restrictions
+  const chatLimits=[...chat.diets.map(d=>labels[d]),...(chat.allergens.length?['avoid '+tags(chat.allergens)]:[]),
+    ...(chat.etaMinutes!==undefined?['within '+chat.etaMinutes+' min (estimated)']:[])]
+  const tagged=tagNotice(cart)
+  return <section className={s.facts} aria-label="Order restrictions">
+    <div className={s.line}><h3>Applied to suggestions</h3><Link href="/account" className={s.small}>Edit profile</Link></div>
+    <dl>
+      <dt>Diet</dt><dd>{labels[saved.diet]} <small>· profile</small></dd>
+      <dt>Allergens</dt><dd>{saved.allergens.length?tags(saved.allergens):'None saved'}{saved.allergens.length>0&&<small> · profile</small>}
+        {tagged&&<small className={s.block}>Tag-based ordering on: {tagged}</small>}</dd>
+      {chatLimits.length>0&&<><dt>This chat</dt><dd>{chatLimits.join(' · ')}<small className={s.block}>Only for this chat, not saved.</small></dd></>}
+    </dl>
   </section>
 }
 
@@ -147,6 +148,8 @@ export default function Genie() {
   const lastPreview=rows.findLastIndex(r=>r.type==='preview')
   const previewOpen=lastPreview>=0 && !rows.slice(lastPreview+1).some(r=>r.type==='user')
   const canChat=!busy && !!ready?.model
+  // Mark single lines only when specific items are blocked; a chat-wide or allergy pause is explained by its own card.
+  const itemsBlocked=!!cart&&panelStatus(cart,{chat:!!ready?.model,checkout:!!ready?.model&&!!ready.checkout})?.label==='Blocked items'
   const suggestions=['Veg biryani under ₹300','Something mild for lunch','Paneer dishes, kam teekha','Show my cart']
   return <main className={s.page}>
     <header><Link href="/" className={s.brand}><span aria-hidden="true">✳</span> Twiggy Genie</Link>
@@ -189,7 +192,7 @@ export default function Genie() {
           {shown.warning && <p role="alert" className={s.warning}>{WARNINGS[shown.warning]}</p>}
         </div>
         <div className={s.composer}>
-          {ready?.model&&cart?.restrictions.chat.unverified&&<div className={s.paused} role="note">
+          {ready?.model&&cart?.restrictions.chat.unverified&&!cart.restrictions.chat.clarifyRequest&&<div className={s.paused} role="note">
             <span>Ordering is paused in this chat. Remove items, view your cart, or start fresh.</span>
             <button type="button" disabled={busy} onClick={newChat}>Start new chat</button>
           </div>}
@@ -208,7 +211,7 @@ export default function Genie() {
         {!cart?<p className={s.empty}>{view.cart||'Checking your cart…'}</p>:<>
           {!cart.items.length && <p className={s.empty}>Your cart is empty.</p>}
           {cart.items.map(item=><div className={s.line} key={item.dish_id}>
-            <span className={s.item}>{item.name}<small>{item.dish_id} · {money(item.unit_price)} each</small></span>
+            <span className={s.item}>{item.name}<small>{money(item.unit_price)} each{itemsBlocked&&cart.restrictions.blockedItems.includes(item.dish_id)&&<b className={s.flag}> · can’t be ordered</b>}</small></span>
             {ready?.model?<span className={s.stepper}>
               <button type="button" disabled={!canChat} aria-label={(item.quantity>1?'Decrease ':'Remove ')+item.name}
                 onClick={()=>void send(item.quantity>1?'set '+item.dish_id+' to '+(item.quantity-1):'remove '+item.dish_id)}>−</button>
@@ -218,21 +221,31 @@ export default function Genie() {
             </span>:<span>× {item.quantity}</span>}
             <strong>{money(item.line_total)}</strong></div>)}
           <div className={s.total}><span>Total</span><b>{money(cart.total)}</b></div>
-          <p>Default budget · {money(cart.budget)}</p>
-          {cart.total>cart.budget && <p className={s.warning}>{money(cart.total-cart.budget)} over budget</p>}
-          <small>From view_cart · Revision {cart.version}</small>
-          {ready?.model&&ready.checkout&&cart.items.length>0&&<button type="button" className={s.ghost} disabled={!canChat} onClick={()=>void send('checkout')}>Review order</button>}
-          <Restrictions cart={cart} caps={{chat:!!ready?.model,checkout:!!ready?.model&&!!ready.checkout}}/>
+          <p className={cart.total>cart.budget?s.over:s.meta}>Default budget {money(cart.budget)} · {cart.total>cart.budget?money(cart.total-cart.budget)+' over':money(cart.budget-cart.total)+' left'}</p>
+          {cart.restrictions.chat.cap!==null&&<p className={cart.total>cart.restrictions.chat.cap?s.over:s.meta}>
+            {cart.restrictions.chat.cap<0?'Chat spending limit: no order fits':'Chat spending limit '+money(cart.restrictions.chat.cap)}</p>}
+          {ready?.model&&ready.checkout&&cart.items.length>0&&<button type="button" className={cart.blocked?s.ghost:s.primary} disabled={!canChat} onClick={()=>void send('checkout')}>Review order</button>}
+          <Status cart={cart} caps={{chat:!!ready?.model,checkout:!!ready?.model&&!!ready.checkout}}/>
+          <Restrictions cart={cart}/>
         </>}
-        {ready?.model&&ready.checkout&&<section className={s.limits} aria-label="Order suggestions">
-          <strong>Order history for suggestions · {ready.useHistory?'On':'Off'}</strong>
-          <p>When on, Genie remembers up to five new orders, also in later sessions. Turning it off clears this list and keeps your orders and restrictions. Likes, dislikes and spice level are remembered too; say “reset tastes” to clear them.</p>
+        {ready?.model&&<button type="button" className={s.ghost} disabled={busy} onClick={newChat}>Start new chat</button>}
+        {ready?.model&&ready.checkout&&<details className={s.fold} aria-label="Order suggestions">
+          <summary>Suggestions and memory <span className={s.pill} data-on={ready.useHistory||undefined}>Order history · {ready.useHistory?'On':'Off'}</span></summary>
+          <p>When order history is on, Genie remembers up to five new orders for suggestions, also in later sessions. Turning it off clears this list and keeps your orders and restrictions.</p>
           <button type="button" className={s.link} disabled={busy} onClick={()=>void send(ready.useHistory?'stop using order history':'use order history')}>
             {ready.useHistory?'Turn off and clear list':'Use order history'}</button>
-        </section>}
-        {ready?.model&&<button type="button" className={s.ghost} disabled={busy} onClick={newChat}>Start new chat</button>}
-        {ready?.model&&<button type="button" className={s.link} disabled={busy} onClick={()=>void send('reset tastes')}>Reset likes, dislikes and spice preferences</button>}
-        {cart&&<p className={s.note}>{ready?.model&&'Depending on server configuration, chat messages may be sent to an external AI model provider; don’t include personal or health details. Refreshing clears approvals. Chat understands English and some Hinglish. '}Save restrictions in your profile. Menu tags cannot verify kitchen cross-contact.</p>}
+          <p>Likes, dislikes and spice level are remembered too.</p>
+          <button type="button" className={s.link} disabled={busy} onClick={()=>void send('reset tastes')}>Reset likes, dislikes and spice preferences</button>
+        </details>}
+        {cart&&<>
+          {ready?.model&&<p className={s.note}>Depending on server configuration, chat messages may be sent to an external AI model provider; don’t include personal or health details.</p>}
+          <details className={s.fold}>
+            <summary>More about this panel</summary>
+            <p>{ready?.model&&'Refreshing clears approvals. Chat understands English and some Hinglish. '}Save restrictions in your profile. Menu tags cannot verify kitchen cross-contact.</p>
+            <p>{CHAT_NOTICE.scope}</p>
+            <p>Orders are simulated. Cart from view_cart · revision {cart.version}.</p>
+          </details>
+        </>}
       </aside>
     </div>
   </main>

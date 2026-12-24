@@ -7,7 +7,7 @@ export type Cart = {
   restrictions:{
     // acknowledged (R32): the user saved tag-based ordering for these allergens; dishes whose tags list one stay blocked.
     saved:{diet:Diet,allergens:Allergen[],unknown:boolean,acknowledged:boolean},
-    chat:{diets:Diet[],allergens:Allergen[],unverified:boolean,cap:number|null,clarifyFood?:string,etaMinutes?:number},
+    chat:{diets:Diet[],allergens:Allergen[],unverified:boolean,cap:number|null,clarifyFood?:string,clarifyRequest?:true,etaMinutes?:number},
     blockedItems:string[],
   },
 }

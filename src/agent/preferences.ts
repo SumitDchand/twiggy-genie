@@ -10,14 +10,16 @@ export const tastes=():Tastes=>({dislikes:new Set()})
 
 export function preferenceTurn(text:string) {
   const s=clean(text)
-  const command=s.replace(/^please,? /,'').replace(/,? please$/,'')
+  const command=s.replace(/^please,? /,'').replace(/,? please$/,'').replace(/(?<=[a-z'])[?.!]+$/,'')
   const off=/^(?:stop using|forget|don't use|do not use|turn off|disable) (?:my )?order history\b(.*)$/.exec(command)
   if (off) return {kind:'historyOff',rest:off[1].replace(/^(?:,? (?:and |but )?)/,'')} as const
   if (/^use (?:my )?order history$/.test(command))
     return {kind:text.normalize('NFKC').includes('?')?'historyInfo':'historyOn'} as const
   if (s==='reset tastes') return {kind:'resetTastes'} as const
-  if (/^(?:what (?:do|would) you recommend|recommend (?:me )?something|any suggestions|what should i order)$/.test(s)) return {kind:'suggest'} as const
-  if (/^(?:what do i (?:usually order|order most(?: often)?)|what(?:'s| is) my usual|(?:show me |order )?my usual)$/.test(s)) return {kind:'usual'} as const
+  // R34: broader suggestion phrasing (time-of-day suggestions) and restaurant-scoped usual ("my usual from Meghana's").
+  if (/^(?:what (?:do|would) you (?:recommend|suggest)|recommend (?:me )?something(?: to eat)?|suggest something(?: to eat)?|any (?:suggestions|recommendations)|what should i (?:order|eat|have)(?: now| today| tonight| for (?:breakfast|lunch|dinner))?|i don't know what to (?:eat|order)|what(?:'s| is) good (?:today|now|tonight))$/.test(command)) return {kind:'suggest'} as const
+  const usual=/^(?:what do i (?:usually order|usually get|order most(?: often)?)|(?:what(?:'s| is) )?(?:my|the) usual|(?:show me |order |get me |get )?(?:my|the) usual)(?: (?:from|at) ([a-z0-9][a-z0-9' ]{0,40}?))?\??$/.exec(command)
+  if (usual) return {kind:'usual',restaurant:usual[1]?.trim()} as const
   if (/^(?:i am|i'm|im) not (?:a )?(?:vegetarian|veg|jain|eggetarian)$/.test(s)) return {kind:'negated'} as const
   // Only split a fully understood preference prefix. The entire exclusion
   // (including any trailing list or unfamiliar term) goes to the safety parser.
@@ -87,4 +89,41 @@ export async function frequent(ids:string[],track:(id:string)=>Promise<OrderView
   }
   const [top,next]=[...counts.values()].sort((a,b)=>b.count-a.count)
   if (top && top.count>=2 && next?.count!==top.count) return top
+}
+
+export type Usual = {orders:number,scoped:number,restaurantName?:string,
+  top?:{id:string,restaurant:string,name?:string,count:number},tied?:{id:string,name?:string}[],last?:{id:string,name?:string}}
+/** R34 (G2): "my usual" or "my usual from <restaurant>", from verified non-cancelled orders only (same checks as
+ *  frequent). A usual needs the same dish in at least two distinct orders; a tie is reported, never broken silently.
+ *  `scope` matches a restaurant id or every word of the restaurant's name as returned by track_order. */
+export async function usual(ids:string[],track:(id:string)=>Promise<OrderView>,scope?:string):Promise<Usual> {
+  const orders:OrderView[]=[]
+  for (const id of new Set(ids)) {
+    const order=await track(id)
+    if (order.order_id!==id) throw Error()
+    if (order.status==='CANCELLED') continue
+    if (!ORDER_STATUSES.includes(order.status)||order.cancelled_at!==null||
+        !/^R\d{3}$/.test(order.restaurant_id)||!Array.isArray(order.items)||!order.items.length) throw Error()
+    if (order.items.some(i=>!/^D\d{4}$/.test(i.dish_id))) throw Error()
+    orders.push(order)
+  }
+  const words=scope?.replace(/'s\b/g,'').split(/[^a-z0-9]+/).filter(w=>w.length>1)??[]
+  const nameWords=(o:OrderView)=>typeof o.restaurant_name==='string'?o.restaurant_name.toLowerCase().split(/[^a-z0-9]+/):[]
+  const scoped=scope?orders.filter(o=>o.restaurant_id.toLowerCase()===scope.trim()||
+    (words.length>0&&words.every(w=>nameWords(o).includes(w)))):orders
+  const counts=new Map<string,{id:string,restaurant:string,name?:string,count:number,last:number}>()
+  scoped.forEach((o,index)=>{
+    for (const item of new Map(o.items.map(i=>[i.dish_id,i])).values()) {
+      const key=o.restaurant_id+'/'+item.dish_id
+      counts.set(key,{id:item.dish_id,restaurant:o.restaurant_id,name:item.name,count:(counts.get(key)?.count??0)+1,last:index})
+    }
+  })
+  const sorted=[...counts.values()].sort((a,b)=>b.count-a.count||b.last-a.last)
+  const [top,next]=sorted
+  const lastOrder=scoped.at(-1)
+  const result:Usual={orders:orders.length,scoped:scoped.length,restaurantName:scope&&lastOrder?lastOrder.restaurant_name:undefined,
+    last:lastOrder?{id:lastOrder.items[0].dish_id,name:lastOrder.items[0].name}:undefined}
+  if (!top||top.count<2) return result
+  if (next?.count===top.count) return {...result,tied:sorted.filter(c=>c.count===top.count).slice(0,3).map(c=>({id:c.id,name:c.name}))}
+  return {...result,top}
 }

@@ -87,7 +87,7 @@ export function validateGetMenu(input: unknown): V<GetMenuInput> {
 export function validateAddToCart(input: unknown): V<AddToCartInput & { quantity: number; mode: "add" | "set" }> {
   const o = asObject(input);
   if (!o) return fail("input", "Input must be an object");
-  const extra = unknownKey(o, ["dish_id", "quantity", "mode", "expected_version"]);
+  const extra = unknownKey(o, ["dish_id", "quantity", "mode", "expected_version", "replace_dish_id"]);
   if (extra !== undefined) return fail(extra, extra === "input" ? "Unknown field" : `Unknown field: ${extra}`);
   if (typeof o.dish_id !== "string" || o.dish_id.trim() === "") return fail("dish_id", "dish_id is required");
   if (!isIdText(o.dish_id)) return fail("dish_id", `dish_id must be letters, digits, _ or - (≤ ${MAX_ID_LENGTH})`);
@@ -98,11 +98,20 @@ export function validateAddToCart(input: unknown): V<AddToCartInput & { quantity
   const min = mode === "add" ? LIMITS.MIN_ADD_QUANTITY : 0;
   if (quantity < min || quantity > LIMITS.MAX_LINE_QUANTITY) return fail("quantity", `quantity must be ${min}..${LIMITS.MAX_LINE_QUANTITY} for mode ${mode}`);
   const line = { dish_id: o.dish_id.trim().toUpperCase(), quantity };
+  // R34: an atomic swap replaces one reviewed line with another dish in a single versioned write.
+  let replace_dish_id: string | undefined;
+  if (o.replace_dish_id !== undefined) {
+    if (typeof o.replace_dish_id !== "string" || !isIdText(o.replace_dish_id)) return fail("replace_dish_id", "replace_dish_id must be a dish id");
+    replace_dish_id = o.replace_dish_id.trim().toUpperCase();
+    if (mode !== "add" || quantity < LIMITS.MIN_ADD_QUANTITY) return fail("replace_dish_id", 'replace_dish_id needs mode "add" and quantity ≥ 1');
+    if (replace_dish_id === line.dish_id) return fail("replace_dish_id", "replace_dish_id must differ from dish_id");
+    if (!Object.hasOwn(o, "expected_version")) return fail("expected_version", "expected_version is required with replace_dish_id");
+  }
   if (mode === "add" && !("expected_version" in o)) return { ok: true, value: { ...line, mode } };
   const expected_version = o.expected_version;
   if (!Object.hasOwn(o, "expected_version") || !isInt(expected_version, 0))
     return fail("expected_version", "Use the nonnegative integer version of the reviewed cart. Required for set and removal.");
-  return { ok: true, value: { ...line, mode, expected_version } };
+  return { ok: true, value: { ...line, mode, expected_version, ...(replace_dish_id ? { replace_dish_id } : {}) } };
 }
 
 export function validateViewCart(input: unknown): V<Record<string, never>> {

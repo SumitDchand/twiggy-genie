@@ -1,6 +1,6 @@
 /**
  * Regressions for Codex's CX-05 R4.4 findings on Claude's domain code. OUR tests.
- * R-01 reproduces a pre-fix scenario.
+ * R-01 reproduces Codex's exact scenario; it failed before the fix (recorded in CLAUDE_HANDOFF R5).
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";

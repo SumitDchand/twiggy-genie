@@ -11,7 +11,7 @@ import {createMcpToolHandler} from '../../src/mcp/registry.ts'
 import type {Allergen, CartView, UserContext} from '../../src/domain/types.ts'
 import {makeMemoryRepo} from '../domain/memoryRepo.ts'
 import {now} from '../agent/fixture.ts'
-import {ALLERGY_PAUSE, CHAT_NOTICE, accountAllergyNotice, allergyPause, chatNotices, type Caps}
+import {ALLERGY_PAUSE, CHAT_NOTICE, PANEL_TEXT, accountAllergyNotice, allergyPause, chatNotices, panelStatus, type Caps}
   from '../../app/(genie)/allergyNotice.ts'
 
 const read = (f:string) => JSON.parse(readFileSync(new URL('../../' + f, import.meta.url), 'utf8'))
@@ -108,17 +108,61 @@ test('account notice: recognised saved allergy only; no capability promises or s
 
 test('pages render the notices from these helpers; session wiring is untouched', () => {
   const genie = source('app/(genie)/genie/page.tsx'), account = source('app/(genie)/account/page.tsx')
-  assert.match(genie, /const allergy=allergyPause\(cart,caps\)/)
-  assert.match(genie, /const notices=chatNotices\(cart,caps\)/)
-  assert.match(genie, /const paused=!!allergy\|\|/, 'generic "Checkout paused" is replaced, not stacked')
-  assert.match(genie, /\{allergy && <div role="note" aria-label="Allergy ordering pause"/)
-  assert.match(genie, /\{notices\.clarify && <p/)
-  assert.match(genie, /\{notices\.lines\.map\(/)
+  // R33: one status card from panelStatus (allergy, unknown, question, hold, blocked, cap, checkout), never stacked.
+  assert.match(genie, /const status=panelStatus\(cart,caps\)/)
+  assert.match(genie, /<div role=\{status\.tone==='info'\?'status':'note'\} aria-label=\{status\.label\}/)
+  assert.match(genie, /\{status\.details\.length>0 && <details><summary>/, 'full wording stays reachable')
   assert.doesNotMatch(genie, /I couldn’t verify a restriction|You can still remove items/, 'no hard-coded capability wording left')
+  assert.match(genie, /<p>\{CHAT_NOTICE\.scope\}<\/p>/, 'chat-only scope stays reachable')
   assert.match(genie, /caps=\{\{chat:!!ready\?\.model,checkout:!!ready\?\.model&&!!ready\.checkout\}\}/)
   assert.match(account, /\{accountAllergyNotice\(saved\.profile\.allergens,saved\.unsupported,saved\.profile\.allergenAck\) &&\s*<p role=\{saved\.profile\.allergenAck\?'note':'alert'\}>/)
   assert.match(genie, /accountChange=useEffectEvent\(\(kind:Notice\)=>\{\s*guard\.change\(\)\s*setBusy\(false\)/)
   assert.equal(account.split('announceAccountChange(').length - 1, 1)
-  assert.match(genie, /\{ready\?\.model&&'Depending on server configuration, chat messages may be sent to an external AI model provider; don’t include personal or health details\./,
-    'R29: provider disclosure shown only when a model is connected')
+  assert.match(genie, /\{ready\?\.model&&<p className=\{s\.note\}>Depending on server configuration, chat messages may be sent to an external AI model provider; don’t include personal or health details\.<\/p>\}/,
+    'R29: provider disclosure shown only when a model is connected, and not folded away')
+})
+
+// R33: the cart panel shows one status card. Real carts from the MCP registry and the real parser.
+test('R33 · panel status: one card, highest priority first; full wording kept in details; no safety claims', async () => {
+  const allergy = panelStatus(await cart(['peanut']), full)!
+  assert.equal(allergy.tone, 'alert')
+  assert.equal(allergy.label, 'Allergy ordering pause')
+  assert.equal(allergy.summary, PANEL_TEXT.allergySummary)
+  assert.match(allergy.summary, /can’t confirm every ingredient or kitchen cross-contact/, 'the reason stays visible, not folded')
+  assert.deepEqual(allergy.details, [ALLERGY_PAUSE.reason, CHAT_NOTICE.removeOrTrack, PANEL_TEXT.profileTip])
+  assert.equal(allergy.profileLink, true)
+  // A chat allergy plus an unknown requirement: the allergy card wins and the "mixed" line is not hidden.
+  const mixed = panelStatus(await cart([], ['avoid peanuts and mushrooms']), full)!
+  assert.equal(mixed.tone, 'alert')
+  assert.ok(mixed.details.includes(CHAT_NOTICE.mixed))
+  assert.ok(!mixed.details.includes(PANEL_TEXT.profileTip), 'no profile tip for a chat-only allergy')
+  const unknown = panelStatus(await cart([], [], ['durian']), full)!
+  assert.deepEqual([unknown.tone, unknown.title, unknown.profileLink], ['alert', PANEL_TEXT.unknownTitle, true])
+  const hold = panelStatus(await cart([], ['i am diabetic']), full)!
+  assert.deepEqual([hold.tone, hold.title], ['caution', PANEL_TEXT.holdTitle])
+  assert.deepEqual(hold.details, [CHAT_NOTICE.unverified, CHAT_NOTICE.removeOrTrack])
+  // R34: an unfamiliar self-description (including a fasting observance, as in R33) gets a question, not a hold.
+  const question = panelStatus(await cart([], ['my grandmother is buddhist']), full)!
+  assert.deepEqual([question.tone, question.title, question.summary], ['info', PANEL_TEXT.questionTitle, PANEL_TEXT.unclearSummary])
+  // R34: the question is not a restriction, but checkout still waits for the answer, so without chat a checkout pause shows.
+  assert.equal(panelStatus(await cart([], ['my grandmother is buddhist']), off)?.tone, 'caution', 'no question card without chat')
+  const fasting = panelStatus(await cart([], ['my grandmother observes ekadashi']), full)!
+  assert.deepEqual([fasting.tone, fasting.title], ['info', PANEL_TEXT.questionTitle])
+  const food = panelStatus(await cart([], ['@pending:momos']), full)!
+  assert.match(food.summary, /^For “momos”, reply “food only”/)
+  assert.equal(panelStatus(await cart([]), full), null, 'nothing to flag, no card')
+  assert.equal(panelStatus(await cart([], ['what vegetarian dishes do you have under 300']), full), null, 'an ordinary question raises no card')
+  for (const s of [allergy, mixed, unknown, hold, question, food])
+    for (const text of [s.title, s.summary, ...s.details]) assert.doesNotMatch(text, unsafeWords)
+  for (const text of Object.values(PANEL_TEXT)) assert.doesNotMatch(text, /remove (?:the |your )?allerg/i)
+})
+
+test('R33 · panel status: blocked items are named, and a chat cap overrun says how much to reduce', async () => {
+  const base = await cart([])
+  const line = {dish_id:'D0005', name:'Paneer Tikka', quantity:2, unit_price:150, line_total:300}
+  const withItem = {...base, items:[line], total:300}
+  const blocked = panelStatus({...withItem, blocked:true, restrictions:{...base.restrictions, blockedItems:['D0005']}}, full)!
+  assert.deepEqual([blocked.tone, blocked.summary], ['caution', 'Paneer Tikka — remove it to check out.'])
+  const over = panelStatus({...withItem, blocked:true, restrictions:{...base.restrictions, chat:{...base.restrictions.chat, cap:249}}}, full)!
+  assert.deepEqual([over.title, over.summary], [PANEL_TEXT.capTitle, 'Reduce your cart by ₹51 to check out.'])
 })

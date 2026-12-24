@@ -21,6 +21,17 @@ const CUISINES:[RegExp, string][] = [
 const FOOD_SOURCE = String.raw`\b(biryani|paneer|dal|dosa|idli|vada|chaat|pizza|burger|noodle|fried rice|momo|thali|curry|roll|wrap|sandwich|pasta|kebab|tikka|naan|roti|salad|soup|dessert|cake|ice cream|lassi|chicken|mutton|fish|prawn|egg|khichdi|pulao|manchurian|samosa|pav bhaji|gulab jamun|kulfi|halwa)(?:e?s)?\b`
 const FOOD = new RegExp(FOOD_SOURCE)
 const FOOD_ALL = new RegExp(FOOD_SOURCE, 'g')
+// R33: an open browse question ("what's on the menu", "what do you have") is a suggestion search, not a dead end.
+const BROWSE = /\b(?:menu|available|options|restaurants?|what (?:can|should) (?:i|we) (?:eat|have|order)|what to eat|recommend\w*|suggest\w*|popular|what (?:do|can) you (?:have|serve|offer)|what(?:'s| is) (?:good|there))\b/
+// R33: "from <restaurant>" names a restaurant (dataset names are "Word Word N", e.g. "Spice House 64"). The name
+// ends at punctuation, the end, or a limit/filler/question word. "I'm from <city>", "from the menu", "from you", places
+// and cuisine phrases are not names. Only the user's own words are used; restaurant prose never reaches the planner.
+const FROM_NAME = /(?<!\b(?:i'?m|i am|am|are|is|come|comes|coming)\s)\bfrom ([a-z][a-z0-9' ]{1,40}?)(?=[,.!?]|$|\s+(?:whatever|please|and|for|today|tonight|now|under|below|within|in|with|at|near|less|max|up|that|which|but|what|show|can|could|i|is|are|so|without|no)\b)/
+const NOT_A_NAME = /^(?:the |a |any |some |your |my )?(?:menu|list|options?|you|there|here|home|work|office|anywhere|somewhere|nearby|near me|places?|restaurants?|outside|(?:south |north )?indian|chinese|street food|desserts?|healthy|seafood|biryani)(?: (?:places?|restaurants?|food|joints?|menu))?$/
+function fromName(text:string) {
+  const name = FROM_NAME.exec(text)?.[1].trim()
+  return name && name.split(' ').length <= 4 && !NOT_A_NAME.test(name) ? name : undefined
+}
 const VAGUE = /^(?:(?:i want |i'd like |give me |get me |show me |order )?(?:something|anything|food|some food|whatever)(?: (?:nice|good|tasty|please|to eat))*|i'?m hungry|hungry|surprise me|hi|hello|hey)[.!?]*$/
 
 function count(text:string):number|undefined {
@@ -57,8 +68,10 @@ function choiceFor(text:string, input:ModelInput) {
 export function plan(input:ModelInput):Proposal {
   const text = input.message.normalize('NFKC').toLowerCase().replaceAll('’', "'").replace(/\s+/g, ' ').trim()
   if (!text || VAGUE.test(text)) return {tool:'clarify', slot:'request'}
-  if (/\b(track|where is|where's|status)\b/.test(text)) return {tool:'track_order'}
-  if (/\bcancel\b/.test(text)) return {tool:'request_cancel'}
+  // R34: an order id typed in the message is passed on; the controller still checks it against the message and server.
+  const orderId = /\b([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\b/.exec(text)?.[1]
+  if (/\b(track|where is|where's|status)\b/.test(text)) return orderId ? {tool:'track_order', order_id:orderId} : {tool:'track_order'}
+  if (/\bcancel\b/.test(text)) return orderId ? {tool:'request_cancel', order_id:orderId} : {tool:'request_cancel'}
   if (/\b(what'?s in|show|view|see|check) (?:my |the )?(cart|basket)\b|^(?:my )?cart\??$/.test(text)) return {tool:'view_cart'}
 
   // A bare portion count answers the controller's "How many portions of D… would you like to add?". No dish id:
@@ -82,6 +95,11 @@ export function plan(input:ModelInput):Proposal {
     return id ? {tool:'swap_milder', dish_id:id} : {tool:'clarify', slot:'dish'}
   }
 
+  // R34: a bare position answers the list just shown ("the first one", "second", "last option").
+  if (input.choices.length && /^(?:the |that )?(?:first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|sixth|seventh|eighth|last)(?: one| option| dish)?(?: please)?[.!]?$/.test(text)) {
+    const id = choiceFor(text, input)
+    if (id) return {tool:'add_to_cart', dish_id:id, quantity:1, mode:'add'}
+  }
   // Selecting from shown options.
   if (/\b(add|take|pick|choose|select|get|want|i'll have|order|go with)\b/.test(text)) {
     const id = choiceFor(text, input)
@@ -105,19 +123,25 @@ export function plan(input:ModelInput):Proposal {
   if (eta !== undefined) args.max_eta_minutes = eta
   if (/\b(veg|vegetarian|jain|pure veg)\b/.test(text) && !/\bnon[- ]?veg/.test(text)) args.veg_only = true
   if (/\b(spicy|hot|fiery|teekha)\b/.test(text) && !/\b(not|less|mild|no)\b.{0,8}\b(spicy|hot)\b/.test(text)) args.min_spice = 4
-  const rating = amount(text, /\b(?:rated|rating|above)\s*(\d(?:\.\d)?)\s*(?:\+|stars?|or more)?/)
+  const rating = amount(text, /\b(?:rated|rating|above)\s*(\d(?:\.\d)?)\s*(?:\+|stars?|or more)?/) ??
+    amount(text, /\b(\d(?:\.\d)?)\s*(?:\+\s*)?(?:stars?|star rating|rating)\b/) ??
+    amount(text, /\b(?:at least|minimum|min)\s*(\d(?:\.\d)?)\s*(?:stars?|rating)?(?![\d.]*\s*(?:₹|rs|rupees|min|mins|minutes))\b/)
   if (rating !== undefined && rating <= 5) args.min_rating = rating
   else if (/\b(best|top rated|highly rated|good rating)\b/.test(text)) args.min_rating = 4
   // Every dish word goes into one query; the server matches each word against dish, restaurant and cuisine names.
   // A cuisine filter is used only when no dish word is present (it would otherwise exclude, e.g., a biryani
   // served at a North Indian restaurant).
   const foods = [...new Set([...text.matchAll(FOOD_ALL)].map(m => m[1]))]
-  if (foods.length) args.query = foods.join(' ')
+  // A named restaurant joins the query with any dish words not already in its name. The server requires every word to
+  // match the dish name, restaurant name or cuisine, so "paneer from royal co 19" narrows to that restaurant's paneer.
+  const from = fromName(text)
+  if (from) args.query = [...foods.filter(f => !from.split(' ').includes(f)), from].join(' ')
+  else if (foods.length) args.query = foods.join(' ')
   else {
     const cuisine = CUISINES.find(([re]) => re.test(text))
     if (cuisine) args.cuisine = cuisine[1]
   }
-  if (!Object.keys(args).length) return {tool:'clarify', slot:'request'}
+  if (!Object.keys(args).length) return BROWSE.test(text) ? {tool:'search_restaurants', args:{}} : {tool:'clarify', slot:'request'}
   return {tool:'search_restaurants', args}
 }
 

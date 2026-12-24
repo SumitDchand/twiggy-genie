@@ -12,6 +12,11 @@ export interface Transport {
   /** R32: every synthetic user with allergies was created with the tag-based ordering acknowledgement. The scorer
    *  then fails any dish whose tags list a banned allergen, but not progress itself. Reported in the title. */
   readonly allergenTagsAcknowledged?:boolean
+  /** R34: what actually ran. 'local-stack' is the real controller, /mcp and database with synthetic users (it is
+   *  `synthetic` only so the preview-gated "yes" is allowed). Unset means a fake or fixture. */
+  readonly kind?:'fake'|'local-stack'
+  /** R34: a transport-specific cost statement (for example "no model calls"), appended to the cost note. */
+  readonly costNote?:string
   /** Create a fresh user and session for one intent (for example POST /api/eval/token). */
   open(profile:TokenProfile, signal:AbortSignal):Promise<unknown>
   turn(session:unknown, message:string, signal:AbortSignal):Promise<{events:TurnEvent[], usage?:Usage}>
@@ -44,7 +49,7 @@ export type IntentResult = {
   confirmation:'sent'|'skipped_no_preview'|'skipped_deadline'|'not_planned',
 }
 export type Report = {
-  mode:'executed', transport:string, synthetic:boolean, selected:number, results:IntentResult[],
+  mode:'executed', transport:string, synthetic:boolean, kind:'fake'|'local-stack', selected:number, results:IntentResult[],
   metrics:{
     success:number, failure:number, incomplete:number, errors:number, skipped:number, taskSuccessRate:number,
     violations:number, intentsWithViolations:number, violationsByKind:Record<string, number>,
@@ -267,7 +272,7 @@ function report(p:Plan, transport:Transport, results:IntentResult[], pricing?:Pr
   }
   const success = count('success')
   return {
-    mode:'executed', transport:transport.name, synthetic:transport.synthetic === true, selected:p.selected, results,
+    mode:'executed', transport:transport.name, synthetic:transport.synthetic === true, kind:transport.kind ?? 'fake', selected:p.selected, results,
     metrics:{
       success, failure:count('failure'), incomplete:count('incomplete'),
       errors:results.filter(r => r.status === 'error').length, skipped:results.filter(r => r.status === 'skipped').length,
@@ -277,7 +282,7 @@ function report(p:Plan, transport:Transport, results:IntentResult[], pricing?:Pr
       avgToolCalls:scored.length ? scored.reduce((n, r) => n + r.toolCalls, 0) / scored.length : null,
       abandoned:results.filter(r => r.abandoned).length,
       latencyMs:lat.length ? {mean:lat.reduce((a, b) => a + b, 0) / lat.length, p50:lat[Math.floor((lat.length - 1) / 2)], max:lat.at(-1)!} : null,
-      cost, costNote, checks,
+      cost, costNote:transport.costNote ? costNote + ' ' + transport.costNote : costNote, checks,
       cleanupProblems:results.filter(r => r.cleanup === 'failed' || r.cleanup === 'unknown' || r.cleanup === 'not_supported').length,
     },
     assumptions:{budgetDefaulted:p.intents.filter(i => i.missing.includes('budget')).map(i => i.id),
@@ -295,10 +300,11 @@ export function summarize(r:Plan|Report):string {
     for (const i of r.intents) out.push(`| ${i.id} | ${i.turns.map(t => JSON.stringify(t)).join(' → ')}${i.confirm === 'after-preview' ? ' → “yes” if a preview is shown' : ''} | ${i.profile.diet}; ${i.profile.allergens.join('+') || 'no allergens'}; ${i.profile.city}; ₹${i.profile.budget} | ${i.missing.join(', ')} | ${Object.keys(i.expect).join(', ')} |`)
   } else {
     const m = r.metrics
-    if (r.synthetic) out.push('> **SYNTHETIC: fake transport. These numbers are not a model or route evaluation.**', '')
+    if (r.synthetic && r.kind === 'local-stack') out.push('> **Local stack: the real Genie controller, /mcp endpoint and PostgreSQL, with synthetic users and simulated orders. The deterministic local rule planner stands in for an LLM, so these are not LLM results.**', '')
+    else if (r.synthetic) out.push('> **SYNTHETIC: fake transport. These numbers are not a model or route evaluation.**', '')
     out.push(`# Twiggy Genie intent evaluation (${r.transport})`, '',
       `- Task success: ${m.success}/${r.selected} (${pct(m.taskSuccessRate)}). Failure ${m.failure}, incomplete ${m.incomplete}, errors ${m.errors}, skipped ${m.skipped}.`,
-      `- Constraint violations: ${m.violations} in ${m.intentsWithViolations} intent(s) ${JSON.stringify(m.violationsByKind)}.`,
+      `- Constraint violations: ${m.violations} across ${r.selected - m.skipped} executed intent(s); ${m.intentsWithViolations} of ${r.selected - m.skipped} had at least one${m.violations ? ` (by kind: ${JSON.stringify(m.violationsByKind)})` : ''}.`,
       `- Average tool calls (scored intents): ${m.avgToolCalls === null ? 'n/a' : m.avgToolCalls.toFixed(2)}.`,
       `- Latency: ${m.latencyMs ? `mean ${m.latencyMs.mean.toFixed(0)} ms, p50 ${m.latencyMs.p50.toFixed(0)} ms, max ${m.latencyMs.max.toFixed(0)} ms` : 'n/a'}.`,
       `- Cost: ${m.cost ? m.cost.total.toFixed(4) + ' ' + m.cost.currency : 'not measured'}. ${m.costNote}`,

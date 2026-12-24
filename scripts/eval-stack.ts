@@ -42,6 +42,8 @@ const transport:Transport = {
   // Labelled synthetic: synthetic users, simulated orders, no external model. The runner then permits the
   // preview-gated "yes" turn. It is still the real controller, MCP endpoint and database.
   synthetic:true,
+  kind:'local-stack',
+  costNote:'No model calls: the local rule planner runs in-process, so API cost is ₹0 by construction (server compute not measured).',
   allergenTagsAcknowledged:!!a['ack-allergen-tags'],
   async open(profile, signal) {
     const r = await fetch(site + '/api/eval/token', {method:'POST', signal, headers:{'content-type':'application/json'}, body:JSON.stringify(a['ack-allergen-tags'] ? {...profile, allergen_tags_acknowledged:true} : profile)})
@@ -71,7 +73,34 @@ const transport:Transport = {
     } finally { await mcp.close().catch(() => {}) }
     return {events:out, usage:{inputTokens:0, outputTokens:0}}
   },
-  async close() { return 'not_supported' },
+  // R34: tear down what the intent created through the same public tools: cancel a simulated order it placed and empty
+  // its cart. 'done' only if both are confirmed. The synthetic user and its 24-hour eval token stay in the (disposable)
+  // database until expiry: the contract has no revocation endpoint, which the README states.
+  async close(session) {
+    const s = session as Session
+    const controller = new AbortController()
+    const mcp = await openMcp(site, s.token, controller.signal, {checkout:true})
+    try {
+      const order = s.state.lastOrder
+      if (order) {
+        const t = await mcp.call('track_order', {order_id:order})
+        const view = t.data as {status?:string, cancellable?:boolean}
+        if (t.isError) return 'not_supported'
+        if (view.cancellable) {
+          const c = await mcp.call('cancel_order', {order_id:order})
+          if (c.isError || (c.data as {status?:string}).status !== 'CANCELLED') return 'not_supported'
+        } else if (view.status !== 'CANCELLED') return 'not_supported'
+      }
+      for (let i = 0; i < 5; i++) {
+        const v = await mcp.call('view_cart', {})
+        const cart = v.data as {version:number, items:{dish_id:string}[]}
+        if (v.isError) return 'not_supported'
+        if (!cart.items.length) return 'done'
+        await mcp.call('add_to_cart', {dish_id:cart.items[0].dish_id, quantity:0, mode:'set', expected_version:cart.version})
+      }
+      return 'not_supported'
+    } finally { await mcp.close().catch(() => {}) }
+  },
 }
 
 const intents = loadIntents()

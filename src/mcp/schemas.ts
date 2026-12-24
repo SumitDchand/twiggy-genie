@@ -111,7 +111,8 @@ export const INPUT_SCHEMAS: Readonly<Record<S1ToolName, JsonSchema>> = {
       quantity: { ...int(0, LIMITS.MAX_LINE_QUANTITY), description: `mode "add": 1..${LIMITS.MAX_LINE_QUANTITY} (default 1). mode "set": 0..${LIMITS.MAX_LINE_QUANTITY}; 0 removes the line.` },
       mode: { ...en(["add", "set"]), description: 'Default "add".' },
       expected_version: { ...int(0), description: "Version of the reviewed cart. Required for set, including removal. Optional for add." },
-    }, ["quantity", "mode", "expected_version"]),
+      replace_dish_id: str({ ...idText, description: 'Optional swap: a dish id already in the cart that this add replaces in the same write (mode "add", expected_version required).' }),
+    }, ["quantity", "mode", "expected_version", "replace_dish_id"]),
     anyOf: [
       { properties: { mode: en(["add"]), quantity: int(LIMITS.MIN_ADD_QUANTITY, LIMITS.MAX_LINE_QUANTITY) } },
       { properties: { mode: en(["set"]) }, required: ["mode", "expected_version"] },
