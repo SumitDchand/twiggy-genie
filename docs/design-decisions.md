@@ -385,6 +385,50 @@ So the category is a reliable signal **in this dataset**.
 
 ---
 
+## D-12 · What happens after you sign in or save your profile (R40)
+
+**Request.** "It showed profile is saved, but after that what? … I felt stuck as a user." The owner had saved a profile on the live site and was left on the form with no next step.
+
+**What was wrong.**
+- The account page had **no link to Genie at all**. The header showed only the "Twiggy Genie" home link, a "Delivery profile" label and the theme control.
+- After signing up, logging in or saving, the page stayed put, and the only way to Genie was via the home page.
+- Every message, including "Delivery profile saved.", used the warning orange, so a success looked like a problem.
+
+**Decision.**
+1. **Signing up or logging in goes straight to Genie.** Ordering is the reason people sign in, so there is no choice to make.
+2. **Saving changes stays on the page**, then shows "Delivery profile saved." in green, with an **Open Genie →** button right under it. Log out moves below that.
+3. **The account header gets the same "Genie · Delivery profile" links as the other pages**, so Genie is always one click away.
+
+**Why save doesn't auto-redirect.**
+- **You can see what was saved.** The summary card updates in place, and you can fix a typo straight away.
+- **Errors and success appear in the same spot.** A redirect would hide a failure message, or make a success feel like a page jump.
+- **Screen readers announce "Delivery profile saved."** That announcement would be cut off by navigating away.
+- **One click is cheap.** Open Genie is a 44 px button directly under the message, and it already has keyboard focus order right after Save.
+- **Common practice:** settings pages confirm in place; sign-in flows continue to the product.
+
+| Advantages | Disadvantages |
+|---|---|
+| Never stuck: Genie is linked from the header and offered after every save | Saving takes one extra click to reach Genie |
+| New and returning users land where they order | Someone who logs in only to edit the profile lands on Genie and must click "Delivery profile" |
+| Success no longer looks like a warning | Two green buttons (Save, Open Genie) appear together after a save |
+
+**Alternatives turned down.**
+- **Auto-redirect after save.** This was the owner's first idea; the reasons above are why the button won. It's a one-line change if preferred.
+- **Return to where you came from (`?next=`):** more moving parts and URL handling for little gain here.
+- **A toast notification:** it disappears, and is easy to miss on phones.
+
+**Where.** `app/(genie)/account/page.tsx` and `app/(genie)/account/account.module.css`.
+
+**Status.** Verified locally: 11 new browser checks, covering:
+- the header links;
+- the save message colour and button, and that Open Genie lands on Genie with the new budget;
+- signing up through the form opens Genie;
+- phone width, and contrast in both themes (lowest 5.14:1 light, 7.6:1 dark).
+
+The account flow check (h1) was updated for the redirects, and all earlier browser suites pass. Not pushed yet.
+
+---
+
 ## What we chose not to build (and why)
 
 | Feature | Why not (yet) |

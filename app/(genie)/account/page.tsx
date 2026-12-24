@@ -2,6 +2,7 @@
 
 import {useEffect,useState,type FormEvent} from 'react'
 import Link from 'next/link'
+import {useRouter} from 'next/navigation'
 import {CITIES} from '../../../src/domain/types.ts'
 import {announceAccountChange,noticeFor} from '../session.ts'
 import {accountAllergyNotice} from '../allergyNotice.ts'
@@ -29,6 +30,10 @@ export default function Account() {
   const [mode,setMode]=useState<Mode>('loading')
   const [saved,setSaved]=useState<Snapshot|null>(null)
   const [message,setMessage]=useState('')
+  // R40: 'ok' messages (saved, signed out) are shown in green, problems in the warning colour; justSaved offers the way on.
+  const [tone,setTone]=useState<'ok'|'problem'>('problem')
+  const [justSaved,setJustSaved]=useState(false)
+  const router=useRouter()
   const [busy,setBusy]=useState(false)
   // Sign-up only: the password stays in this component for the live strength meter and is never stored or sent by it.
   const [draft,setDraft]=useState({username:'',password:''})
@@ -50,7 +55,7 @@ export default function Account() {
     const body=new URLSearchParams()
     new FormData(e.currentTarget).forEach((value,name)=>body.append(name,String(value)))
     setBusy(true)
-    setMessage('')
+    setMessage('');setJustSaved(false);setTone('problem')
     try {
       const res=await fetch('/api/auth',{method:'POST',body,redirect:'error',cache:'no-store'})
       const data=await res.json()
@@ -60,16 +65,24 @@ export default function Account() {
         } else setMessage(messages[data.error]??messages.UNAVAILABLE)
         return
       }
-      if (data.signedOut) {setSaved(null);setMode('login');setMessage('You’re signed out.')}
-      else { setDraft({username:'',password:''});setSaved(data);setMode('update');setMessage(mode==='update'?'Delivery profile saved.':'You’re signed in.') }
       // Other open Genie tabs drop in-flight results and resync: a new session (R21) or a saved profile (R25).
       const notice=noticeFor(body.get('action'),res.status,data)
       if (notice) announceAccountChange(undefined,notice)
+      setTone('ok')
+      if (data.signedOut) {setSaved(null);setMode('login');setMessage('You’re signed out.')}
+      else if (mode==='update') {setSaved(data);setMessage('Delivery profile saved.');setJustSaved(true)}
+      else {
+        // R40: after signing up or logging in, ordering is the next step, so go straight to Genie.
+        setDraft({username:'',password:''});setSaved(data);setMode('update');setMessage('You’re signed in. Opening Genie…')
+        router.push('/genie')
+      }
     } catch {setMessage(messages.UNAVAILABLE)}
     finally {setBusy(false)}
   }
   return <main className={styles.page}>
-    <header><Link href="/">Twiggy Genie</Link><div className={styles.end}><span>Delivery profile</span><ThemeToggle/></div></header>
+    <header><Link href="/" className={styles.name}>Twiggy Genie</Link><div className={styles.end}>
+      <nav aria-label="Main"><Link href="/genie">Genie</Link><Link href="/account" aria-current="page">Delivery profile</Link></nav>
+      <ThemeToggle/></div></header>
     <section>
       <div className={styles.intro}>
         <h1>{mode==='signup'?'Make it yours.':mode==='login'?'Welcome back.':'Your table.'}</h1>
@@ -124,13 +137,15 @@ export default function Account() {
               <button>{busy?'Please wait…':mode==='update'?'Save changes':mode==='signup'?'Create account':'Log in'}</button>
             </fieldset>
           </form>
+          {/* R40: the result of a submit, and the way on, sit right under the button that caused it; Log out comes last. */}
+          <div role="status" aria-live="polite" data-tone={tone}>{message}</div>
+          {justSaved && <Link href="/genie" className={styles.next}>Open Genie <span aria-hidden="true">→</span></Link>}
           {saved?<form onSubmit={submit} method="post" action="/api/auth">
             <input type="hidden" name="action" value="logout"/><button className={styles.link} disabled={busy}>Log out</button>
           </form>:<button className={styles.link} disabled={busy} type="button"
             onClick={()=>{setMode(mode==='signup'?'login':'signup');setMessage('');setDraft({username:'',password:''})}}>
             {mode==='signup'?'Already registered? Log in':'New to Twiggy? Create an account'}</button>}
         </>}
-        <div role="status" aria-live="polite">{message}</div>
       </div>
     </section>
   </main>

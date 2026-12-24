@@ -1,8 +1,14 @@
 # Twiggy Genie: Architecture
 
-This document describes the code as it stands (R29, 23 Dec 2026). It is **not** a claim of live readiness. The full stack was run locally against a disposable database, but no deployment and no live LLM call was made, and every order is simulated.
-- The planner is chosen by environment (`GENIE_MODEL_PROVIDER`: empty = chat off, `local` = deterministic rule planner, `gemini` = Gemini REST adapter).
-- Checkout is switched by environment (`TWIGGY_CHECKOUT=on`; default off).
+This document describes the code as it stands (R40, 25 Dec 2026 IST). For what is deployed, and when each round was verified, see the README's snapshot note and status table.
+- **Deployment.** Vercel builds production from `main` (Node runtime, Fluid compute). Neon PostgreSQL holds all five schemas. Every order is simulated: nothing is cooked, delivered or charged.
+- **Planner.** Chosen by environment (`GENIE_MODEL_PROVIDER`): empty = chat off, `local` = deterministic rule planner, `gemini`, `xai` or `groq` = hosted model, with the rule planner as fallback. The live site uses Groq.
+- **Checkout.** Switched by environment (`TWIGGY_CHECKOUT=on`; default off).
+- **Detail docs:**
+  - [conversational architecture](docs/conversational-architecture.md): the three-layer chat;
+  - [design decisions](docs/design-decisions.md): why each feature was built, with trade-offs;
+  - [MCP server](docs/mcp-server.md);
+  - [brief compliance](docs/brief-compliance.md).
 
 Menu allergen tags are incomplete. Nothing in this system is a dietary or allergy safety guarantee.
 
@@ -19,28 +25,35 @@ flowchart LR
   subgraph Browser
     A["/account<br/>app/(genie)/account/page.tsx"]
     G["/genie<br/>app/(genie)/genie/page.tsx"]
+    A -- "sign-up / log-in → open Genie (R40)" --> G
     A -. "BroadcastChannel 'twiggy-genie-session'<br/>{type:'changed'|'profile'} only" .-> G
   end
-  subgraph "Next.js server (Node runtime)"
+  subgraph "Next.js 16 server (Node runtime, Vercel)"
     AUTH["/api/auth<br/>src/auth/accounts.ts"]
-    CHAT["/api/chat<br/>src/agent/chat.ts → genie.ts (controller)<br/>model from GENIE_MODEL_PROVIDER"]
+    CHAT["/api/chat<br/>src/agent/chat.ts → genie.ts (controller)"]
+    TRACK["/api/track (SSE)<br/>app/api/track/route.ts"]
     EVAL["/api/eval/token<br/>src/auth/eval.ts"]
     MCP["/mcp<br/>src/mcp/http.ts gate → sdkServer.ts<br/>S1 · S2 when TWIGGY_CHECKOUT=on"]
     REG["Tool registry<br/>src/mcp/registry.ts"]
-    DOM["Domain<br/>commerce.ts · eligibility.ts · checkout.ts (S2)<br/>eta.ts · orderTimeline.ts (simulated)"]
-    PROV["Planner (proposes only)<br/>planner.ts (local rules) ·<br/>gemini.server.ts via model.server.ts"]
+    DOM["Domain<br/>commerce.ts · eligibility.ts · checkout.ts<br/>hours.ts · eta.ts · orderTimeline.ts (simulated)"]
+    PROV["Layer 1 planner (proposes only)<br/>openai.server.ts (Groq, xAI) · gemini.server.ts<br/>fallback: planner.ts (rules)"]
+    WRITE["Layer 3 writer (optional)<br/>openai.server.ts, fact-checked by code"]
   end
-  DB[("PostgreSQL 17<br/>schema.sql + accounts.sql +<br/>checkout-store/schema.sql")]
+  DB[("PostgreSQL 17 (Neon)<br/>schema · accounts · checkout-store ·<br/>chat · preferences")]
   EXT["External MCP client<br/>(eval harness, Claude, Inspector)"]
 
   A -- "form POST, cookie session" --> AUTH
   G -- "NDJSON stream, cookie session" --> CHAT
+  G -- "EventSource, cookie session" --> TRACK
   CHAT -- "MCP over HTTP to own /mcp,<br/>server-held bearer" --> MCP
   CHAT -- "context-minimised input →<br/>one proposed action" --> PROV
+  CHAT -- "verified facts → wording" --> WRITE
+  TRACK -- "track_order as the signed-in user" --> REG
   EXT -- "Bearer token" --> MCP
   EXT -- "profile JSON → token" --> EVAL
   MCP --> REG --> DOM --> DB
   AUTH --> DB
+  CHAT -- "chat state, preferences" --> DB
   EVAL --> DB
 ```
 
@@ -51,20 +64,22 @@ The chat route reaches the catalog and cart **only** through the app's own `/mcp
 | Piece | Paths | Status |
 |---|---|---|
 | S1 MCP tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart` | `app/mcp/route.ts`, `src/mcp/{http,sdkServer,registry,tools,schemas}.ts`, `src/domain/commerce.ts` | **Implemented.** Stateless Streamable HTTP. The gate checks method, size, Origin, then bearer, in that order (`http.ts`). A fresh SDK server is built per request. Needs `DATABASE_URL`. |
-| S2 checkout tools: `preview_order`, `place_order`, `track_order`, `cancel_order` | `src/domain/checkout.ts`, `src/mcp/checkout{Tools,Schemas}.ts`, `src/checkout-store/{postgres.ts,schema.sql}`, `src/server/runtime.ts` (`checkoutRuntime`) | **Default-off.** `app/mcp/route.ts` serves `createMcpRoute(checkoutRuntime, {checkout:true})` when `checkoutEnabled(process.env)` (`src/server/features.ts`, exactly `TWIGGY_CHECKOUT=on`), else S1 only. Needs the checkout tables applied. Covered by memory tests and by `test:checkout-db` / `test:checkout-route-db`, which need a disposable `TEST_DATABASE_URL`. |
+| S2 checkout tools: `preview_order`, `place_order`, `track_order`, `cancel_order` | `src/domain/{checkout,hours}.ts`, `src/mcp/checkout{Tools,Schemas}.ts`, `src/checkout-store/{postgres.ts,schema.sql}`, `src/server/runtime.ts` (`checkoutRuntime`) | **Default-off.** `app/mcp/route.ts` serves `createMcpRoute(checkoutRuntime, {checkout:true})` when `checkoutEnabled(process.env)` (`src/server/features.ts`, exactly `TWIGGY_CHECKOUT=on`), else S1 only. Needs the checkout tables applied. Covered by memory tests and by `test:checkout-db` / `test:checkout-route-db`, which need a disposable `TEST_DATABASE_URL`. R37: `preview_order` adds `closes_soon {closes_at, minutes_left}` when the restaurant's listed hours end within 60 minutes (`closingSoon`, India time). It is information only; `is_open` still decides ordering. |
 | Eligibility and allergy boundary | `src/domain/eligibility.ts`, `commerce.ts`, `checkout.ts` | **Implemented.** By default any saved allergy, recognised or not, refuses search results, additions, preview and placement (`UNSUPPORTED_ALLERGEN`). R32: a profile with `allergenTagsAcknowledged` and only recognised allergens (`allergenTagsAcknowledged()`) allows dishes whose tags list none of them; a tag match stays `ALLERGEN_CONFLICT`. `active_restrictions.allergen_tags_acknowledged` appears only while it applies, so every other output is unchanged. See §5. |
 | Preference memory (G2) | `src/agent/memoryStore.ts`, `src/db/preferences.sql`, `createChat({memory})` | **Implemented (R32).** One `tg_preferences` row per account holds likes, dislikes, spice, the order-history opt-in and up to five order ids (≤ 8 KiB JSON, no restrictions). A session's first conversation loads it through the live session digest; a changed value is saved after the turn (best effort). Malformed rows read as absent. |
 | Eval token | `app/api/eval/token/route.ts`, `src/auth/eval.ts` | **Implemented.** Creates a fresh synthetic user plus a 24 h bearer from `{diet, allergens, city, budget}`. |
-| Web accounts | `app/api/auth/route.ts`, `src/auth/accounts.ts`, `src/db/accounts.{ts,sql}` | **Implemented** (sign-up, log-in, profile edit, log-out; cookie session). `accounts.sql` must be applied by an authorized migration. |
-| Genie page | `app/(genie)/genie/{page.tsx,view.ts}`, `app/(genie)/{session,allergyNotice}.ts` | **Implemented.** Syncs the server cart and streams chat turns (trace, choices, cart, preview). Chat input is enabled only when the server reports a configured model. Discloses that messages may go to an external provider. Covers bounded requests, account-switch and profile-save invalidation, and capability-accurate restriction notices. |
-| Chat route and controller | `app/api/chat/route.ts`, `src/agent/{chat,genie,safety,selection,preferences,availability,contract}.ts` | **Default-off.** `modelFromEnv` (`src/server/model.server.ts`) returns disabled, `local` or a configured provider. When disabled, chat messages get HTTP 503 before any conversation logic, and sync still works. The controller is tested with scripted proposals (`tests/agent/*`) and end-to-end on the loopback stack. |
+| Web accounts | `app/api/auth/route.ts`, `src/auth/accounts.ts`, `src/db/accounts.{ts,sql}`, `app/(genie)/account/page.tsx` | **Implemented** (sign-up, log-in, profile edit, log-out; HttpOnly SameSite=Strict cookie session). R40: sign-up and log-in continue to `/genie`. A saved profile stays on the page with a confirmation and an **Open Genie** button. The header links to Genie. |
+| Genie page | `app/(genie)/genie/{page.tsx,view.ts}`, `app/(genie)/{session,allergyNotice}.ts` | **Implemented.** Syncs the server cart and streams chat turns (trace, choices, cart, preview). Chat input is enabled only when the server reports a configured model. Discloses that messages may go to an external provider. Covers bounded requests, account-switch and profile-save invalidation, and capability-accurate restriction notices. One-click Add, − / + steppers and Place order / Cancel send ordinary chat commands (R31). The review card shows a closing-time line that counts down (R37). |
+| Suggestion chips | `nextOptions` in `src/agent/genie.ts`, `src/agent/starters.ts`, `NEXT_PROMPTS` / `STARTER_PROMPTS` in `src/agent/contract.ts` | **Implemented (R35, R37, R39).** Up to three tap-to-send chips per reply, chosen by code from a closed list. While an order review waits they are exactly Yes and No, and the AI can never pick those. The welcome chips start with the first of veg biryani, pav bhaji, dosa or veg fried rice that is orderable in the user's area (checked by search on the opening sync). AI-picked chips are opt-in (`GENIE_AI_CHIPS=on`). |
+| Design system and themes | `app/global.css`, `app/{theme.ts,ThemeToggle.tsx,theme.module.css}`, `app/layout.tsx` | **Implemented (R36, R38).** Shared colour, radius and motion tokens, plus focus, hover, pressed and disabled states (WCAG 2.2). System / Light / Dark is saved on the device. A pre-paint script in `<head>` sets `data-theme` before first paint. Every colour has a contrast-checked dark value, and a unit test keeps the two themes in step. |
+| Chat route and controller | `app/api/chat/route.ts`, `src/agent/{chat,genie,safety,selection,preferences,availability,contract}.ts` | **Default-off.** `modelFromEnv` (`src/server/model.server.ts`) returns disabled, `local` or a configured provider. When disabled, chat messages get HTTP 503 before any conversation logic, and sync still works. **Three layers (R35):**<ol><li>Exact commands skip the AI.</li><li>Every other message goes to the AI planner, which proposes one of 13 closed actions.</li><li>The controller checks and runs it, and an optional writer phrases the reply from verified facts.</li></ol>Search results are matched on dish name and cuisine: a word found only in a restaurant's name doesn't count as a dish match unless the user is plainly naming that restaurant (R39). Tested with scripted proposals (`tests/agent/*`), end-to-end on the loopback stack, and on the Groq free tier (R35). |
 | Chat checkout | `src/agent/mcp.ts` (`openMcp(..., {checkout})`) | **Default-off.** Follows the same `TWIGGY_CHECKOUT` switch. When off, the agent never calls S2 tools, even if a server advertises them. |
-| Planners | `src/agent/planner.ts`, `src/server/model.server.ts`, `src/agent/{provider,gemini}.server.ts` | **Local rule planner: implemented** (deterministic, no network, no key). It returns one proposal from a fixed action set and never proposes placement. **Gemini: wired, not called live.** The key is read on the server only and sent only in a request header; tests use a fake network. |
+| Planners and writer | `src/agent/planner.ts`, `src/server/model.server.ts`, `src/agent/{provider,gemini,openai}.server.ts` | **Local rule planner:** implemented. It is deterministic, needs no network or key, and is also the automatic fallback when a hosted planner fails or is rate-limited (`GENIE_FALLBACK`, on by default). **Groq and xAI** (`openai.server.ts`, OpenAI-compatible) and **Gemini** (`gemini.server.ts`) share one contract: one action from the closed set, every argument schema-checked, restaurant prose never sent, placement never an action. Groq `openai/gpt-oss-120b` was measured on the free tier in R35 ([quality scorecard](docs/quality-scorecard.md)); Gemini answered live earlier; xAI is tested with a fake network only. The **writer** (`GENIE_WRITER_MODEL`, xai or groq) phrases replies about search results. Code checks every sentence, and code (not the writer) states what was searched and which limits apply. Keys are read on the server only and sent only in a request header. |
 | ETA | `src/domain/eta.ts`, `ETA_MODEL` in `src/domain/types.ts` | **Simulated.** Haversine distance × road factor ÷ fixed speed, plus prep time. Addresses use a labelled **city centroid** (`src/auth/delivery.ts`); there is no geocoding or traffic. |
 | Live tracking push (G3) | `app/api/track/route.ts`, `src/agent/tracking.ts`, `OrderTracker` in `app/(genie)/genie/page.tsx` | **Implemented (R31).** Server-Sent Events. After a placement the controller emits an `order` event and the page opens `GET /api/track?order=…`. The route reads the order through the signed-in user's own `track_order` every 3 s and pushes a `status` frame only when something changes: status, timeline and ETA, with no restaurant text or address. It sends `end` at DELIVERED or CANCELLED, and closes itself at about 55 s (`maxDuration` 60) so EventSource reconnects with a fresh snapshot. It refuses cross-site requests (403), a missing session (401) and bad ids (400). Another user's order returns a `problem` frame with no details. Read-only. |
 | Order lifecycle | `src/domain/orderTimeline.ts` | **Simulated.** Status is derived from the placed snapshot and the clock: PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED. Cancellation is allowed while PLACED or ACCEPTED. No background jobs. |
 | Test kitchen | `tests/integration/preview/*` (`npm run preview:offline`) | **Test harness.** Loopback only, in-memory, fixed clock and fixture identities. Calls S1 handlers in process through test paths. It is not the public `/mcp` contract. |
-| M6 evaluation | `src/eval/{intents,runner,score}.ts`, `scripts/eval-stack.ts` | **Implemented.** 40 intents through the real controller, `/mcp` and PostgreSQL with the rule planner: 24/40 success, 0 violations (README). Not an LLM measurement. |
+| M6 evaluation | `src/eval/{intents,runner,score}.ts`, `scripts/eval-stack.ts` | **Implemented.** 40 intents through the real controller, `/mcp` and PostgreSQL: 24/40 success, 0 violations with the rule planner. The same 24/40 and 0 violations came from one Groq free-tier run (R35). See the README. |
 
 ## 3. Data model
 
@@ -80,6 +95,7 @@ The chat route reaches the catalog and cart **only** through the app's own `/mcp
 
 ### Additional schemas (apply after `schema.sql`)
 
+All five schemas are applied on the production Neon database (README, "Production"). Locally, apply them to a development or disposable database.
 - `src/db/accounts.sql`, `tg_web_accounts`: username (`^[a-z0-9_]{3,32}$`), 16-byte salt, 32-byte verifier.
 - `src/checkout-store/schema.sql`:
   - `tg_confirmations`: bound to `cart_version`, `profile_version`, `restaurant_id`, line snapshot, `total`, optional `max_total`, `expires_at`, single-use `used_at`.
@@ -116,13 +132,13 @@ The chat route reaches the catalog and cart **only** through the app's own `/mcp
 
 **Chat turn.**
 1. The browser posts the message with its cookie.
-2. The server derives the session key and opens MCP to its own `/mcp` with the server-held bearer.
-3. The controller reads the cart and applies chat limits. It treats the model's output as a **proposal**, validated against the tool allow-list, current choices, cart snapshot and restrictions.
-4. Restaurant text from tools is dropped before the model sees it.
-5. Events stream back as NDJSON: trace, cart, choices, preview, text, order, done.
-7. **One-click controls (R31).** Buttons send ordinary chat text: Add (`add 1 D####`, only for a dish on the current list), the − / + steppers (`set D#### to N`, only for a cart line), `remove D####`, `checkout`, `yes` / `no` on the preview, and `start new chat`. The controller turns those exact strings into a local proposal without the model, and every eligibility, budget, price-drift and consent check still runs. A button has no more authority than typed text.
-8. **Lexicon (R31).** `normalizeLexicon` (`src/agent/safety.ts`, versioned) rewrites a short list of Hinglish and misspelt phrases into English before parsing. It never adds or removes a restriction.
-6. The browser drops a late result if the account or profile changed meanwhile (`sessionGuard` in `view.ts`).
+2. The server derives the session key, claims the chat-session lease, and opens MCP to its own `/mcp` with the server-held bearer.
+3. **Fast path:** exact commands skip the AI. These are the button texts `add 1 D####`, `set D#### to N`, `remove D####`, `checkout`, `yes` / `no`, `start new chat`, plus "show more" and a few others. Each becomes a local proposal, and every eligibility, budget, price-drift and consent check still runs, so a button has no more authority than typed text (R31).
+4. **Layer 1:** any other message is first rewritten by the versioned Hinglish/spelling lexicon (`normalizeLexicon`, which never adds or removes a restriction). It then goes to the planner with context-minimised input: restaurant text from tools is dropped before the model sees it. The model returns **one proposal**; if it fails, the rule planner answers.
+5. **Layer 2:** the controller validates the proposal against the tool allow-list, current choices, cart snapshot and restrictions, then calls tools through `/mcp`.
+6. **Layer 3 (optional):** the writer phrases the reply from verified facts. Any sentence the facts don't support falls back to the template.
+7. Events stream back as NDJSON: trace, cart, choices, preview, text, order, done. The `done` frame carries the next-prompt chips, and on the opening sync the welcome chips.
+8. The browser drops a late result if the account or profile changed meanwhile (`sessionGuard` in `view.ts`).
 
 **Checkout (`TWIGGY_CHECKOUT=on`).**
 1. `preview_order` re-reads the locked profile and cart and re-checks eligibility.
@@ -134,7 +150,7 @@ The chat route reaches the catalog and cart **only** through the app's own `/mcp
 
 **Search fallbacks (controller).** No results returns an honest response and never changes the request silently:
 1. If soft preferences (`min_spice`, `min_rating`, `cuisine`) emptied the list, search once without them and name what was relaxed.
-2. If the dish words themselves find nothing, offer labelled *different* dishes.
+2. If the dish words themselves find nothing, say the dish isn't on any open menu near the user and offer labelled *different* dishes. Sweet requests ("something sweet", "dessert", "mithai") search the Desserts cuisine; savoury requests leave dessert shops out of the alternatives unless nothing else fits (R37, R39).
 
 Price cap, delivery time, diet and allergy rules are never relaxed. Nothing is added until the user picks.
 
@@ -155,16 +171,28 @@ Price cap, delivery time, diet and allergy rules are never relaxed. Nothing is a
 - **Model as proposer, controller as decider.** Safety does not depend on model obedience. The cost is a large deterministic controller (`genie.ts`) with a limited vocabulary.
 - **Simulated ETA and lifecycle instead of live data.** Results are reproducible and need no background jobs, but they are not real delivery estimates.
 - **Environment switches, default off,** for the planner and for checkout. A misconfigured deploy degrades to a read-only cart, not to unguarded ordering.
-- **A deterministic local planner next to the LLM adapter.** The demo, CI and M6 run with no key or cost, and are reproducible. The cost is narrow English coverage; the LLM path covers open phrasing, but it has not been measured live.
+- **A deterministic local planner next to the LLM adapters.** The demo, CI and M6 run with no key or cost, and are reproducible, and the same planner is the live fallback. The cost is narrow English coverage when it answers alone.
+- **AI first, code decides (R35).** The AI reads open phrasing and Hinglish better than rules, but costs latency and a shared free-tier quota. Exact commands skip it, and the rule planner takes over when it fails, so the live link keeps working without a key or quota.
+- **Code-picked chips instead of AI-picked chips.** Code knows the state and the menu exactly. In testing the model never picked any chips, so AI chips stay opt-in.
+- **Dish-only matching (R39).** Matching on dish name and cuisine stops "biryani" from returning a dessert shop's Rasmalai. The cost: a single word from a restaurant's name no longer lists its dishes; two words, its number, or "from <restaurant>" does.
+- **Theme saved on the device, not the account (R38).** Pages stay static and no schema change is needed, but the choice doesn't follow the user to another browser.
 - **JSONB rows with CHECKs instead of fully normalised tables.** Close to the supplied dataset shape. Fewer joins, less schema-level typing.
 
-## 6. Remaining validation (not done)
+## 6. Validation status
 
-- A live LLM run: Gemini with an approved key, M6 repeated over several trials (pass^k), and a comparison with the rule planner.
-- A deployed HTTPS environment with hosted PostgreSQL and the three schemas applied: origin allow-list, cookie prefix, shared rate limiting (none today), password recovery (none).
-- A third-party MCP client (Inspector, Claude Desktop) against the running `/mcp` with checkout on.
-- A rendered-browser check of the Genie, account and home pages after the R31 redesign (owner to verify on the live site).
-- Real geocoding, ETA and traffic. A verified ingredient and cross-contact source, which would be needed before relaxing the allergy boundary.
+**Done:**
+- **Deployed HTTPS environment** (Vercel and Neon) with all schemas applied. After each push, the pages return 200, `/mcp` answers 401 without a bearer, and a foreign Origin gets 403.
+- **Live link in a private (incognito) window:** checked by the owner on 25 Dec 2026, after the R36–R39 deploy.
+- **One live-LLM run on the Groq free tier (R35):** everyday phrases and the 40 intents, with latency and rate-limit headers recorded.
+- **Headless-browser checks on a loopback production build** for the Genie, account and home pages, in both themes and at phone width (R34–R40). The README lists them.
+
+**Not done:**
+- Repeated LLM trials (pass^k), and a Gemini or xAI re-run.
+- A third-party MCP client (Inspector UI, Claude Desktop) against the deployed `/mcp` with checkout on.
+- A full signed-in walkthrough on the live site by Claude (the owner tests the live site).
+- Shared rate limiting and password recovery (neither exists).
+- Real geocoding, ETA and traffic.
+- A verified ingredient and cross-contact source, which would be needed before relaxing the allergy boundary.
 
 ## 7. Design references
 

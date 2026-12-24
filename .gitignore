@@ -34,5 +34,5 @@ test-results/
 /*.drawio
 /*.drawio.crswap
 
-# Omit duplicate CSV copies of the organizer dataset.
-/twiggy_genie_v1/*.csv
+# Organizer data: include only after provenance and sharing scope are reviewed.
+/twiggy_genie_v1/

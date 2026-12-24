@@ -6,13 +6,22 @@
 .page a { color:inherit; text-decoration:none; font-size:1.3rem; font-weight:750; letter-spacing:-.04em; }
 /* Only the header label is small caps (it used to catch the checkbox text and the password meter too). */
 .page header .end { display:flex; align-items:center; gap:1rem; }
-.page header span { font-size:.8rem; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); font-weight:650; }
+.page header nav { display:flex; gap:1.1rem; align-items:center; }
+.page header nav a { font-size:.92rem; font-weight:600; letter-spacing:normal; color:var(--muted); white-space:nowrap; }
+.page header nav a:hover,.page header nav a[aria-current] { color:var(--ink); }
 .page section { display:grid; grid-template-columns:1fr 1.1fr; gap:6%; padding:clamp(2rem,6vw,5rem) 0; }
 .intro h1 { margin:.25em 0; font-weight:720; font-size:clamp(2.2rem,5vw,3.4rem); line-height:1.08; letter-spacing:-.035em; }
 .intro p { max-width:35ch; }
 .intro aside { padding:1.1rem; background:var(--brand-soft); border:1px solid var(--brand-line); border-radius:var(--radius-lg); margin-top:2rem; overflow-wrap:anywhere; }
 .intro aside p:last-child { margin-bottom:0; }
 .intro [role=alert],.panel [role=status] { color:var(--warn); font-weight:600; }
+/* R40: a confirmation is not a warning. */
+.panel [role=status][data-tone=ok] { color:var(--brand-ink); }
+.panel [role=status]:not(:empty) { margin-top:.9rem; }
+.panel a.next { display:flex; align-items:center; justify-content:center; gap:.4rem; min-height:2.75rem; margin-top:.75rem;
+  border-radius:var(--radius-md); background:var(--brand); color:var(--on-brand); font-size:1rem; font-weight:700; letter-spacing:normal; }
+.panel a.next:hover { background:var(--brand-hover); }
+.panel a.next:active { background:var(--brand-pressed); }
 .panel { background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-xl); box-shadow:var(--shadow); padding:clamp(1rem,3vw,2rem); align-self:start; }
 .panel fieldset { min-width:0; border:none; padding:0; margin:0; display:grid; gap:1rem; }
 .panel legend { padding:0 0 1.25rem; font-weight:700; font-size:1.5rem; letter-spacing:-.02em; }
@@ -48,4 +57,4 @@
 .panel label.check input { width:1.1rem; height:1.1rem; min-height:0; margin-top:.15rem; flex:none; accent-color:var(--brand); }
 .panel label.check strong { display:block; font-weight:600; }
 /* R38: on phones the small page label gives way to the theme control (the form's own heading names the page). */
-@media(max-width:34rem){ .page header .end span{display:none} }
+@media(max-width:34rem){ .page header .name{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap} .page header nav{gap:.7rem} .page header nav a{font-size:.85rem} .page header .end{gap:.7rem} }
