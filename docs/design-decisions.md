@@ -425,7 +425,7 @@ So the category is a reliable signal **in this dataset**.
 - signing up through the form opens Genie;
 - phone width, and contrast in both themes (lowest 5.14:1 light, 7.6:1 dark).
 
-The account flow check (h1) was updated for the redirects, and all earlier browser suites pass. Not pushed yet.
+The account flow check (h1) was updated for the redirects, and all earlier browser suites pass. Pushed by the owner on 25 Dec (`0e5879e`), and the Vercel deploy succeeded.
 
 ---
 
