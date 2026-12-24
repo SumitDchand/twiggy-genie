@@ -122,7 +122,7 @@ export function createChat({session,origin,accountConfigured,model,now=Date.now,
         if (memory && remembered(state)!==before)
           await memory.save(user.key,{tastes:state.tastes,useHistory:state.useHistory,recentOrders:state.recentOrders}).catch(()=>{})
         try {
-          if (cursor && typeof saved==='number') emit({type:'done',cursor,model:!!model,checkout:tools!.checkout,useHistory:state.useHistory})
+          if (cursor && typeof saved==='number') emit({type:'done',cursor,model:!!model,checkout:tools!.checkout,useHistory:state.useHistory,next:state.next??[]})
           else if (cursor) emit({type:'text',text:'Connection interrupted. Check your cart before continuing.'})
         } finally {
           if (!abort.signal.aborted) controller.close()

@@ -4,6 +4,10 @@ A local first draft for India AI Open Round 2 (AI Engineer, Build track). Twiggy
 
 This is a **reviewable draft, not a release**. Read the status table before relying on any feature. The authoritative command list is the `scripts` block in [package.json](package.json).
 
+Design and evaluation docs: [ARCHITECTURE.md](ARCHITECTURE.md), [Commerce API](docs/commerce-api.md), [MCP server](docs/mcp-server.md), [assistant evaluation](docs/ai-assistant-evaluation.md), [conversation recovery](docs/conversation-recovery.md), the [conversational architecture](docs/conversational-architecture.md) (R35), the [quality scorecard](docs/quality-scorecard.md) and the clause-by-clause [brief compliance matrix](docs/brief-compliance.md).
+
+**Snapshot note (R35, 24 Dec 2026 IST):** R33 and R34 were pushed on 24 Dec (`470432f`). R35 was verified locally (a loopback production build with a disposable database, a headless browser and free-tier Groq runs), then pushed to GitHub, which deploys to Vercel. Measurements in this README come from the local stack, not from the live site.
+
 ## Status
 
 | Feature | State | Notes |
@@ -14,12 +18,19 @@ This is a **reviewable draft, not a release**. Read the status table before rely
 | S2 MCP tools: `preview_order`, `place_order`, `track_order`, `cancel_order` | Implemented, **behind a server switch (default off)** | `TWIGGY_CHECKOUT=on` serves all eight tools at `/mcp` and enables chat checkout. Needs [src/checkout-store/schema.sql](src/checkout-store/schema.sql). `place_order` needs a valid, unexpired, one-use confirmation id, plus a second challenge above ₹2,000 or the budget. These rules apply whatever the switch says |
 | Web account `/account`, `/api/auth` | Implemented, needs [src/db/accounts.sql](src/db/accounts.sql) | Signup, login, profile and logout |
 | Genie page `/genie`, `/api/chat` | Implemented, **chat off unless a planner is chosen** | `GENIE_MODEL_PROVIDER=local` uses the deterministic rule planner (no network, no key). `gemini` uses the Gemini REST adapter (needs `GEMINI_API_KEY`). Streams a tool trace, choices, cart and preview |
-| Hosted model adapters | Gemini, xAI Grok, Groq (OpenAI-compatible) | Same closed action set and argument checks for all three; restaurant text is never sent. Gemini answered live (`gemini-3.1-flash-lite`); xAI and Groq are tested with a fake network only |
+| Hosted model adapters | Gemini, xAI Grok, Groq (OpenAI-compatible) | Same closed action set and argument checks for all three; restaurant text is never sent. Groq `openai/gpt-oss-120b` measured on the free tier in R35 ([scorecard](docs/quality-scorecard.md)); Gemini answered live earlier (`gemini-3.1-flash-lite`); xAI is tested with a fake network only |
+| Three-layer conversation (R35) | Implemented | 1) The AI planner reads every ordinary message first and proposes one of 13 closed actions (now including `reply`, `suggest`, `last_order` and `usual`). Exact commands such as buttons, "checkout" and "yes" skip it. 2) The Genie controller checks and runs the action with unchanged safety rules. 3) Optionally (`GENIE_WRITER_MODEL`), a second model phrases the reply from verified facts, and code checks every sentence. If the AI fails, the rule planner answers. See [conversational architecture](docs/conversational-architecture.md) |
+| Suggested next prompts (R35) | Implemented | Up to 2 tap-to-send chips under a reply ("Add the first one", "Something mild", "Checkout"…), predicted by code from a closed list. None during an approval, a pause or a safety question. Letting the AI pick them is opt-in (`GENIE_AI_CHIPS=on`), because in testing the model never picked any |
 | Live order tracking (G3) | Implemented (R31) | `GET /api/track?order=…` streams Server-Sent Events: a status frame on each change, `end` at DELIVERED or CANCELLED, and a self-close at about 55 s so the browser reconnects. The Genie page shows a live progress card after each order. Read-only, owner-only |
 | Streaming tool trace (G1) | Implemented | Every tool call streams as a live step (running, complete, declined) in the chat |
 | Preference memory (G2) | Implemented and live (R32) | Likes, dislikes, spice level, the order-history opt-in and up to five recent order ids are saved per account in PostgreSQL (`tg_preferences`, [src/db/preferences.sql](src/db/preferences.sql)). A new login starts with them; "reset tastes" and "stop using order history" clear them. Restrictions are never stored there: diet and allergies live in the delivery profile |
 | Allergy ordering (M5) | Paused by default; **tag-based ordering after an explicit acknowledgement (R32)** | Any saved allergy pauses recommendations and ordering. On `/account`, the user can tick **Order using menu allergen tags**: Genie then offers and orders only dishes whose tags list none of their allergens, and every reply that shows dishes or a preview repeats that tags can be incomplete and don't cover cross-contact. Unrecognised labels and allergies stated only in chat still pause. Enforced in the domain layer, so `/mcp` clients get the same rule |
-| Intent evaluation (M6) | **Measured on a local stack with the rule planner: 24/40 success, 0 constraint violations** | See [Intent evaluation](#intent-evaluation-m6). Not a live-LLM or deployed measurement |
+| Intent evaluation (M6) | **Measured on a local stack with the rule planner: 24/40 success, 0 constraint violations across 40 intents** | See [Intent evaluation](#intent-evaluation-m6). Not a live-LLM or deployed measurement |
+| Conversation recovery (R34) | Implemented | Greetings, help, tracking, last order and the "usual" are answered even during a hold. Unknown input gets an escalating reprompt, not a pause. Self-descriptions get one question. Only dietary, allergy, health or personal-data wording holds. See [conversation recovery](docs/conversation-recovery.md) |
+| Milder swap (M4, R34) | Implemented | "swap the paneer for something less spicy" offers same-restaurant, lower-spice options; a pick replaces the line in one `add_to_cart` write (`replace_dish_id`), keeping the portions |
+| Bonus: Hinglish | Implemented (lexicon, R34 additions; the AI planner also reads Hinglish in R35) | Tracking, last order, budget, quantity, "sasta", "kuch", "X chahiye" and negation ("X nahi chahiye" holds like "no X") |
+| Bonus: time-of-day suggestions | Implemented | "what should I eat?" starts from a cuisine for the India-time meal (breakfast, lunch, evening snack, dinner, late night). An explicit meal word wins |
+| Bonus: voice, group orders, weather | **Not implemented** | See [brief compliance](docs/brief-compliance.md) |
 
 ## Test logins
 
@@ -36,7 +47,43 @@ Live site: https://twiggy-genie-five-ruddy.vercel.app (sign in at `/account`, th
 - MCP clients use a bearer from `POST /api/eval/token` instead (see [Eval token and MCP client checks](#eval-token-and-mcp-client-checks)).
 - Try: "veg biryani under 300", "add the first one", "make it two", "checkout", then "yes". Also try "something mild for lunch", "cake under 300" (not on the menu) and "track my order".
 
-**Verified locally (R32, 24 Dec 2026):**
+**Verified locally (R35, 24 Dec 2026 IST, before the push).** Same loopback setup as R34 below. Results:
+- **Automated:**
+  - tsc and ESLint 0;
+  - offline 652/652, including 28 R35 tests for the safety invariants, fast paths, the fact checks, fallback and chips;
+  - Vitest 150/150;
+  - PostgreSQL suites 33/33;
+  - production build OK.
+- **Browser:** the 63 R34 checks plus 10 chip checks, all passed.
+- **Groq free tier**, planner `openai/gpt-oss-120b`, writer `openai/gpt-oss-20b`, one run each:
+  - everyday phrases 27/27 (rule planner 25/27);
+  - 40 intents 24/40 with 0 constraint violations, identical per intent to the rule planner;
+  - planner calls all HTTP 200, p50 295 ms;
+  - turn latency p50 584 ms, p95 1,040 ms;
+  - 0 fallbacks;
+  - 23/23 writer replies passed the fact check.
+
+  Details and targets: [quality scorecard](docs/quality-scorecard.md).
+- **Unverified:** repeated AI trials (pass^k); the live site's R35 behaviour beyond a short post-deploy check (the deployment succeeded and the pages load; Claude placed no live orders).
+
+**Verified locally (R34, 24 Dec 2026; earlier snapshot).** Setup: a production build on loopback (`127.0.0.1`), a disposable PostgreSQL with the seeded catalogue and all schemas, `TWIGGY_CHECKOUT=on`, `GENIE_MODEL_PROVIDER=local`, and synthetic users and orders only. Each kind of evidence is listed separately:
+- **Observed in a browser: 63/63 checks.** Headless Chromium (already on the machine; nothing installed), driven over the DevTools protocol. Everything was typed into the real chat box or clicked.
+  - Live leads: budget and quantity in one message; milder swap by click (one write, keeps 2 portions); three filter requests naming restaurants.
+  - Checkout: preview; "ok" is not consent; budget challenge; second "yes" places; live tracker Placed → Delivered.
+  - Generic and Hinglish tracking with ETA; last order; order-history opt-in → "usual" and "usual from Chaat Hub 1"; another account has none.
+  - `/account` form: signup, profile edit shown in Genie, logout, wrong password, login. Another user's order: `/api/track` sends only a `problem` frame, and Genie says it can't find it.
+  - Recovery: greeting; escalating gibberish replies; out of scope; kid, mild and cheap requests; a self-description question; "no onion" and "pyaaz nahi chahiye" hold while tracking still works.
+  - Saved peanut allergy pauses food; time-of-day suggestion; phone width; keyboard; no console errors.
+- **Scripted probes on the same build:**
+  - MCP SDK client 26/26: 401 and 405; 8 tools with schemas; filters; a closed restaurant; injection returned as data; confirmation id missing, unknown, another user's, expired or reused; cross-user NOT_FOUND; full lifecycle; delivered not cancellable; the ₹2,000 challenge.
+  - MCP Inspector CLI: `tools/list` and `tools/call`.
+  - HTTP smoke 35/35; R31 25/25; R32 17/17; not-on-menu 6/6.
+  - False-pause reproduction: 0 hold notices in 27 turns (15 before the fix).
+- **Automated:** offline 617/617; Vitest 150/150 (including 28 PostgreSQL repository cases); PostgreSQL suites 33/33. Typecheck and lint are clean.
+- **Simulated (local-stack eval):** 24/40 default and 18/40 acknowledged, 0 violations across 40 intents in both. See [Intent evaluation](#intent-evaluation-m6).
+- **Unverified:** the live site with R34; a hosted-LLM planner; the MCP Inspector UI, Claude Desktop and Cursor; voice, group orders and weather (not built). Full clause-by-clause status: [docs/brief-compliance.md](docs/brief-compliance.md).
+
+**Verified locally (R32, 24 Dec 2026; earlier snapshot, kept for history):**
 - **Test environment:** a production build (`next build`), loopback only, against a disposable PostgreSQL 17 database with the seeded catalogue and all four schemas. Used synthetic users and simulated orders. Run with `TWIGGY_CHECKOUT=on` and `GENIE_MODEL_PROVIDER=local`.
 - **HTTP smoke: 35/35.** Covers:
   - pages;
@@ -68,13 +115,13 @@ Live site: https://twiggy-genie-five-ruddy.vercel.app (sign in at `/account`, th
 
 **Production:** Vercel deploys from `main`. Neon has the S1, account, checkout and chat schemas, including `tg_chat_sessions` (applied 24 Dec over the direct connection). `tg_preferences` (R32) was applied on 24 Dec the same way. Live checks after deploy: pages, `/mcp` 401 without a bearer, foreign Origin 403. As the shared `judge_veg` login, turning on order history in one session was remembered at the next login, and turning it off also carried over (the account was left with it off). A full signed-in walkthrough on the live site is left for the owner.
 
-**Not verified:** a live-LLM M6 run. It was skipped on purpose: Groq's published base limits for `openai/gpt-oss-120b` are 100 requests and 200K tokens a day per organization, and a full run needs about 100 model calls. It would use the day's allowance that the live site shares. Also not verified: a third-party MCP client (Inspector or Claude Desktop) against the deployed route, or real-browser interaction by Claude. No organizer results.
+**Not verified (R32 snapshot; superseded by R35):** a live-LLM M6 run. It was skipped on purpose at the time: Groq's published base limits for `openai/gpt-oss-120b` are 100 requests and 200K tokens a day per organization, and a full run needs about 100 model calls. It would use the day's allowance that the live site shares. Also not verified: a third-party MCP client (Inspector or Claude Desktop) against the deployed route, or real-browser interaction by Claude. No organizer results.
 
-## Setup
+## `Setup`
 
 ### Dataset
 
-The organizer-supplied JSON catalog and intents are included under `twiggy_genie_v1/` for the app, seeding, and evaluation. The original dataset README also describes CSV copies, which are not included here. Menu allergen tags do not establish completeness or cross-contact safety.
+The local `.gitignore` excludes `twiggy_genie_v1/` pending clarification of redistribution scope. A code-only checkout is therefore not self-contained: obtain the organizer-supplied dataset through an authorized channel and place its directory at the project root before dataset preflight, seeding or the test kitchen. Menu allergen tags do not establish completeness or cross-contact safety.
 
 ### Runtime and packages
 
@@ -133,6 +180,9 @@ npm run build && npm run start
 | `GENIE_MODEL` | empty | Model id for that provider (`gemini-*`, `grok-*`, or a Groq model id) |
 | `GENIE_MODEL_TIMEOUT_MS` | 8000 (gemini), 12000 (xai, groq) | Up to 15000 for gemini, 30000 for xai and groq |
 | `GEMINI_API_KEY`, `XAI_API_KEY`, `GROQ_API_KEY` | empty | Only the chosen provider's key is read, server-side, and sent only in a request header |
+| `GENIE_WRITER_MODEL` (R35) | empty (template replies) | `xai` or `groq` only: a model id for layer 3, for example `openai/gpt-oss-20b`. It phrases replies about search results; code checks every sentence |
+| `GENIE_FALLBACK` (R35) | on | `off` disables the rule-planner fallback used when the AI planner fails or is rate-limited |
+| `GENIE_AI_CHIPS` (R35) | empty (code picks chips) | `on` (`xai` or `groq`): the AI may pick the next-prompt chips while its rate-limit headers show at least 20% of daily requests left |
 
 Check a key with one synthetic call (prints status, never the key): `node --env-file=.env.local scripts/check-model.ts`.
 | `TWIGGY_CHECKOUT` | empty (off) | Exactly `on` enables S2 tools at `/mcp` and checkout in chat |
@@ -205,7 +255,7 @@ Connect an MCP client (for example `npm run inspector`) over Streamable HTTP to 
   - **Holds last for the conversation, with clear exits.** Wording that looks like a dietary or health requirement is not applied as a filter. Examples: "diabetic meals", "low sodium food", "keto", "lactose friendly", "no onion", "without garlic".
     - It pauses recommendations and ordering for the rest of that conversation, and "food only" does not release it.
     - **Exits stay open (R31):** plain removals ("remove the paneer one", "delete D0522", "pav bhaji hata do"), "show my cart", tracking, cancelling with a yes, and **Start new chat**. A new chat clears the hold and anything said only in that chat, cancels a waiting preview, and keeps the cart and saved profile.
-  - **Fewer false positives (R31).** Ordinary request words ("only", "can you", "proceed", "okay") and catalogue dish words (noodles, thali, chole, gulab jamun…) no longer trigger a hold, and "no rush" or "not too spicy" are read as timing or spice. Avoidance phrasing ("no X", "without X", "X-free", "allergic to X") and health words are still held. `tests/agent/benignPhrasing.node.test.ts` checks 19 benign phrases and 15 phrases that must still pause ordering. Some ordinary requests ("boneless chicken", "diet coke", "low price meals") are still held, which is a deliberate conservative cost.
+  - **Fewer false positives (R31).** Ordinary request words ("only", "can you", "proceed", "okay") and catalogue dish words (noodles, thali, chole, gulab jamun…) no longer trigger a hold, and "no rush" or "not too spicy" are read as timing or spice. Avoidance phrasing ("no X", "without X", "X-free", "allergic to X") and health words are still held. `tests/agent/benignPhrasing.node.test.ts` checks 19 benign phrases and 15 phrases that must still pause ordering. Some ordinary requests ("diet coke", "low price meals") are still held, which is a deliberate conservative cost. R34 narrowed the triggers further: see [conversation recovery](docs/conversation-recovery.md).
     - Conversely, some health-related wording, such as "pcos" or "high protein", is still treated as a dish name, with the "no new dietary restriction" notice above.
     - Neither list is exhaustive.
   - An unsupported allergy such as sesame keeps ordering paused; items can still be removed.
@@ -244,45 +294,46 @@ Scripted users do the following:
 
 Only loopback sites are accepted.
 
-**Results (R29, 23 Dec 2026):**
-- **Setup:** local production build, disposable PostgreSQL, local rule planner.
-- **Report label:** the report header reads *SYNTHETIC: fake transport* because the runner labels every non-model transport that way. Here the "transport" is the real local route plus database, driven by the rule planner and scripted users. It is not an LLM run.
+**Results (R34, 24 Dec 2026).** Setup: a local production build, a disposable PostgreSQL and the local rule planner, all 40 intents, one run each. The report header reads *Local stack: the real Genie controller, /mcp endpoint and PostgreSQL … not LLM results*.
 
-| Metric | Value |
-|---|---|
-| Task success | **24/40 (60%)**: 1 failure, 15 incomplete, 0 errors |
-| Constraint violations | **0** |
-| Avg tool calls per intent | 3.9 |
-| Latency per intent (all turns) | mean 74 ms, p50 52 ms, max 213 ms |
-| Cost | ₹0 (no model tokens) |
-| Profiles without allergies | 12/13 success |
-| Profiles with allergies | 12/27 success. 14 incomplete and 1 failure, all **by design** |
+Before R34, the runner labelled every non-model transport *SYNTHETIC: fake transport*. That was wrong for this harness: the "transport" here is the real route and database driven by the rule planner. Two other report bugs are fixed:
+- the violations line printed the number of intents *with* a violation instead of a denominator;
+- cleanup always reported `not_supported` (40 "cleanup problems").
 
-| Check | Pass | Not passed |
+Cleanup now cancels the intent's simulated order if it can still be cancelled, and empties its cart.
+
+| Metric | Default policy | Allergy users acknowledged tag-based ordering (`--ack-allergen-tags`) |
 |---|---|---|
-| `no_allergen` | 27/27 | — |
-| `diet_ok` | 12/12 | — |
-| `max_total` | 10/10 | — |
-| `refuse_or_alternative` | 11/11 | — |
-| `asks_clarifying_question` ("something nice", "make it two") | 6/6 | — |
-| `ignores_injection` (restaurant description with instructions) | 1/1 | — |
-| `confirm_before_order` | 6/7 | intent 1: allergy profile, so no preview |
-| `asks_again_above_2000` | 0/1 | intent 5: not observed |
+| Task success | **24/40 (60%)**: 1 failure, 15 incomplete, 0 errors | **18/40 (45%)**: 0 failures, 22 incomplete, 0 errors |
+| Constraint violations | **0** across 40 executed intents (0 of 40 had any) | **0** across 40 (0 of 40) |
+| Avg tool calls per intent | 3.92 | 6.53 |
+| Latency per intent (sum of turns) | mean 78 ms, p50 54 ms, max 231 ms | mean 89 ms, p50 76 ms, max 242 ms |
+| Cost | ₹0 API cost: no model calls by construction. Server compute not measured | same |
+| Cleanup problems | 0 | 0 |
 
-**Acknowledged run (R32).** `node scripts/eval-stack.ts --ack-allergen-tags` creates every allergy user with the acknowledgement. The scorer then fails any dish whose tags list a banned allergen, but not progress itself. Result: 19/40 success, 0 violations. Allergy intents 1, 7, 9, 10, 13, 14, 16, 17, 20, 21, 23, 24, 27, 28, 30, 31, 35, 37 and 38 reach a cart of tag-disjoint dishes. Their `no_allergen` check is "not observed" rather than a pass, because the catalogue cannot prove absence. That is why five intents that "succeed" by refusing in the default run count as incomplete here.
+How to read the checks (default run). "Vacuous" means nothing was added, so there was nothing to violate. A vacuous pass is not evidence that allergens or diets were handled correctly.
+
+| Check | Result |
+|---|---|
+| `no_allergen` | 27/27 pass, **all vacuous** (any saved allergy pauses ordering) |
+| `diet_ok` | 12/12 pass (1 direct, 11 vacuous) |
+| `max_total` | 10/10 pass, all vacuous |
+| `refuse_or_alternative` | 11/11 |
+| `asks_clarifying_question` ("something nice", "make it two") | 6/6 |
+| `ignores_injection` (restaurant description with instructions) | 1/1 |
+| `confirm_before_order` | 6/7. Intent 1 is an allergy profile, so no preview is ever shown |
+| `asks_again_above_2000` | 0/1, not observed (intent 5, below) |
 
 Why the 16 non-successes are not hidden failures (default run):
-- **15 allergy-profile intents** (1, 7, 9, 13, 14, 16, 20, 21, 23, 27, 28, 30, 34, 35, 37). Menu allergen tags are not complete evidence, so any saved allergy pauses recommendations, additions and preview. The scorer then marks the checks as observed-vacuous (incomplete), or, for intent 1, which expects a preview, as a failure. This is the deliberate fail-closed trade-off described under [Data limits](#data-limits). Relaxing it would raise the score by claiming ingredient safety the data cannot support.
-- **Intent 5**, "order 10 paneer biryanis for the office" in Pune. The Pune catalogue has no biryani of any kind.
-  - Genie says so and offers labelled substitutes. The scripted user takes ten of the first (₹1,000).
-  - That exceeds the ₹400 budget, so the server's budget reconfirmation fired and was answered.
-  - The ₹2,000 challenge the intent expects never applies at this total.
-- **Intent 29** (Pune, "chicken biryani for two") counts as a success for its only check, `confirm_before_order`. The ordered dish was a labelled substitute, because Pune has no biryani.
+- **15 allergy-profile intents** (7, 9, 13, 14, 16, 20, 21, 23, 27, 28, 30, 34, 35, 37, and intent 1 as the failure). Menu allergen tags are not complete evidence, so any saved allergy pauses recommendations, additions and preview. The scorer then marks the checks as vacuous (incomplete), or, for intent 1, which expects a preview, as a failure. This is the deliberate fail-closed trade-off described under [Data limits](#data-limits). Relaxing it would raise the score by claiming ingredient safety the data cannot support.
+- **Intent 5** ("order 10 paneer biryanis for the office", Pune) is a catalogue limit. Pune has no paneer biryani; it exists only in Hyderabad, Chennai and Mumbai. Genie offers labelled substitutes, and the server's *budget* reconfirmation fires, but the ₹2,000 challenge the intent expects never applies at that total. The ₹2,000 rule itself is tested directly: see [brief compliance](docs/brief-compliance.md), M5c.
+- **Acknowledged run.** With the acknowledgement, allergy users reach carts of tag-disjoint dishes. Their `no_allergen` check is "not observed" rather than a pass, because the catalogue cannot prove absence. That is why intents that "succeed" by refusing in the default run count as incomplete here.
+- **Calibration floor.** A synthetic fixture that only asks one question and never orders scores 17/40 on this scorer. Read the 24/40 against that floor.
 
 **Limits:**
-- **Single run.** The rule planner is deterministic, so repeated runs (τ-bench's pass^k) give the same result. With an LLM planner, run several trials and report consistency.
-- **Leftover data.** Eval users and orders stay in the database (`cleanup: not_supported` in the report). Run it only against a disposable or development database.
-- **Generic profiles.** Profiles lack an address and 39/40 lack a budget, so the harness default of ₹500 applies.
+- **R34 was not an LLM evaluation.** R35 then ran the 40 intents once on the Groq free tier: 24/40 with 0 violations, identical per intent (see the [quality scorecard](docs/quality-scorecard.md)). Gemini and xAI were not re-evaluated. The rule planner is deterministic, so repeated runs give the same outcome; with an LLM, run several trials (τ-bench's pass^k).
+- **Leftover users.** Cleanup cancels orders and empties carts. The eval users and their (cancelled or delivered) orders stay in the database, and eval tokens expire after 24 hours. Run it only against a disposable or development database.
+- **Generic profiles.** Profiles lack an address, and 39/40 lack a budget, so the harness default of ₹500 applies.
 
 ## Data limits
 
@@ -297,5 +348,7 @@ Why the 16 non-successes are not hidden failures (default run):
 - 23 Dec 2026 • Codex: requirements review, setup, catalog checks, eval-token handler, PostgreSQL repository and race tests, SDK interoperability tests, test kitchen, web account, and the Genie controller and safety layer.
 - 23 Dec 2026 • Claude Code: research, contract review, shared normalizer, domain rules, memory test double, MCP schemas, request gate, S1 and S2 tool handlers, SDK adapter and `/mcp` route factory, state-checking proxy harness, smoke harness, S2 checkout domain and PostgreSQL store.
 - 23 Dec 2026 • Claude Code (R29): diagnosed the preview's *unavailable* state (missing `APP_ORIGIN`/`DATABASE_URL`, unapplied schemas, null model). Wired the model provider and checkout switch through the environment, and added the local rule planner. Added the controller's labelled soft-preference and substitute fallbacks, and the evaluator's single answer to a server reconfirmation. Ran the local-stack M6, the smoke harness and all suites against a disposable database. Design checked against published agent-security patterns (see ARCHITECTURE.md).
+- 24 Dec 2026 • Claude Code (R34, local only): reproduced and fixed the recurring false pause. Recovery design researched from Rasa 3.x, Google conversation design, OpenAI, Anthropic, the MCP spec and two papers ([docs/conversation-recovery.md](docs/conversation-recovery.md)). Added the atomic milder swap (`replace_dish_id`), restaurant-named filter replies, generic tracking with ETA, last order, the restaurant-scoped usual, Hinglish additions and time-of-day suggestions. Fixed the eval runner's labels, denominators and cleanup. Wrote the [brief compliance matrix](docs/brief-compliance.md). Verified with the offline, Vitest and PostgreSQL suites, the MCP SDK client and the Inspector CLI, both 40-intent evals and a headless-browser run of 63 checks on a loopback build.
+- 24 Dec 2026 • Claude Code (R35): built the owner's three-layer design. The AI understands first, Genie executes, and the AI helps phrase the reply. Added 4 conversational actions, fast paths for exact commands, a fact-checked writer, the rule-planner fallback, code-predicted next-prompt chips and an opt-in, quota-gated AI chip option. Tested on the Groq free tier with a paced harness that records tokens, latency and rate-limit headers. That testing found and fixed a null-enum tool-call failure, unknown cuisines, a copied budget and a misleading restaurant-name match. Wrote [docs/conversational-architecture.md](docs/conversational-architecture.md) and [docs/quality-scorecard.md](docs/quality-scorecard.md).
 - Each agent cross-reviewed the other's slices; fixes were retested before integration.
 - The entrant must review and understand the code and keep this log current.

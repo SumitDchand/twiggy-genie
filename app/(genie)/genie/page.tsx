@@ -189,6 +189,10 @@ export default function Genie() {
             </article>
             return <p key={i} className={r.type==='user'?s.user:s.reply}>{r.text}</p>
           })}
+          {/* R35: 1–2 predicted next prompts under the latest reply; a tap sends exactly that text. */}
+          {canChat&&!shown.warning&&!previewOpen&&rows.at(-1)?.type!=='user'&&rows.some(r=>r.type==='user')&&(ready?.next?.length??0)>0&&
+            <div className={s.chips} aria-label="Suggested next">{ready!.next!.map(text=>
+              <button type="button" key={text} onClick={()=>void send(text)}>{text}</button>)}</div>}
           {shown.warning && <p role="alert" className={s.warning}>{WARNINGS[shown.warning]}</p>}
         </div>
         <div className={s.composer}>

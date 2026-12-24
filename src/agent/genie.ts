@@ -1,8 +1,8 @@
 import {compareShown,discoveryQuantity,editQuantity,literalSelection,portions} from './selection.ts'
 import {fitsTaste,frequent,preferenceTurn,rank,tastes,updateTastes,usual as usualOrder} from './preferences.ts'
 import type {OrderView} from '../domain/checkout-types.ts'
-import type {CartView,DishView,GetMenuOutput,SearchRestaurantsOutput,ToolName} from '../domain/types.ts'
-import type {Cart,Choice,Event,GenieModel,ModelInput,Proposal,Summary,Tools} from './contract.ts'
+import type {CartView,DishView,GetMenuOutput,SearchRestaurantsInput,SearchRestaurantsOutput,ToolName} from '../domain/types.ts'
+import type {Cart,Choice,Event,GenieModel,ModelInput,Proposal,Summary,Tools,WriterInput} from './contract.ts'
 import {budgetChange,cartData,coverAllergens,eligible,foodOnly,limits,lines,nonnegative,normalizeLexicon,nothingToAvoid,pausesForAllergy,requestedConflict,restrict,unfamiliarWords} from './safety.ts'
 
 type Approval = {kind:'cancel',order:string}|{
@@ -26,9 +26,47 @@ export function newConversation() {
     replace:undefined as {from:string,quantity:number,version:number,options:string[]}|undefined,
     // R34: "swap the dosa" with several lines asked which one; the next answer names it.
     swapAsk:false,
+    // R35: suggested next prompts for this turn's reply (see suggestNext).
+    next:[] as string[],
+    // R35 hybrid chips: who picked this turn's chips (measurement only; never shown or sent to a model).
+    nextFrom:'code' as 'ai'|'code',
   }
 }
 export type Conversation=ReturnType<typeof newConversation>
+
+/**
+ * R35: 0–2 tap-to-send next prompts for the state a turn leaves behind. Each is an exact command the controller
+ * already handles. None is offered while an approval is pending (the preview has its own buttons and consent is never
+ * one suggested tap away), during any pause or safety question, or after a failed turn.
+ *
+ * Hybrid: an AI planner may pick chips (o.ai, from the closed NEXT_PROMPTS list, only while its quota is plentiful).
+ * Code keeps only picks that are allowed in this state and fills the rest with its own; with no usable pick (or no AI
+ * call this turn) the code picks are used, at no model cost.
+ */
+export function nextOptions(state:Conversation,cart:Cart|undefined,o:{model:boolean,checkout:boolean,failed:boolean,mildShown:boolean}):{defaults:string[],allowed:string[]} {
+  const l=state.limits
+  const none={defaults:[],allowed:[]}
+  if (!o.model||o.failed||!cart||state.pending||state.swapAsk||l.hold||l.amount||l.unclear||l.foodQuery||l.allergens.size||
+      cart.restrictions.saved.unknown||(cart.restrictions.saved.allergens.length>0&&!cart.restrictions.saved.acknowledged)) return none
+  if (state.quantityFor) return {defaults:['1','2'],allowed:['1','2']}
+  const empty=!cart.items.length
+  const canCheckout=!empty&&o.checkout&&!cart.blocked&&cart.total<=(l.cap??Infinity)
+  const track=o.checkout&&state.lastOrder?['Where is my order?']:[]
+  const browse=[...(o.mildShown?[]:['Something mild']),'Surprise me']
+  const cartChips=[...(canCheckout?['Checkout']:[]),...(empty?[]:['Show my cart'])]
+  if (state.choices.length) return {defaults:['Add the first one',empty?(o.mildShown?'Surprise me':'Something mild'):'Show my cart'],
+    allowed:['Add the first one',...browse,...cartChips]}
+  if (!empty) return {defaults:canCheckout?['Checkout','Show my cart']:['Show my cart'],allowed:[...cartChips,...browse,...track]}
+  return {defaults:track.length?['Where is my order?','Surprise me']:['Surprise me','Something mild'],allowed:['Surprise me','Something mild',...track]}
+}
+export function suggestNext(state:Conversation,cart:Cart|undefined,o:{model:boolean,checkout:boolean,failed:boolean,mildShown:boolean,ai?:readonly string[]}):string[] {
+  const {defaults,allowed}=nextOptions(state,cart,o)
+  const picks=[...new Set(o.ai??[])].filter(x=>allowed.includes(x)).slice(0,2)
+  state.nextFrom=picks.length?'ai':'code'
+  if (!picks.length) return defaults
+  const fill=[...defaults,...allowed].find(x=>!picks.includes(x))
+  return picks.length<2&&fill?[...picks,fill]:picks
+}
 type Options = {
   model:GenieModel|null, tools:Tools, emit:(e:Event)=>void, signal:AbortSignal,
   now?:()=>number, profileVersion:number
@@ -76,6 +114,7 @@ const reviewWords=/^preview all items[.!]?$/i
 // failing the turn. It only requests a preview: every check below still runs and placement still needs a fresh yes.
 const checkoutWords=/^(?:please,? )?(?:check ?out|place (?:the |my )?order)(?: please)?[.!]?$/i
 const reviewQuestion=/^preview all items\?$/i
+const ordinalPick=/^(?:add |i'?ll (?:take|have) |give me )?(?:the )?(?:first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th) (?:one|dish|option)$/
 const swapUnavailable='Automatic swaps are unavailable. I didn’t edit your cart. Ask for the menu to make a separate choice.'
 // R31d: name what was asked for when it is not on any menu, and why nothing was ordered. Only a plain word phrase is
 // echoed (never model or restaurant text), and dessert-type requests fall back to desserts first.
@@ -134,6 +173,38 @@ const STATUS:Record<string,string>={PLACED:'placed',ACCEPTED:'accepted by the re
   OUT_FOR_DELIVERY:'out for delivery',DELIVERED:'delivered',CANCELLED:'cancelled'}
 // Catalogue text is data. Only plain names are echoed; anything else falls back to its id.
 const plainName=(name:unknown,fallback:string)=>typeof name==='string'&&/^[\p{L}\p{N} &'(),.-]{1,60}$/u.test(name)?name:fallback
+const offTopicText='I can only help with Twiggy food orders: finding dishes and restaurants, your cart, checkout and order tracking.'
+const foodWords=/\b(?:order|food|eat|menu|dish|restaurant|cart|biryani|dosa|paneer)\b/
+
+// R35: AI-written text is shown only if code can check it. Any claim about ingredients, allergens, diet, health,
+// safety, money or the order's state sends the reply back to the template (I3, I4 in docs/conversational-architecture.md).
+const claimWords=/\b(?:safe\w*|unsafe|allerg\w*|free (?:from|of)|\w+-free|guarantee\w*|certified|healthy|healthier|nutritious|nutrition\w*|calorie\w*|protein|diabet\w*|gluten|dairy|lactose|nuts?|peanuts?|eggs?|eggless|soy|sesame|shellfish|wheat|milk|vegan|veg|vegetarian|non-?veg|eggetarian|jain|halal|kosher|organic|added|adding|ordered|ordering|placed|confirm\w*|cancel\w*|refund\w*|discount\w*|offers?|coupons?|deals?|cashback|free delivery|checkout|check out|in your cart|paid|payment|charged?)\b/i
+const markup=/https?:|www\.|\b[DR]\d{3,4}\b|[a-f0-9]{8}-[a-f0-9]{4}|[<>{}[\]`*_#|\\]|^\s*(?:[-•]|\d+[.)])\s/im
+const sentences=(t:string)=>(t.match(/[.!?]+(?=\s|$)/g)??[]).length
+/** Layer 1 small talk: short, no numbers, links, ids or claims. */
+export function checkedReply(text:unknown) {
+  if (typeof text!=='string') return
+  const t=text.replace(/\s+/g,' ').trim()
+  if (t.length<2||t.length>300||/[\d₹$]/.test(t)||markup.test(t)||claimWords.test(t)||sentences(t)>3) return
+  return t
+}
+/** Layer 3: a reply about the options shown. Every number must come from the facts; names are the only free text. */
+export function checkedWriting(text:unknown,input:WriterInput) {
+  if (typeof text!=='string') return
+  const t=text.replace(/\s+/g,' ').trim()
+  if (t.length<20||t.length>420||markup.test(t)||sentences(t)>4) return
+  // Catalogue names are facts (a dish may be called "Egg Curry"), so they are removed before the claim check.
+  const names=[...new Set(input.options.flatMap(o=>[o.name,o.restaurant]).filter(n=>n.length>1))].sort((a,b)=>b.length-a.length)
+  let rest=t.toLowerCase()
+  for (const n of names) rest=rest.split(n.toLowerCase()).join(' ')
+  if (claimWords.test(rest)) return
+  const allowed=new Set(['1','2','3','4','5'])
+  const add=(n:number|null)=>{if (n!==null&&Number.isFinite(n)) {allowed.add(String(n));allowed.add(n.toLocaleString('en-IN'));allowed.add(n.toFixed(1))}}
+  for (const o of input.options) {add(o.price);add(o.rating);add(o.spice);add(o.eta)}
+  add(input.cap)
+  for (const n of rest.match(/\d[\d,]*(?:\.\d+)?/g)??[]) if (!allowed.has(n.replace(/[.,]$/,''))) return
+  return t
+}
 
 // During a hold, never send the current text to a model, even for order management.
 // These narrow commands still go through normal selection, tool and consent checks.
@@ -215,7 +286,12 @@ export async function turn(state:Conversation,input:string,opts:Options) {
   if (fresh) Object.assign(state,newConversation(),
     {tastes:state.tastes,useHistory:state.useHistory,recentOrders:state.recentOrders,lastOrder:state.lastOrder,historyProfileVersion:opts.profileVersion})
   const wasUnclear=state.limits.unclear
+  // R35: only an answer to Genie's own food question forces a search; with an AI planner, other dish-like text
+  // goes to the planner, which can tell "something great" (a mood) from "paneer tikka" (a dish).
+  const conversational=!!model?.conversational
+  const hadFoodQuery=!!state.limits.foodQuery
   const resolvedQuery=fresh?undefined:rememberRestrictions(state,message)
+  let forced=resolvedQuery!==undefined&&(!conversational||hadFoodQuery)?resolvedQuery:undefined
   if (budget) {
     // The user's own instruction sets this chat's limit exactly (raise or lower). The saved budget is not changed.
     state.limits.cap=budget.amount
@@ -284,6 +360,9 @@ export async function turn(state:Conversation,input:string,opts:Options) {
     return r.data as T
   }
   let saved:Cart['restrictions']['saved']|undefined
+  let latestCart:Cart|undefined
+  let failed=false
+  let aiNext:string[]|undefined
   async function current() {
     const raw=await read<CartView>('view_cart')
     const l=state.limits
@@ -303,6 +382,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       cart.blocked=denied.length>0
     }
     const snapshot=JSON.stringify([opts.profileVersion,cart.version,cart.items,cart.total,cart.budget,raw.restaurant_id,raw.delivery_address])
+    latestCart=cart
     emit({type:'cart',cart})
     state.lastSnapshot=snapshot
     cartRead=true
@@ -330,10 +410,15 @@ export async function turn(state:Conversation,input:string,opts:Options) {
     return rank(state.tastes,eligibleRows)
   }
   let mildFirst=false
+  let spicyFirst=false
   let cheapFirst=false
+  // R35: dishes whose own name has every query word come first ("biryani" matched "Biryani Express" desserts first).
+  let queryWords:string[]=[]
+  const nameHas=(name:string)=>queryWords.length>0&&queryWords.every(w=>name.toLowerCase().includes(w))
   function choices(dishes:{d:DishView,r:string}[]) {
-    const options=ranked(dishes)
-    state.choices=(mildFirst?[...options].sort((a,b)=>a.spice-b.spice):cheapFirst?[...options].sort((a,b)=>a.price-b.price):options).slice(0,8)
+    const options=[...ranked(dishes)].sort((a,b)=>Number(nameHas(b.name))-Number(nameHas(a.name)))
+    state.choices=(mildFirst?[...options].sort((a,b)=>a.spice-b.spice):spicyFirst?[...options].sort((a,b)=>b.spice-a.spice):
+      cheapFirst?[...options].sort((a,b)=>a.price-b.price):options).slice(0,8)
     emit({type:'choices',choices:structuredClone(state.choices)})
   }
   // R34: order replies come from the server's track_order view (simulated timeline); catalogue names are data.
@@ -422,9 +507,8 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       chatHold?' Ordering is paused in this chat because of a requirement I can’t check against the menu.':
       l.unclear?' Before I suggest food, I still need your answer about “'+l.unclear.words+'”.':''
     const approvalNote=prior?.kind==='place'?' The earlier preview was cancelled; say “checkout” to review it again.':''
-    if (trackWords.test(wording) || lastOrderWords.test(wording)) {
+    async function recallOrder(last:boolean) {
       action='track'
-      const last=lastOrderWords.test(wording)
       if (!tools.checkout) return say(unavailable)
       const id=state.lastOrder??state.recentOrders.at(-1)
       if (!id) return say(last
@@ -434,11 +518,13 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       if (order.order_id!==id) throw Error()
       return say((last?describeOrder(order):describeStatus(order))+approvalNote)
     }
+    if (trackWords.test(wording) || lastOrderWords.test(wording)) return await recallOrder(lastOrderWords.test(wording))
     if (greetWords.test(wording)) return say('Hi! '+helpText+cartNote+waiting+approvalNote+' What would you like?')
     if (thanksWords.test(wording)) return say('You’re welcome!'+approvalNote+(cart.items.length&&!cart.blocked&&!waiting?' Say “checkout” when you’re ready, or ask for anything else.':' Anything else?'))
     if (helpWords.test(wording)) return say(helpText+cartNote+waiting+approvalNote)
-    if (outOfScope.test(wording) && !/\b(?:order|food|eat|menu|dish|restaurant|cart|biryani|dosa|paneer)\b/.test(wording))
-      return say('I can only help with Twiggy food orders: finding dishes and restaurants, your cart, checkout and order tracking.'+approvalNote+' What would you like to eat?')
+    const offTopic=outOfScope.test(wording) && !foodWords.test(wording)
+    // R35: an AI planner decides what is off topic (layer 1); the keyword list is only the rule-planner route.
+    if (offTopic && !conversational) return say(offTopicText+approvalNote+' What would you like to eat?')
     const managingOrder=/^(?:track|cancel)\b/i.test(message) || (yes && prior?.kind==='cancel')
     // R31: removals (in plain phrasing) and viewing the cart stay available during any pause.
     const exitTurn=/^remove\b/i.test(message)||!!canonicalRemoval(message)||viewWords.test(message)
@@ -570,16 +656,14 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       if (!resolvedQuery) return say((notes.length?'I’ll look for '+notes.join(' and ')+' in this chat.':'Got it.')+avoid+
         ' What would you like to try?')
     }
-    const suggesting=preference?.kind==='suggest'
-    const usual=preference?.kind==='usual'
-    if (usual) {
+    let suggesting=preference?.kind==='suggest'
+    async function offerUsual(scope:string|undefined) {
       // R34 (G2): "my usual", "my usual from <restaurant>". Built only from opted-in order history, read back through
       // track_order; the dish is offered (never added) and every eligibility and limit check still applies.
       clearChoices()
       action='suggest'
       if (!state.useHistory) return say('Order history is off, so I don’t keep past orders for suggestions. Say “use order history” to remember future orders. What would you like today?')
       if (!tools.checkout) return say(unavailable)
-      const scope=preference.restaurant
       const found=await usualOrder(state.recentOrders,id=>read<OrderView>('track_order',{order_id:id}),scope)
       const where=scope?(found.restaurantName?' from '+plainName(found.restaurantName,'that restaurant'):''):''
       if (!found.orders) return say('I don’t have any orders in your history yet. What would you like today?')
@@ -607,6 +691,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
         raw.restaurant_id&&raw.restaurant_id!==top.restaurant?'your cart has items from another restaurant':'it would go over your spending limit'
       return say('Your usual'+where+' is '+name+', but I can’t offer it right now: '+why+'. Ask for the menu or name a dish to see alternatives.')
     }
+    if (preference?.kind==='usual') return await offerUsual(preference.restaurant)
     if (suggesting) {
       clearChoices()
       action='suggest'
@@ -626,13 +711,13 @@ export async function turn(state:Conversation,input:string,opts:Options) {
         }
       }
     }
-    if (!l.hold && !cart.restrictions.saved.unknown && !resolvedQuery) {
+    if (!l.hold && !cart.restrictions.saved.unknown && !forced) {
       const conflict=requestedConflict(message,cart)
       if (conflict && !exitTurn) {
         clearChoices()
         return say('That request conflicts with your '+(conflict==='diet'?'diet':conflict+' restriction')+'. Which alternative would you like to look for?')
       }
-      if (/^(?:something|anything)(?: nice| good)?[.!?]?$/i.test(message)) {
+      if (!conversational && /^(?:something|anything)(?: nice| good)?[.!?]?$/i.test(message)) {
         clearChoices()
         // R34: escalate (open question, then examples, then exits) instead of repeating one question.
         return notUnderstood(true)
@@ -665,22 +750,66 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       step&&cart.items.some(i=>i.dish_id===step[1].toUpperCase())?{tool:'add_to_cart',mode:'set',quantity:Number(step[2]),dish_id:step[1].toUpperCase()}:
       corrected?{tool:'add_to_cart',mode:'set',quantity:corrected.quantity,dish_id:corrected.id}:
       reviewWords.test(message)?{tool:'preview_order'}:
+      // R35: exact commands need no planner call (they are what any planner proposes for them). Each still goes
+      // through selection, quantity, menu, limit and consent checks below.
+      // The rule planner keeps its R34 path (it is free, and its tests exercise proposal validation on these words).
+      conversational&&viewWords.test(message)?{tool:'view_cart'}:
+      conversational&&checkoutWords.test(message)?{tool:'preview_order'}:
+      conversational&&state.choices.length&&ordinalPick.test(wording)?{tool:'add_to_cart',mode:'add',quantity:1}:
+      conversational&&quantityFor&&/^(?:[1-9]|[1-4]\d|50)$/.test(wording)?{tool:'add_to_cart',mode:'add',quantity:Number(wording)}:
       suggesting?{tool:'search_restaurants',args:state.tastes.like&&!state.tastes.also?.length?{query:state.tastes.like}:
         state.tastes.like||state.tastes.spice?{}:{cuisine:mealFor(now(),wording).cuisine}}:
       mildBrowse||(cheapWords.test(wording)&&!/\d/.test(wording))?{tool:'search_restaurants',args:{}}:
-      resolvedQuery?{tool:'search_restaurants',args:{query:resolvedQuery}}:undefined
+      forced?{tool:'search_restaurants',args:{query:forced}}:undefined
     if (paused && !local) return say(hold.includes('start new chat')?hold:hold+' You can say “remove the paneer one”, “show my cart”, “track my order” or “start new chat”.')
-    let p=local??await model.decide({
+    // R34: a time-of-day cuisine is only a starting point (fallback below and in the reply).
+    let timed=suggesting&&local?.tool==='search_restaurants'&&local.args.cuisine!==undefined
+    let spiceOrder:'mild'|'spicy'|undefined
+    // R35: names and limits let an AI planner resolve "swap the dosa" or "something under my budget"; no diet,
+    // allergen, address or account data is sent (contract.ts).
+    // The rule planner gets ids only, as before (it has no use for names).
+    const planning:ModelInput={
       message:resumed??message,history:structuredClone(state.history),
-      cart:cart.items.map(i=>({id:i.dish_id,quantity:i.quantity,price:i.unit_price})),
-      choices:state.choices.map(({id,restaurant,price,spice})=>({id,restaurant,price,spice})),
-    },signal).catch((e:unknown)=>{
-      if (!signal.aborted&&checkoutWords.test(message)) return {tool:'preview_order'} as Proposal
-      throw e
+      cart:cart.items.map(i=>({id:i.dish_id,...(conversational?{name:i.name}:{}),quantity:i.quantity,price:i.unit_price})),
+      choices:state.choices.map(({id,name,restaurant,price,spice})=>({id,...(conversational?{name}:{}),restaurant,price,spice})),
+      ...(conversational?{profile:{budget:cart.budget,cap:l.cap??null,etaMinutes:l.etaMinutes??null,meal:mealFor(now()).meal}}:{}),
+    }
+    let p=local??await model.decide(planning,signal).catch(async (e:unknown)=>{
+      if (signal.aborted) throw e
+      if (checkoutWords.test(message)) return {tool:'preview_order'} as Proposal
+      // R35 (fallback): the AI planner failed (timeout, rate limit, provider error), so the rule planner handles this
+      // message with the R34 routes it would have taken.
+      const fallback=model.fallback
+      if (!fallback) throw e
+      if (offTopic) return {tool:'reply',intent:'out_of_scope'} as Proposal
+      if (resolvedQuery!==undefined) {
+        forced=resolvedQuery
+        return {tool:'search_restaurants',args:{query:resolvedQuery}} as Proposal
+      }
+      return fallback.decide(planning,signal)
     })
     signal.throwIfAborted()
     if (!p || typeof p!=='object') return notUnderstood()
     modelTurn=!local
+    // R35 hybrid chips: the AI's follow-up picks travel beside the action and never change it.
+    if ('next' in p) {
+      const {next:picks,...action}=p
+      if (modelTurn&&conversational&&model.aiChips&&Array.isArray(picks)) aiNext=picks
+      p=action as Proposal
+    }
+    // R35: code owns limits. An AI planner copied the saved budget into max_price in the first free-tier run (a
+    // per-dish limit nobody asked for), so its price, time and city fields are dropped: the limits parsed from the
+    // user's own words (l.cap, l.etaMinutes) and the profile city still apply below. A rating needs a stated number,
+    // and a cuisine the query already names is redundant (it emptied searches in cities without that cuisine).
+    if (modelTurn&&conversational&&p.tool==='search_restaurants') {
+      const args={...p.args}
+      delete args.max_price
+      delete args.max_eta_minutes
+      delete args.city
+      if (!/\d/.test(message)) delete args.min_rating
+      if (args.cuisine&&args.query?.toLowerCase().includes(args.cuisine.toLowerCase())) delete args.cuisine
+      p={tool:'search_restaurants',args}
+    }
     if (swapRequest && p.tool!=='swap_milder' && !mildBrowse) {
       if (!cart.items.length) return say('Your cart is empty, so there’s nothing to swap yet. What would you like to eat?')
       // The planner only sees dish ids; a unique cart line named in the message ("swap the dosa…") still counts.
@@ -699,6 +828,34 @@ export async function turn(state:Conversation,input:string,opts:Options) {
     const removal=p.tool==='add_to_cart' && p.mode==='set' && p.quantity===0
     if (!removal && paused && p.tool!=='view_cart' &&
         p.tool!=='track_order' && p.tool!=='request_cancel') return say(hold)
+    if (p.tool==='reply') {
+      // R35: talk without acting. Help and off-topic replies are always templates; small talk may use the planner's
+      // own sentence if it passes checkedReply. Cart and approval notes are always added by code.
+      action='reply'
+      const own=p.intent==='greeting'||p.intent==='thanks'||p.intent==='chat'?checkedReply(p.text):undefined
+      if (p.intent==='help') return say(helpText+cartNote+waiting+approvalNote)
+      if (p.intent==='out_of_scope') return say(offTopicText+approvalNote+' What would you like to eat?')
+      if (p.intent==='thanks') return say((own??'You’re welcome!')+approvalNote+(cart.items.length&&!cart.blocked&&!waiting?' Say “checkout” when you’re ready, or ask for anything else.':own?'':' Anything else?'))
+      if (p.intent==='greeting'&&!own) return say('Hi! '+helpText+cartNote+waiting+approvalNote+' What would you like?')
+      return say((own??'I’m here to help with food.')+cartNote+waiting+approvalNote+
+        (own?'':' Tell me a dish, a cuisine or a budget, or say “surprise me”.'))
+    }
+    if (p.tool==='last_order') return await recallOrder(true)
+    if (p.tool==='usual') return await offerUsual(p.restaurant)
+    if (p.tool==='suggest') {
+      // R35: an open suggestion runs as a search. With no cuisine or dish named, it starts from the India-time meal.
+      suggesting=true
+      spiceOrder=p.spice
+      const args:SearchRestaurantsInput={}
+      if (p.query) args.query=p.query
+      if (p.cuisine) args.cuisine=p.cuisine
+      // A spice wish alone browses every cuisine, ordered by menu spice level.
+      if (!p.query&&!p.cuisine&&!p.spice) {
+        args.cuisine=mealFor(now(),wording).cuisine
+        timed=true
+      }
+      p={tool:'search_restaurants',args}
+    }
     if (p.tool==='clarify') {
       if (p.slot==='quantity'&&/^add /i.test(message)) {
         state.quantityFor=literalSelection(message,state.choices,{tool:'add_to_cart',mode:'add',quantity:1})
@@ -774,17 +931,46 @@ export async function turn(state:Conversation,input:string,opts:Options) {
     }
     if (p.tool==='search_restaurants'||p.tool==='get_menu') {
       clearChoices()
-      mildFirst=mildBrowse
-      cheapFirst=!mildBrowse&&cheapWords.test(wording)&&!/\d/.test(wording)
+      mildFirst=mildBrowse||spiceOrder==='mild'
+      spicyFirst=spiceOrder==='spicy'
+      cheapFirst=!mildFirst&&!spicyFirst&&cheapWords.test(wording)&&!/\d/.test(wording)
       state.listedQuantity=discoveryQuantity(message)
       // R34: the restaurants behind the options, so the reply can name them (plain catalogue names only).
       const seen=new Map<string,{name:string,rating:number,cuisine:string}>()
       let filters:{cuisine?:string,min_rating?:number}={}
+      // R35 layer 3: with a writer configured, phrase the reply from the shown options' facts. The template is the
+      // fallback; the limits line and any allergen-tag notice are always appended by code.
+      const written=async (template:string,meal?:string,note?:string)=>{
+        const writer=model?.writer
+        const options=state.choices.slice(0,5).map(c=>{
+          const r=seen.get(c.restaurant)
+          // A restaurant whose name is not plain text is left unnamed (its id is never given to the writer).
+          return {name:plainName(c.name,''),restaurant:r&&r.name!==c.restaurant?r.name:'',price:c.price,
+            rating:r&&Number.isFinite(r.rating)?r.rating:null,spice:c.spice,eta:c.eta}
+        }).filter(o=>o.name)
+        if (!writer||!options.length) return say(template)
+        const facts:WriterInput={message:message.slice(0,500),...(meal?{meal}:{}),cap:l.cap??null,options}
+        let text:string
+        try {text=await writer.write(facts,AbortSignal.any([signal,AbortSignal.timeout(6000)]))}
+        catch {
+          signal.throwIfAborted()
+          return say(template)
+        }
+        const ok=checkedWriting(text,facts)
+        if (!ok) return say(template)
+        // Code, not the writer, states what was searched and which limits the options meet.
+        const n=state.choices.length
+        const diet=l.diets.has('jain')||cart.restrictions.saved.diet==='jain'?'Jain ':l.diets.has('veg')||cart.restrictions.saved.diet==='veg'?'vegetarian ':
+          l.diets.has('eggetarian')||cart.restrictions.saved.diet==='eggetarian'?'eggetarian ':''
+        return say(ok+' '+(note?note+' ':'')+'Showing '+(n===1?'1 '+diet+'option':n+' '+diet+'options')+(l.cap!==undefined?' up to '+rupees(l.cap):'')+
+          (l.etaMinutes!==undefined?' that arrive within '+l.etaMinutes+' min':'')+'.'+tagLimit)
+      }
       if (p.tool==='search_restaurants') {
         const args={...p.args}
         // R34: a meal-time suggestion for a vegetarian, Jain or eggetarian diet asks only for vegetarian dishes.
-        if (suggesting&&local!==undefined&&args.cuisine!==undefined&&(cart.restrictions.saved.diet!=='nonveg'||l.diets.size)) args.veg_only=true
+        if (timed&&(cart.restrictions.saved.diet!=='nonveg'||l.diets.size)) args.veg_only=true
         filters={cuisine:args.cuisine,min_rating:args.min_rating}
+        queryWords=typeof args.query==='string'?args.query.toLowerCase().split(/[^a-z0-9]+/).filter(w=>w.length>2):[]
         if (l.cap!==undefined) args.max_price=Math.min(args.max_price??Infinity,l.cap)
         if (l.etaMinutes!==undefined) args.max_eta_minutes=Math.min(args.max_eta_minutes??Infinity,l.etaMinutes)
         const show=(data:SearchRestaurantsOutput)=>{
@@ -795,7 +981,6 @@ export async function turn(state:Conversation,input:string,opts:Options) {
         }
         show(await read<SearchRestaurantsOutput>(p.tool,args))
         // R34: a time-of-day cuisine is only a starting point; if nothing fits, fall back to every cuisine.
-        const timed=suggesting&&local!==undefined&&args.cuisine!==undefined
         let fellBack=false
         if (timed&&!state.choices.length) {
           const all={...args}
@@ -804,17 +989,36 @@ export async function turn(state:Conversation,input:string,opts:Options) {
           filters={}
           fellBack=true
         }
+        // R35: an open AI suggestion ("something light") that matched nothing is retried once with only the hard
+        // limits (price, time, diet and allergen tags are kept by the server and by allowed()).
+        let widened=false
+        if (suggesting&&!timed&&!state.choices.length&&(args.query!==undefined||args.cuisine!==undefined||args.min_spice!==undefined)) {
+          const open={...args}
+          delete open.query
+          delete open.cuisine
+          delete open.min_spice
+          show(await read<SearchRestaurantsOutput>(p.tool,open))
+          filters={}
+          widened=state.choices.length>0
+        }
+        if (widened) {
+          action=p.tool
+          return await written('I couldn’t find exactly that, so here are other options'+(l.cap!==undefined?' up to '+rupees(l.cap):'')+
+            ' that fit your limits.'+tagLimit+' Would you like one of these, or should I look for a particular dish?',undefined,'I couldn’t find an exact match, so these are other options.')
+        }
         if (timed&&fellBack&&state.choices.length) {
           action=p.tool
           const t=mealFor(now(),wording)
-          return say('I looked for '+t.cuisine+' dishes for '+t.meal+' but none fit your limits right now, so here are other options'+
-            (l.cap!==undefined?' up to '+rupees(l.cap):'')+'. Tap Add, or tell me a dish or cuisine you’d prefer.'+tagLimit)
+          return await written('I looked for '+t.cuisine+' dishes for '+t.meal+' but none fit your limits right now, so here are other options'+
+            (l.cap!==undefined?' up to '+rupees(l.cap):'')+'.'+tagLimit+' Would you like one of these, or is there a dish or cuisine you’d prefer?',t.meal,
+            'Nothing from '+t.cuisine+' for '+t.meal+' fit your limits, so these are other options.')
         }
         if (timed&&state.choices.length&&filters.cuisine) {
           action=p.tool
           const t=mealFor(now(),wording)
-          return say((t.named?'For '+t.meal+', ':'It’s time for '+t.meal+' (India time), so ')+'I started with '+t.cuisine+' dishes'+(l.cap!==undefined?' up to '+rupees(l.cap):'')+
-            '. Tap Add, or tell me a dish or cuisine you’d prefer.'+tagLimit)
+          return await written((t.named?'For '+t.meal+', ':'It’s time for '+t.meal+' (India time), so ')+'I started with '+t.cuisine+' dishes'+(l.cap!==undefined?' up to '+rupees(l.cap):'')+
+            '.'+tagLimit+' Would you like one of these, or is there a dish or cuisine you’d prefer?',t.meal,
+            'I started with '+t.cuisine+' for '+t.meal+(t.named?'':' (India time)')+'.')
         }
         // R29: if only soft preferences (spice, rating, cuisine) emptied the results, search once more without them
         // and say so. Hard limits (price cap, delivery time, diet, allergens, query words) are never relaxed, and
@@ -854,7 +1058,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
             action=p.tool
             return say(missing+(desserts?' Here are desserts':' These are different dishes')+
               ' that still meet your price, time and diet limits. Tap Add on one, or ask for something else.'+
-              (resolvedQuery?' No new dietary restriction was applied or saved by this reply.':'')+tagLimit)
+              (forced?' No new dietary restriction was applied or saved by this reply.':'')+tagLimit)
           }
           action=p.tool
           return say(missing+' Nothing else fits your current limits'+(l.cap!==undefined?' (up to '+rupees(l.cap)+')':'')+
@@ -863,9 +1067,10 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       } else choices((await menu(p.restaurant_id)).map(d=>({d,r:p.restaurant_id})))
       action=p.tool
       if (!state.choices.length) return say('No matching dishes found'+(l.cap!==undefined?' up to '+rupees(l.cap):'')+'. Try a different dish'+(l.cap!==undefined?' or a higher budget':'')+'.')
-      if (resolvedQuery) return say('Here is what matches '+asked(resolvedQuery)+'. No new dietary restriction was applied or saved by this reply.'+tagLimit+' Which dish would you like?')
+      if (forced) return say('Here is what matches '+asked(forced)+'. No new dietary restriction was applied or saved by this reply.'+tagLimit+' Which dish would you like?')
       if (cheapFirst) return say('Here are the lowest-priced options'+(l.cap!==undefined?' within your '+rupees(l.cap)+' limit':'')+', cheapest first (from '+rupees(state.choices[0].price)+').'+tagLimit+' Which one would you like?')
       if (mildFirst) return say('Here are the mildest options I found, lowest menu spice level first ('+state.choices.map(c=>c.spice).join(', ')+' out of 5).'+tagLimit+' Which one would you like?')
+      if (spicyFirst) return say('Here are the spiciest options I found, highest menu spice level first ('+state.choices.map(c=>c.spice).join(', ')+' out of 5).'+tagLimit+' Which one would you like?')
       if (suggesting && state.tastes.spice) return say('I put '+(state.tastes.spice==='mild'?'milder':'spicier')+' options first using the menu’s spice levels.'+tagLimit+' Which dish would you like?')
       // R33: say what was found and which limits it meets, from controller state (no model or restaurant prose).
       const diet=l.diets.has('jain')?'Jain ':l.diets.has('veg')||cart.restrictions.saved.diet==='veg'?'vegetarian ':
@@ -877,9 +1082,12 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       const kind=filters.cuisine?plainName(filters.cuisine,'')+' ':''
       const where=named?' from '+from.length+' '+kind+'restaurant'+(from.length===1?'':'s')+(filters.min_rating!==undefined?' rated '+filters.min_rating+'+':'')+': '+
         from.slice(0,4).map(r=>r.name+' ('+r.rating.toFixed(1)+'★'+(kind?'':', '+r.cuisine)+')').join(', ')+(from.length>4?' and '+(from.length-4)+' more':''):''
-      return say('Here '+(n===1?'is 1 '+diet+'option':'are '+n+' '+diet+'options')+(l.cap!==undefined?' up to '+rupees(l.cap):'')+
+      // R35: the search also matches restaurant names, so say when no shown dish is itself what was asked for.
+      const nameless=p.tool==='search_restaurants'&&queryWords.length>0&&!state.choices.some(c=>nameHas(c.name))&&typeof p.args.query==='string'
+      const unnamed=nameless?'No dish called '+asked(p.tool==='search_restaurants'?p.args.query:'')+' is on an open menu near you; these come from restaurants whose name matches.':''
+      return await written((unnamed?unnamed+' ':'')+'Here '+(n===1?'is 1 '+diet+'option':'are '+n+' '+diet+'options')+(l.cap!==undefined?' up to '+rupees(l.cap):'')+
         (l.etaMinutes!==undefined?' that arrive within '+l.etaMinutes+' min':'')+where+'.'+tagLimit+
-        ' Which one would you like? Tap Add, or tell me more about what you feel like.')
+        ' Which one would you like? Tap Add, or tell me more about what you feel like.',undefined,unnamed||undefined)
     }
     const rows=cart.items.map(i=>({id:i.dish_id,name:i.name}))
     if (p.tool==='swap_milder') {
@@ -1012,6 +1220,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
         return line?.quantity===i.quantity && line.price===i.unit_price
       })
   } catch (e) {
+    failed=true
     modelTurn=false
     state.pending=undefined
     if (e instanceof AllergyChanged) {
@@ -1029,8 +1238,9 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       try {
         const updated=await current()
         if (verifyEdit) say(verifyEdit(updated.cart,updated.raw.restaurant_id)?describeEdit?.(updated.cart)??'Check the updated cart.':uncertain)
-      } catch { state.pending=undefined;emit({type:'cart',cart:null});say('Cart unavailable. Refresh before continuing.') }
+      } catch { failed=true;state.pending=undefined;emit({type:'cart',cart:null});say('Cart unavailable. Refresh before continuing.') }
     }
+    state.next=syncTurn||signal.aborted?[]:suggestNext(state,latestCart,{model:!!model,checkout:tools.checkout,failed,mildShown:mildFirst,ai:aiNext})
     // Never turn a local clarification, refusal, approval or failed read into a later disclosure.
     if (modelTurn && !signal.aborted && saved && !pausesForAllergy(saved,state.limits))
       state.history=[...state.history.slice(-9),{message:resumed??message,action}]

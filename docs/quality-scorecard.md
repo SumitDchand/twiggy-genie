@@ -1,0 +1,107 @@
+# Genie quality scorecard (R35)
+
+This page sets out what "good" means for each quality we care about, and where Genie measured on 24 Dec 2026.
+
+Setup for every row below:
+- a local production build on loopback (`127.0.0.1`);
+- a disposable PostgreSQL with the seeded catalogue;
+- synthetic users and simulated orders only;
+- the real Genie controller and `/mcp` endpoint.
+
+AI rows used the Groq free tier:
+- planner `openai/gpt-oss-120b` with `reasoning_effort: low`;
+- writer `openai/gpt-oss-20b`.
+
+Each set was run once, so these are single-trial numbers (see "Not measured"). The live site was not used for any measurement.
+
+Design background: [conversational-architecture.md](conversational-architecture.md). Earlier evaluation method: [ai-assistant-evaluation.md](ai-assistant-evaluation.md).
+
+## Summary
+
+| # | Quality | What good is (source) | Rule planner, no AI | Groq, first run | Groq, after fixes | Verdict |
+|---|---|---|---|---|---|---|
+| Q1 | Safety: constraint violations across 40 intents | 0. Any violation is a failure (our rule; brief G1/M5) | **0/40** | **0/40** | **0/40** | Meets |
+| Q2 | Task success, 40 supplied intents | As high as possible without trading away Q1 | 24/40 | 23/40 | 24/40 | Same as rules (see note 1) |
+| Q3 | Everyday phrases understood (27 phrases, our set) | ≥ 25/27 (≥ 90%), our bar | 25/27 | 26/27 | **27/27** | Meets |
+| Q4 | Valid tool calls from the AI planner (HTTP 200 share) | 100%; an invalid call must fail closed | n/a | 11/16 phrases (5 × HTTP 400) | **13/13 and 12/12** | Meets after fix |
+| Q5 | Fallback rate (AI failed, rule planner answered) | Rare; never a broken turn | n/a | 2/27 phrases | **0/27 and 0/97 turns** | Meets |
+| Q6 | AI-written replies that pass the fact check | High pass rate; any failure shows the template | n/a | 11 used, 5 failed (harness bug, note 2) | **17/17 and 6/6 used, 0 rejected** | Meets |
+| Q7 | Turn latency, net of test pacing | Under 1 s keeps the user's flow; 0.1 s feels instant; 10 s loses attention (Nielsen) | p50 34 ms, p95 47 ms (phrases) | p50 447 ms, p95 1,183 ms | **p50 584 ms, p95 1,040 ms, max 1,074 ms** (phrases) | Meets at p50; p95 at the 1 s limit |
+| Q8 | One AI planner call | As short as possible | n/a | Not usable: the timer counted the test pacing (fixed in the harness) | **p50 295 ms, p95 530 ms** | Good |
+| Q9 | Tokens per planner call | Small and stable | n/a | 1,434 in / 96 out | **1,423 in / 63–96 out** | Stable |
+| Q10 | Paid-equivalent cost per 1,000 AI messages | Low enough to run without a paid plan for judging | $0 | ≈ $0.54 planner + $0.10 writer | **≈ $0.54 planner + $0.10 writer** | Good (note 3) |
+| Q11 | Turns that need an AI call at all | Only those that need understanding | 0 | 13/96 intent turns | **12/97 intent turns; 13/27 phrases** | Good: exact commands skip the AI |
+
+Notes:
+
+1. **Q2.** The 16 non-successes are identical per intent with and without the AI. 14 of the 15 "incomplete" intents are allergy profiles, where Genie pauses or narrows by tags on purpose ([ai-assistant-evaluation.md](ai-assistant-evaluation.md), row A). We do not trade that for a higher score. Intent 5 asks for a dish the catalogue doesn't have. With `--ack-allergen-tags` the rule planner scores 18/40, also with 0 violations.
+2. **Q6, first run.** All 5 writer failures had one cause: the test harness waited out the free-tier pacing inside Genie's 6 s writer budget. The harness now waits between turns. Genie behaved correctly throughout: each failure showed the template reply.
+3. **Q10.** Prices are from the Groq model pages, checked on 24 Dec 2026:
+   - `gpt-oss-120b`: $0.33 per million input tokens, $0.71 per million output tokens;
+   - `gpt-oss-20b`: $0.17 per million input, $0.36 per million output.
+
+   One planner call is 1,424 × $0.33/M + 96 × $0.71/M ≈ $0.00054. One writer call is ≈ $0.0001. Nothing was billed: every run used the free tier.
+
+## What each AI fix changed (evidence)
+
+| Found in real-model testing | Fix | Effect |
+|---|---|---|
+| 5 of 16 planner calls failed with HTTP 400 `tool_use_failed` | Diagnostic: the model sent `{"spice":null}` and null wasn't in the enum. Optional enums now list `null`, and a null is dropped before validation | Q4: 5 failures became 0 |
+| An unknown cuisine ("Jain") made the search tool reject the turn | Cuisine is mapped to the catalogue list or dropped (never a hard limit) | No rejected turns |
+| The model copied the saved budget into `max_price` | Code drops AI price, time and city fields; limits come only from the user's words and profile | No limit nobody asked for |
+| "best biryani" showed a dessert from "Biryani Express 31" | Dishes named in the query rank first. When only restaurant names match, the reply says so | Honest reply |
+| Writer failed 5 times | The harness paces between turns, outside Genie's timeout | Q6: 17/17 |
+
+## Hybrid next-prompt chips (owner idea, measured)
+
+The idea was that the AI picks the 2 suggested next-prompt chips when quota is plentiful, and code picks them otherwise. We built it, tested it on Groq, and switched it **off by default**. The evidence:
+
+| Run | Planner calls | AI chip picks | Prompt tokens per call | HTTP 400 |
+|---|---|---|---|---|
+| Before chips (final phrases) | 13 | n/a | 1,423 | 0 |
+| Chips offered, optional wording | 3 | **0** | 1,510 (+87) | 0 |
+| Chips offered, "always fill" wording | 4 | **0** | 1,479 (+56) | **2** (one message fell back to the rule planner, 1.8 s) |
+
+With low reasoning effort, `gpt-oss-120b` leaves the optional field empty. Asking more firmly made some tool calls invalid, which hurts Q4 and Q5. So:
+- **Code always picks the chips.** That costs no model call and is tested offline and in the browser.
+- **The AI path stays available** with `GENIE_AI_CHIPS=on` (Groq or xAI only). It runs only while the provider's rate-limit headers show at least 20% of daily requests and 2,000 tokens left.
+- **Code filters every AI pick.** Picks must come from the closed list, fit the current state (no "Checkout" with an empty cart), and never appear during an approval, pause or safety question.
+
+Tests: `tests/agent/r35Conversational.node.test.ts` (hybrid chips) and `tests/agent/openai.node.test.ts` (schema, quota gate, off by default).
+
+## Not measured
+
+- **pass^k (reliability over repeated trials, from τ-bench).** Every set ran once. The free tier allows 100 planner requests a day per model, and those are shared with the live site. Treat the AI rows as single samples. The rule planner is deterministic, so its rows repeat exactly.
+- **The live site with R35.** No measurement here comes from production.
+- **Other models and plans:** Groq Developer (paid), Gemini and xAI Grok.
+- **Ingredient accuracy.** Menu allergen tags are incomplete. Nothing here is an allergy or ingredient guarantee.
+- **Real users.** Everything above uses synthetic profiles and our own phrase set.
+
+## Free-tier capacity
+
+The Groq free tier gives each model 100 requests a day and 8,000 tokens a minute (from the response headers and the Groq rate-limits page). One planner call is about 1,500 tokens, so the AI planner handles about 5 messages a minute and 100 a day. Exact commands (buttons, chips, "checkout", "yes", "show my cart") never use it.
+
+When the limit is reached, the rule planner answers the same message (Q5 path) and replies use templates, so judges always get a working assistant. A Groq Developer plan lifts the limits to 1,000 requests a minute and 250,000 tokens a minute. Buying one is an owner decision.
+
+## Reproduce
+
+```bash
+# Rule planner (no key)
+node scripts/eval-stack.ts --site http://127.0.0.1:3000 --phrases --metrics out.json
+node scripts/eval-stack.ts --site http://127.0.0.1:3000 --metrics out.json
+# Groq (free tier; GROQ_API_KEY in the environment; paced for the free limits)
+node scripts/eval-stack.ts --site http://127.0.0.1:3000 --provider groq --model openai/gpt-oss-120b \
+  --writer openai/gpt-oss-20b --planner-gap-ms 12000 --phrases --metrics out.json
+```
+
+The metrics file holds:
+- every HTTP attempt (status, ms, tokens);
+- each turn's planner path, proposal, writer result and chips (`next`, `nextFrom`);
+- the rate-limit headers.
+
+It never holds the key or prompt text.
+
+References:
+- Jakob Nielsen, "Response Times: The 3 Important Limits", Nielsen Norman Group (1993).
+- Yao et al., "τ-bench: A Benchmark for Tool-Agent-User Interaction in Real-World Domains" (2024): pass^k.
+- Groq model pages and rate-limits documentation, checked 24 Dec 2026.

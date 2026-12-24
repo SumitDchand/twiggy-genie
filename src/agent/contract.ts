@@ -23,7 +23,12 @@ export type Event =
   | {type:'preview',summary:Summary,again:boolean}
   | {type:'text',text:string}
   | {type:'order',order_id:string} // R31: a placed order; the page opens its live tracking feed
-  | {type:'done',cursor:string,model:boolean,checkout:boolean,useHistory:boolean}
+  // R35: next?: 0–2 suggested next prompts (tap to send), chosen by code from NEXT_PROMPTS. Never a consent word.
+  | {type:'done',cursor:string,model:boolean,checkout:boolean,useHistory:boolean,next?:string[]}
+
+/** R35: the closed list of suggested next prompts. Each is a command the controller handles without guessing. */
+export const NEXT_PROMPTS=['Add the first one','Something mild','Surprise me','Checkout','Show my cart','Where is my order?','1','2'] as const
+export type NextPrompt=typeof NEXT_PROMPTS[number]
 
 // The model proposes one next action. Only the controller can authorize a placement or cancellation.
 export type Proposal =
@@ -35,15 +40,42 @@ export type Proposal =
   | {tool:'swap_milder',dish_id?:string}
   | {tool:'preview_order',max_total?:number}
   | {tool:'track_order'|'request_cancel',order_id?:string}
+  // R35 (layer 1, conversational models only): talk without acting, open-ended suggestions, order history.
+  | {tool:'reply',intent:'greeting'|'thanks'|'help'|'out_of_scope'|'chat',text?:string}
+  | {tool:'suggest',cuisine?:string,query?:string,spice?:'mild'|'spicy'}
+  | {tool:'last_order'}
+  | {tool:'usual',restaurant?:string}
 
 export type ModelInput = {
   message:string
   history:{message:string,action:string}[]
-  cart:{id:string,quantity:number,price:number}[]
-  choices:{id:string,restaurant:string,price:number,spice:number}[]
+  // R35: names are plain catalogue names (never descriptions), so "swap the dosa" can be resolved by the model.
+  cart:{id:string,name?:string,quantity:number,price:number}[]
+  choices:{id:string,name?:string,restaurant:string,price:number,spice:number}[]
+  // R35: budget, this chat's limits and the India-time meal. Never diet, allergens, address or account data: diet and
+  // allergy rules are applied by code, and a diet (for example Jain) can reveal religion (data minimisation, R16).
+  profile?:{budget:number,cap:number|null,etaMinutes:number|null,meal:string}
+}
+/** R35 layer 3: writes the reply for search and suggestion results from facts only. Code checks the text. */
+export type WriterInput = {
+  message:string, meal?:string, cap:number|null,
+  options:{name:string,restaurant:string,price:number,rating:number|null,spice:number,eta:number|null}[],
+}
+export interface GenieWriter {
+  write(input:WriterInput,signal:AbortSignal):Promise<string>
 }
 export interface GenieModel {
-  decide(input:ModelInput,signal:AbortSignal):Promise<Proposal>
+  /** next (R35 hybrid chips, AI planners only): up to 2 picks from NEXT_PROMPTS. Code keeps only picks that fit the
+   *  state the turn leaves behind, and uses its own picks otherwise. */
+  decide(input:ModelInput,signal:AbortSignal):Promise<Proposal&{next?:NextPrompt[]}>
+  /** R35: an AI planner that can reply and suggest; it sees ordinary messages before the rule routes do. */
+  conversational?:boolean
+  /** R35: used when decide() fails (timeout, rate limit, provider error), for the same message. */
+  fallback?:GenieModel
+  /** R35 layer 3 (optional). */
+  writer?:GenieWriter
+  /** R35 hybrid chips (opt-in, GENIE_AI_CHIPS=on; Groq and xAI only): offer the next field while quota is plentiful. */
+  aiChips?:boolean
 }
 export interface Tools {
   checkout:boolean

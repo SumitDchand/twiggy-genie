@@ -33,8 +33,9 @@ test('single REST request projects allowed fields and exposes neither approval t
     assert.doesNotMatch(String(init?.body),/fixture-only|hidden-profile|place_order|cancel_order|confirmation_id/)
     return reply(part('search_restaurants',{query:'rice',max_price:300}))
   })
-  const extra={...input,profile:'hidden-profile',history:Array(7).fill({message:'rice',action:'review'}),
-    choices:[{id:'D0001',restaurant:'R001',price:300,spice:1,name:'hidden-profile'}]}
+  // R35: plain catalogue names are sent; a name with markup and any field outside the contract are not.
+  const extra={...input,address:'hidden-profile',history:Array(7).fill({message:'rice',action:'review'}),
+    choices:[{id:'D0001',restaurant:'R001',price:300,spice:1,name:'<b>hidden-profile</b>'}]} as ModelInput
   assert.deepEqual(await model.decide(extra,signal),{tool:'search_restaurants',args:{query:'rice',max_price:300}})
   assert.equal(calls,1)
 })
@@ -111,7 +112,8 @@ test('mocked proposal can preview but only a fresh user yes takes the controller
   let requests=0
   const model=mock(async()=>{requests++;return reply(part('preview_order'))})
   const options={tools:f.tools,model,signal,now:()=>f.stats.time,profileVersion:1,emit:()=>{}}
-  await turn(f.state,'checkout',options)
+  // R35: an exact "checkout" is a fast path for AI planners, so free wording exercises the planner here.
+  await turn(f.state,'review my order',options)
   assert.equal(f.stats.placed,0)
   await turn(f.state,'yes',options)
   assert.equal(requests,1)

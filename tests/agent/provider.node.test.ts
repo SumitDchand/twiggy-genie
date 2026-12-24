@@ -70,8 +70,10 @@ test('construction sends nothing and decide projects the precise bounded context
   assert.equal(calls.length,0)
   const history=Array.from({length:6},(_,n)=>({message:'fixture '+n,action:'review',internal:'omit-me'}))
   const synthetic={message:'no peanuts',history,account:'omit-me',address:'omit-me',bearer:'omit-me',
-    cart:[{id:'D0001',quantity:2,price:100,name:'omit-me'}],
-    choices:[{id:'D0002',restaurant:'R001',price:200,spice:2,name:'omit-me',description:'omit-me'}]}
+    // R35: plain catalogue names and the limits profile are sent; markup names, descriptions and extras are not.
+    cart:[{id:'D0001',quantity:2,price:100,name:'Masala Dosa'}],
+    choices:[{id:'D0002',restaurant:'R001',price:200,spice:2,name:'<b>omit-me</b>',description:'omit-me'}],
+    profile:{budget:500,cap:299,etaMinutes:null,meal:'dinner'}}
   assert.deepEqual(await model.decide(synthetic,signal),{tool:'get_menu',restaurant_id:'R001'})
   assert.equal(calls.length,1)
   const [{url,init}]=calls
@@ -91,11 +93,12 @@ test('construction sends nothing and decide projects the precise bounded context
   assert.equal(body.contents[0].role,'user')
   assert.deepEqual(JSON.parse(body.contents[0].parts[0].text),{
     message:'no peanuts',history:history.slice(-4).map(({message,action})=>({message,action})),
-    cart:[{id:'D0001',quantity:2,price:100}],choices:[{id:'D0002',restaurant:'R001',price:200,spice:2}],
+    cart:[{id:'D0001',name:'Masala Dosa',quantity:2,price:100}],choices:[{id:'D0002',restaurant:'R001',price:200,spice:2}],
+    profile:{budget:500,cap:299,eta_minutes:null,meal:'dinner'},
   })
   assert.deepEqual(body.tools[0].functionDeclarations.map((d:{name:string})=>d.name),[
     'clarify','search_restaurants','get_menu','view_cart','add_to_cart','swap_milder',
-    'preview_order','track_order','request_cancel',
+    'preview_order','track_order','request_cancel','reply','suggest','last_order','usual',
   ])
   assert.deepEqual(body.toolConfig,{functionCallingConfig:{mode:'ANY'}})
   assert.deepEqual(body.generationConfig,{candidateCount:1,maxOutputTokens:512})
@@ -130,7 +133,7 @@ test('local dietary preferences stay out of model context and checkout remains g
   const options={tools:f.tools,model,signal,now:()=>now,profileVersion:1,emit:()=>{}}
   await turn(f.state,'I am vegetarian',options)
   assert.equal(contexts.length,0)
-  await turn(f.state,'checkout',options)
+  await turn(f.state,'review my order',options) // R35: free wording (exact "checkout" is a fast path)
   await turn(f.state,'yes',options)
   assert.equal(contexts.length,1)
   assert.equal(f.state.useHistory,false)
@@ -253,15 +256,20 @@ test('known allergy pauses communication and clears model history',async()=>{
 
 test('P1 a recoverable food question never enters later provider history, normal model turns still do',async()=>{
   const {f,sent,send}=conversation()
-  await send('I want kottu') // R31c: searched directly, locally, without the model
+  // R35: with an AI planner, an unfamiliar dish-like request with no dietary cue is the planner's to interpret
+  // (R31c searched it locally). It is sent as the current message only; no hold or restriction is created.
+  await send('I want kottu')
   assert.equal(f.state.limits.hold,false)
-  assert.deepEqual(f.argsFor('search_restaurants'),[{query:'kottu'}])
+  assert.equal(sent.length,1)
+  assert.equal(sent[0].message,'I want kottu')
+  // A new chat starts provider history again.
+  await send('start new chat')
   await send('show menu')
-  await send('view cart')
-  assert.equal(sent.length,2)
-  assert.deepEqual(sent[0].history,[])
-  assert.deepEqual(sent[1].history.map(h=>h.message),['show menu'])
-  assert.doesNotMatch(JSON.stringify(sent),/kottu|food only/)
+  await send('what is in the basket')
+  assert.equal(sent.length,3)
+  assert.deepEqual(sent[1].history,[])
+  assert.deepEqual(sent[2].history.map(h=>h.message),['show menu'])
+  assert.doesNotMatch(JSON.stringify(sent.slice(1)),/kottu|food only/)
 })
 
 test('P1 amount clarification, failed cart read and unsupported saved restriction cannot seed later context',async()=>{
@@ -279,9 +287,9 @@ test('P1 amount clarification, failed cart read and unsupported saved restrictio
   await send('find curry')
   await send('track it')
   f.tools.call=original
-  await send('view cart')
+  await send('what is in the basket')
   assert.equal(sent.length,1)
-  assert.equal(sent[0].message,'view cart')
+  assert.equal(sent[0].message,'what is in the basket')
   assert.deepEqual(sent[0].history,[])
 })
 
@@ -293,7 +301,7 @@ test('P2 model context is scoped to a profile revision, explicit exclusions surv
   assert.ok(f.state.history.length)
   f.stats.profile++
   await send('')
-  await send('view cart')
+  await send('what is in the basket')
   assert.equal(sent.length,2)
   assert.deepEqual(sent.at(-1)?.history,[])
   assert.ok(f.state.limits.diets.has('veg'))

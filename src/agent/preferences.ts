@@ -8,6 +8,14 @@ const clean=(s:string)=>s.normalize('NFKC').toLowerCase().replaceAll('’',"'").
 export type Tastes={like?:string,also?:string[],dislikes:Set<string>,spice?:'mild'|'spicy'}
 export const tastes=():Tastes=>({dislikes:new Set()})
 
+const TASTY='(?:nice|good|tasty|yummy|great|delicious)'
+const HUNGRY=new RegExp('^(?:(?:hi|hey|hello),? )?(?:'+
+  "(?:i'm|i am|im) (?:so |really |very )?(?:hungry|starving|famished)(?:,? (?:let's|lets) order something "+TASTY+')?'+
+  '|starving|feed me|surprise me|cheer me up(?: with (?:some )?food)?'+
+  '|(?:mujhe )?(?:bahut )?(?:bhook|bhukh|bhuk) lagi (?:hai|h)|(?:kuch|something) (?:accha|acha|achha|tasty|badhiya) (?:khilao|khila do)'+
+  "|(?:i want |give me |get me |order |let's order |lets order )?something "+TASTY+'(?: to eat)?(?: for (?:breakfast|lunch|dinner))?'+
+  ')$')
+
 export function preferenceTurn(text:string) {
   const s=clean(text)
   const command=s.replace(/^please,? /,'').replace(/,? please$/,'').replace(/(?<=[a-z'])[?.!]+$/,'')
@@ -18,6 +26,9 @@ export function preferenceTurn(text:string) {
   if (s==='reset tastes') return {kind:'resetTastes'} as const
   // R34: broader suggestion phrasing (time-of-day suggestions) and restaurant-scoped usual ("my usual from Meghana's").
   if (/^(?:what (?:do|would) you (?:recommend|suggest)|recommend (?:me )?something(?: to eat)?|suggest something(?: to eat)?|any (?:suggestions|recommendations)|what should i (?:order|eat|have)(?: now| today| tonight| for (?:breakfast|lunch|dinner))?|i don't know what to (?:eat|order)|what(?:'s| is) good (?:today|now|tonight))$/.test(command)) return {kind:'suggest'} as const
+  // R35: plain hunger and "surprise me" phrasing suggests food instead of asking for a dish. Whole-message matches
+  // only, with no free text, so a message that also states a restriction never takes this route.
+  if (HUNGRY.test(command)) return {kind:'suggest'} as const
   const usual=/^(?:what do i (?:usually order|usually get|order most(?: often)?)|(?:what(?:'s| is) )?(?:my|the) usual|(?:show me |order |get me |get )?(?:my|the) usual)(?: (?:from|at) ([a-z0-9][a-z0-9' ]{0,40}?))?\??$/.exec(command)
   if (usual) return {kind:'usual',restaurant:usual[1]?.trim()} as const
   if (/^(?:i am|i'm|im) not (?:a )?(?:vegetarian|veg|jain|eggetarian)$/.test(s)) return {kind:'negated'} as const

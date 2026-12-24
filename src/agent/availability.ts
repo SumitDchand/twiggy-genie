@@ -1,7 +1,7 @@
 // Client-side presentation. A sync must finish with a cursor and a cart before
 // the composer can be used. A failed turn never triggers an automatic retry.
 import {ALLERGENS,BRIEF_TOOL_NAMES,DIETS,VEG_TYPES} from '../domain/types.ts'
-import type {Event} from './contract.ts'
+import {NEXT_PROMPTS,type Event} from './contract.ts'
 
 type Done=Extract<Event,{type:'done'}>
 export type Update=Exclude<Event,Done>
@@ -78,7 +78,9 @@ function validFrame(e:unknown):e is Event {
         validLines(p.items,p.total)&&text(p.address)&&amount(p.eta)&&text(p.expires)&&Number.isFinite(Date.parse(p.expires))&&
         tags(['ABOVE_2000','OVER_BUDGET'],p.reasons)
     }
-    case 'done': return text(e.cursor)&&typeof e.model==='boolean'&&typeof e.checkout==='boolean'&&typeof e.useHistory==='boolean'
+    case 'done': return text(e.cursor)&&typeof e.model==='boolean'&&typeof e.checkout==='boolean'&&typeof e.useHistory==='boolean'&&
+      (e.next===undefined||(Array.isArray(e.next)&&e.next.length<=2&&new Set(e.next).size===e.next.length&&
+        e.next.every(p=>(NEXT_PROMPTS as readonly unknown[]).includes(p))))
     default: return false
   }
 }

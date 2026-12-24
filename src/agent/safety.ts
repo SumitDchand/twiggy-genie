@@ -80,6 +80,8 @@ const lexicon:[RegExp,string][]=[
   [/\bmake it do\b/g,'make it two'],[/\bmake it teen\b/g,'make it three'],[/\bmake it char\b/g,'make it four'],[/\bmake it paanch\b/g,'make it five'],
   [/^(?:menu|kya kya hai|kya milega)(?: dikhao| batao)?\??$/,'show me the menu'],
   [/\b(?:sasta|sasti|saste)\b/g,'cheap'],
+  // R35: "low price/cost/budget" is about money, not diet ("low" alone stays a dietary cue: low sugar, low sodium).
+  [/\blow[- ](?:price[ds]?|cost|budget)\b/g,'cheap'],
   [/\bkuch\b/g,'something'],
   // R34: Hinglish negation becomes the English avoidance the parser already handles ("pyaaz nahi chahiye" → "no pyaaz",
   // "bina pyaaz" → "without pyaaz"), so it holds or records an allergen exactly as "no onion" would. Never the reverse.
