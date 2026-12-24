@@ -378,3 +378,18 @@ test("K-09 a challenge from one of the user's previews cannot authorise a differ
   assert.equal(code(await co.placeOrder(NONVEG, { confirmation_id: pB.value.confirmation_id, challenge_id: chA })), "CHALLENGE_INVALID");
   assert.equal(repo.counts().orders, 0);
 });
+
+test("R37 closes_soon: present only within an hour of the listed closing time (India time), and never a block", async () => {
+  const { repo, clock, co, fill } = world();
+  await fill(NONVEG, [["D0001", 1]]); // R001 Chaat Hub 1, open_hours 10:00-23:00
+  const usual = await co.previewOrder(NONVEG, {});
+  assert.ok(usual.ok);
+  assert.equal("closes_soon" in usual.value, false, "17:30 IST: no heads-up");
+  clock.ms = Date.UTC(2026, 11, 24, 16, 50); // 22:20 IST
+  const late = await co.previewOrder(NONVEG, {});
+  assert.ok(late.ok);
+  assert.deepEqual(late.value.closes_soon, { closes_at: "23:00", minutes_left: 40 });
+  const placed = await co.placeOrder(NONVEG, { confirmation_id: late.value.confirmation_id });
+  assert.ok(placed.ok, code(placed));
+  assert.equal(repo.counts().orders, 1, "informational only: the order still goes through");
+});

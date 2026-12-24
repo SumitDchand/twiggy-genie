@@ -7,6 +7,7 @@ import {announceAccountChange,noticeFor} from '../session.ts'
 import {accountAllergyNotice} from '../allergyNotice.ts'
 import {passwordStrength} from '../passwordStrength.ts'
 import styles from './account.module.css'
+import {ThemeToggle} from '../../ThemeToggle.tsx'
 
 type Snapshot = {
   profile:{city:string,address:string,diet:string,allergens:string[],budget:number,allergenAck?:boolean}
@@ -68,7 +69,7 @@ export default function Account() {
     finally {setBusy(false)}
   }
   return <main className={styles.page}>
-    <header><Link href="/">Twiggy Genie</Link><span>Delivery profile</span></header>
+    <header><Link href="/">Twiggy Genie</Link><div className={styles.end}><span>Delivery profile</span><ThemeToggle/></div></header>
     <section>
       <div className={styles.intro}>
         <h1>{mode==='signup'?'Make it yours.':mode==='login'?'Welcome back.':'Your table.'}</h1>

@@ -178,6 +178,9 @@ export interface PreviewOrderOutput {
   /** Placement will return RECONFIRMATION_REQUIRED first, for these reasons. */
   reconfirmation_reasons: ReconfirmReason[];
   active_restrictions: ActiveRestrictions;
+  /** R37: present only when the restaurant's open_hours end within 60 minutes (India time). Informational: is_open
+   *  still decides whether orders are taken. */
+  closes_soon?: { closes_at: string; minutes_left: number };
 }
 
 export interface PlaceOrderInput { confirmation_id: string; challenge_id?: string }

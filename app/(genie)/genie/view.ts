@@ -154,3 +154,10 @@ export async function request(o:Request):Promise<Availability|null> {
   if (o.signal.aborted || !o.current()) return null
   return late ? {kind:'interrupted', ready:null} : result
 }
+
+/** R37: the review card's plain closing note, `left` whole minutes after counting down. "only" at ten minutes or less. */
+export const URGENT_MINUTES = 10
+export function closingText(c:{restaurant:string,at:string}, left:number) {
+  if (left<=0) return c.restaurant+'’s listed closing time, '+c.at+', has passed'
+  return c.restaurant+' closes at '+c.at+' · '+(left<=URGENT_MINUTES?'only ':'')+left+(left===1?' minute':' minutes')+' left'
+}

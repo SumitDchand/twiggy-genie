@@ -291,13 +291,30 @@ test('dishes named in the query come before restaurant-name matches',async()=>{
   assert.equal(f.state.choices[0].name,'Rice')
 })
 
-test('when only restaurant names match the query, the reply says no dish of that name is on the menu',async()=>{
+test('R39: a word found only in a restaurant’s name is not a dish: “not on the menu”, then labelled alternatives',async()=>{
+  // The only restaurant is a dessert shop whose name contains the word, like Bengaluru's "Biryani Express 31".
   const f=conversational()
+  f.searchExtra.name='Biryani Express 31'
+  f.searchExtra.cuisine='Desserts'
   const out=await f.send('best biryani near me',{tool:'search_restaurants',args:{query:'biryani'}})
-  assert.match(text(out),/^No dish called “biryani” is on an open menu near you/)
+  assert.match(text(out),/^“biryani” isn’t on any open menu near you/)
+  assert.doesNotMatch(text(out),/is on the menu, but not within|No dish called/)
+  // Naming the restaurant still finds it (two of its name words, or its number).
+  for (const query of ['biryani express','biryani 31']) {
+    const g=conversational()
+    g.searchExtra.name='Biryani Express 31'
+    g.searchExtra.cuisine='Desserts'
+    await g.send('show me '+query,{tool:'search_restaurants',args:{query}})
+    assert.equal(g.state.choices.length,2,query)
+  }
+  // A dish whose own name has the word is always kept, whatever the restaurant is called.
+  const h=conversational()
+  h.searchExtra.name='Rice Bowl 9'
+  await h.send('rice please',{tool:'search_restaurants',args:{query:'rice'}})
+  assert.deepEqual(h.state.choices.map(c=>c.name),['Rice'])
 })
 
-test('next prompts: predicted by code from the turn’s outcome; none during approval or pauses',async()=>{
+test('next prompts: predicted by code from the turn’s outcome; Yes and No during approval; none during pauses',async()=>{
   const {NEXT_PROMPTS}=await import('../../src/agent/contract.ts')
   const f=conversational()
   await f.send('hello')
@@ -307,8 +324,9 @@ test('next prompts: predicted by code from the turn’s outcome; none during app
   await f.send('Add the first one')
   assert.deepEqual(f.state.next,['Checkout','Show my cart'])
   await f.send('Checkout')
-  assert.deepEqual(f.state.next,[],'never a suggested tap while a placement approval is pending')
-  await f.send('yes')
+  assert.deepEqual(f.state.next,['Yes','No'],'R37: the pending approval offers exactly Yes and No')
+  assert.equal(f.stats.placed,0,'showing the chips places nothing')
+  await f.send('Yes')
   assert.equal(f.stats.placed,1)
   assert.deepEqual(f.state.next,['Where is my order?','Surprise me'])
   // Every suggested prompt is an exact command: tapping one never needs the AI planner.
@@ -340,8 +358,10 @@ test('the page accepts only listed next prompts in the done frame',async()=>{
     chat:{diets:[],allergens:[],unverified:false,cap:null},blockedItems:[]}}
   const stream=(next:unknown)=>new Response([JSON.stringify({type:'cart',cart}),JSON.stringify({type:'done',cursor:'c',model:true,checkout:true,useHistory:false,next})].join('\n')+'\n')
   assert.equal((await readChat(stream(['Checkout','Show my cart']),()=>{})).kind,'ready')
+  assert.equal((await readChat(stream(['Add the first one','Show more','Something mild']),()=>{})).kind,'ready','R37: up to 3')
+  assert.equal((await readChat(stream(['Yes','No']),()=>{})).kind,'ready')
   assert.equal((await readChat(stream(undefined),()=>{})).kind,'ready')
-  for (const bad of [['yes'],['Checkout','Checkout'],['Checkout','Show my cart','Surprise me'],['place my order'],'Checkout'])
+  for (const bad of [['yes'],['Checkout','Checkout'],['Checkout','Show my cart','Surprise me','Something mild'],['place my order'],'Checkout'])
     assert.equal((await readChat(stream(bad),()=>{})).kind,'interrupted',JSON.stringify(bad))
 })
 
@@ -370,9 +390,10 @@ test('hybrid chips: the AI’s picks are used only where they fit the state; cod
   // Small talk with a cart: the AI may prefer "Show my cart" first.
   await f.send('ugh what a day',ai({tool:'reply',intent:'chat'},['Show my cart','Something mild']))
   assert.deepEqual(f.state.next,['Show my cart','Something mild'])
-  // Approval pending: no chip at all, whatever the AI picked.
+  // Approval pending: only code's Yes and No, whatever the AI picked.
   await f.send('review my order',ai({tool:'preview_order'},['Checkout']))
-  assert.deepEqual(f.state.next,[])
+  assert.deepEqual(f.state.next,['Yes','No'])
+  assert.equal(f.state.nextFrom,'code')
   assert.equal(f.stats.placed,0)
 })
 
@@ -382,4 +403,92 @@ test('hybrid chips: a pause or safety question shows no chip even with AI picks'
   await f.send('I have diabetes, show me food',{tool:'suggest',next:['Surprise me']} as unknown as Proposal)
   assert.deepEqual(f.state.next,[])
   assert.equal(f.inputs.length,0)
+})
+
+test('R37 Yes and No chips: No stops the approval; Yes sends the plain word, so the second challenge still applies',async()=>{
+  const f=conversational(1) // D0001 ₹1000 in the cart, budget 2000
+  await f.send('Checkout')
+  assert.deepEqual(f.state.next,['Yes','No'])
+  await f.send('No')
+  assert.equal(f.state.pending,undefined)
+  assert.equal(f.stats.placed,0)
+  assert.notDeepEqual(f.state.next,['Yes','No'],'no consent chip once nothing is pending')
+  // Above ₹2,000: the first Yes gets the server challenge, and the chips stay Yes and No for that second answer.
+  const g=conversational(3)
+  await g.send('Checkout')
+  await g.send('Yes')
+  assert.equal(g.stats.placed,0)
+  assert.deepEqual(g.state.next,['Yes','No'])
+  await g.send('Yes')
+  assert.equal(g.stats.placed,1)
+  // Yes and No never reach an AI planner's chip list.
+  const {actions}=await import('../../src/agent/gemini.server.ts')
+  const offered=(actions.suggest.properties.next as {items:{enum:string[]}}).items.enum
+  assert.ok(!offered.includes('Yes')&&!offered.includes('No'))
+})
+
+test('R37 closing soon: the server’s heads-up is shown on the review and in the reply; malformed values are dropped',async()=>{
+  const f=conversational(1)
+  f.previewExtra.restaurant_name='Chaat Hub 1'
+  f.previewExtra.closes_soon={closes_at:'23:00',minutes_left:40}
+  let out=await f.send('Checkout')
+  const card=out.find(e=>e.type==='preview') as {summary:{closing?:unknown}}|undefined
+  assert.deepEqual(card?.summary.closing,{restaurant:'Chaat Hub 1',at:'23:00',minutes:40})
+  assert.match(text(out),/^Chaat Hub 1 closes at 23:00, 40 minutes left\. Reply yes/)
+  // Ten minutes or less: the same plain sentence with "only".
+  const u=conversational(1)
+  u.previewExtra.restaurant_name='Chaat Hub 1'
+  u.previewExtra.closes_soon={closes_at:'23:00',minutes_left:8}
+  assert.match(text(await u.send('Checkout')),/^Chaat Hub 1 closes at 23:00, only 8 minutes left\. Reply yes/)
+  for (const bad of [{closes_at:'11 pm',minutes_left:40},{closes_at:'23:00',minutes_left:90},{closes_at:'23:00',minutes_left:0},'soon'])
+  {
+    const g=conversational(1)
+    g.previewExtra.restaurant_name='Chaat Hub 1'
+    g.previewExtra.closes_soon=bad
+    out=await g.send('Checkout')
+    assert.equal((out.find(e=>e.type==='preview') as {summary:{closing?:unknown}}).summary.closing,undefined,JSON.stringify(bad))
+    assert.doesNotMatch(text(out),/closes at/)
+  }
+  // No heads-up from the server: nothing is added.
+  const h=conversational(1)
+  out=await h.send('Checkout')
+  assert.doesNotMatch(text(out),/closes at/)
+})
+
+test('R37 a dessert category is searched as the Desserts cuisine, never as a name (“Sweet House” is a Chinese restaurant)',async()=>{
+  for (const query of ['sweet','sweets','something sweet','dessert','mithai','sweet dishes']) {
+    const f=conversational()
+    await f.send('order me something sweet',{tool:'suggest',query})
+    assert.deepEqual(f.argsFor('search_restaurants')[0],{cuisine:'Desserts'},query)
+  }
+  // A specific dish keeps its own search (and its not-on-menu path).
+  const g=conversational()
+  await g.send('i want gulab jamun',{tool:'search_restaurants',args:{query:'gulab jamun'}})
+  assert.equal(g.argsFor('search_restaurants')[0].query,'gulab jamun')
+  // The rule planner gets the same treatment.
+  const r=fixture()
+  r.model.fallback=undefined
+  await r.send('order something sweet',{tool:'search_restaurants',args:{query:'sweet'}})
+  assert.equal(r.argsFor('search_restaurants')[0].query,undefined)
+  assert.equal(r.argsFor('search_restaurants')[0].cuisine,'Desserts')
+})
+
+test('R37 Show more: offered only while the search has unseen options; nothing new keeps the shown options',async()=>{
+  const f=conversational()
+  await f.send('surprise me')
+  const shown=f.state.choices.map(c=>c.id)
+  assert.ok(shown.length>0)
+  assert.equal(f.state.more?.left,0,'the fixture returns every dish at once')
+  assert.ok(!f.state.next.includes('Show more'))
+  const out=await f.send('show more')
+  assert.equal(f.inputs.length,0,'no AI call')
+  assert.match(text(out),/That’s everything I found for that search/)
+  assert.deepEqual(f.state.choices.map(c=>c.id),shown,'previous options stay valid')
+  // With unseen options, the chip appears next to Add the first one.
+  f.state.more={...f.state.more!,left:4}
+  const {suggestNext}=await import('../../src/agent/genie.ts')
+  const next=suggestNext(f.state,{version:1,items:[],total:0,blocked:false,budget:2000,
+    restrictions:{saved:{diet:'veg',allergens:[],unknown:false,acknowledged:false},chat:{diets:[],allergens:[],unverified:false,cap:null},blockedItems:[]}},
+    {model:true,checkout:true,failed:false,mildShown:false})
+  assert.deepEqual(next,['Add the first one','Show more','Something mild'])
 })

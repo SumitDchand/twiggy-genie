@@ -15,7 +15,9 @@ export type Choice = {
   id:string,name:string,restaurant:string,price:number,spice:number,
   veg:VegType,allergens:Allergen[],eta:number|null,
 }
-export type Summary = {items:Line[],total:number,eta:number,address:string,expires:string,reasons:string[]}
+// R37: closing is present only when the restaurant's listed hours end within 60 minutes (from preview_order).
+export type Summary = {items:Line[],total:number,eta:number,address:string,expires:string,reasons:string[],
+  closing?:{restaurant:string,at:string,minutes:number}}
 export type Event =
   | {type:'trace',tool:ToolName,status:'calling'|'ok'|'refused'|'unknown'}
   | {type:'cart',cart:Cart|null}
@@ -23,11 +25,16 @@ export type Event =
   | {type:'preview',summary:Summary,again:boolean}
   | {type:'text',text:string}
   | {type:'order',order_id:string} // R31: a placed order; the page opens its live tracking feed
-  // R35: next?: 0–2 suggested next prompts (tap to send), chosen by code from NEXT_PROMPTS. Never a consent word.
-  | {type:'done',cursor:string,model:boolean,checkout:boolean,useHistory:boolean,next?:string[]}
+  // R35: next?: 0–3 suggested next prompts (R37: up to 3, for "Show more") (tap to send), chosen by code from NEXT_PROMPTS. R37: while an approval is
+  // pending they are exactly "Yes" and "No", which send the same plain words a typed reply would.
+  // R39: starters? (only on the read-only sync): the intro chips, with a first food chip that exists in the user's city.
+  | {type:'done',cursor:string,model:boolean,checkout:boolean,useHistory:boolean,next?:string[],starters?:string[]}
 
 /** R35: the closed list of suggested next prompts. Each is a command the controller handles without guessing. */
-export const NEXT_PROMPTS=['Add the first one','Something mild','Surprise me','Checkout','Show my cart','Where is my order?','1','2'] as const
+export const NEXT_PROMPTS=['Add the first one','Something mild','Surprise me','Checkout','Show my cart','Where is my order?','1','2','Yes','No','Show more'] as const
+/** R37: answers to a pending approval. Only code offers them, only while that approval is pending; an AI planner can
+ *  never pick them (they are not in its chip list). */
+export const CONSENT_PROMPTS=['Yes','No'] as const
 export type NextPrompt=typeof NEXT_PROMPTS[number]
 
 // The model proposes one next action. Only the controller can authorize a placement or cancellation.

@@ -1,3 +1,4 @@
+import {starterChips} from './starters.ts'
 import {randomUUID} from 'node:crypto'
 import {isNewChat,newConversation,rememberRestrictions,turn} from './genie.ts'
 import type {Event,GenieModel,Tools} from './contract.ts'
@@ -122,7 +123,10 @@ export function createChat({session,origin,accountConfigured,model,now=Date.now,
         if (memory && remembered(state)!==before)
           await memory.save(user.key,{tastes:state.tastes,useHistory:state.useHistory,recentOrders:state.recentOrders}).catch(()=>{})
         try {
-          if (cursor && typeof saved==='number') emit({type:'done',cursor,model:!!model,checkout:tools!.checkout,useHistory:state.useHistory,next:state.next??[]})
+          // R39: on the read-only sync that opens the page, the intro chips start with a dish this user can order.
+          const starters=cursor&&!data.message&&tools?await starterChips(tools).catch(()=>undefined):undefined
+          if (cursor && typeof saved==='number') emit({type:'done',cursor,model:!!model,checkout:tools!.checkout,useHistory:state.useHistory,
+            next:state.next??[],...(starters?{starters}:{})})
           else if (cursor) emit({type:'text',text:'Connection interrupted. Check your cart before continuing.'})
         } finally {
           if (!abort.signal.aborted) controller.close()

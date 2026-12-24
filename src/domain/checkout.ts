@@ -20,6 +20,7 @@ import type { BlockReason, CartView, Clock, UserContext } from "./types.ts";
 import { BLOCK_REASON_CODES } from "./types.ts";
 import { buildCartView } from "./commerce.ts";
 import { routeTo } from "./eta.ts";
+import { closingSoon } from "./hours.ts";
 import { isCancellableStatus, statusAt, timeline } from "./orderTimeline.ts";
 import { CHECKOUT_LIMITS } from "./checkout-types.ts";
 import { MAX_ID_LENGTH, isIdText, safeFieldName } from "./validate.ts";
@@ -165,6 +166,9 @@ export function createCheckoutService(repo: CheckoutRepo, clock: Clock, newId: (
         createdAt: now, expiresAt: new Date(now.getTime() + CHECKOUT_LIMITS.CONFIRMATION_TTL_MS), usedAt: null,
       };
       await tx.insertConfirmation(conf);
+      // R37: a heads-up when the restaurant's listed hours end within the hour (never a block; is_open decides).
+      const restaurant = await tx.getRestaurant(view.restaurant_id);
+      const soon = restaurant ? closingSoon(restaurant.open_hours, now) : null;
       return {
         ok: true,
         value: {
@@ -172,6 +176,7 @@ export function createCheckoutService(repo: CheckoutRepo, clock: Clock, newId: (
           items: itemsOf(view), subtotal: view.subtotal, total: view.total, eta_minutes: view.eta_minutes,
           delivery_address: view.delivery_address, budget: profile.budget, over_budget: view.over_budget, above_2000: view.above_2000,
           max_total: maxTotal, reconfirmation_reasons: reasonsFor(view.total, profile.budget), active_restrictions: view.active_restrictions,
+          ...(soon ? { closes_soon: soon } : {}),
         },
       } as const;
     });

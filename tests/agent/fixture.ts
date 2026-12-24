@@ -26,6 +26,10 @@ export function fixture(qty=0,budget=2000) {
   const cart=new Map<string,number>()
   if (qty) cart.set('D0001',qty)
   const stats={revision:1,time:now,placed:0,profile:1}
+  // R37: extra preview_order fields (for example closes_soon) a test wants the server to return.
+  const previewExtra:Record<string,unknown>={}
+  // R39: restaurant fields a test wants search_restaurants to return (for example a misleading name and cuisine).
+  const searchExtra:Record<string,unknown>={}
   function snapshot(){
     const items=dishes.filter(d=>cart.has(d.id)).map(d=>{
       const quantity=cart.get(d.id)!
@@ -45,7 +49,7 @@ export function fixture(qty=0,budget=2000) {
     const expires_at=new Date(now+600000).toISOString()
     switch(tool) {
       case 'view_cart': return result(view)
-      case 'search_restaurants':return result({active_restrictions:view.active_restrictions,restaurants:[{id:'R001',name:injection,is_open:true,top_dishes:dishes}]})
+      case 'search_restaurants':return result({active_restrictions:view.active_restrictions,restaurants:[{id:'R001',name:injection,is_open:true,top_dishes:dishes,...searchExtra}]})
       case 'get_menu':return result({active_restrictions:view.active_restrictions,restaurant_id:'R001',restaurant:{is_open:true,description:injection},dishes})
       case 'add_to_cart': {
         if (args.mode==='set' && !Number.isSafeInteger(args.expected_version))
@@ -66,7 +70,7 @@ export function fixture(qty=0,budget=2000) {
         return result({}) // no useful cart in write reply, read back from server
       }
       case 'preview_order':return result({...view,confirmation_id:'hidden-confirm',reconfirmation_reasons:reasons,
-        expires_at,max_total:args.max_total??null})
+        expires_at,max_total:args.max_total??null,...previewExtra})
       case 'place_order':
         if (reasons.length && !args.challenge_id)
           return result({error:{code:'RECONFIRMATION_REQUIRED',challenge:{reasons,total:view.total,budget,
@@ -92,5 +96,5 @@ export function fixture(qty=0,budget=2000) {
     return events.slice(start)
   }
   const argsFor=(name:ToolName)=>calls.filter(c=>c.tool===name).map(c=>c.args)
-  return {send,state,queue,events,inputs,tools,model,argsFor,stats,dishes,cart}
+  return {send,state,queue,events,inputs,tools,model,argsFor,stats,dishes,cart,previewExtra,searchExtra}
 }

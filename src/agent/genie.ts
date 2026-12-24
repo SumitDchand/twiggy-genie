@@ -28,6 +28,9 @@ export function newConversation() {
     swapAsk:false,
     // R35: suggested next prompts for this turn's reply (see suggestNext).
     next:[] as string[],
+    // R37: the search behind the shown options, so "Show more" lists the next dishes from it (ids already shown are
+    // skipped; left = eligible options not shown yet).
+    more:undefined as {args:SearchRestaurantsInput,shown:string[],left:number,order?:'mild'|'spicy'|'cheap',suggesting:boolean}|undefined,
     // R35 hybrid chips: who picked this turn's chips (measurement only; never shown or sent to a model).
     nextFrom:'code' as 'ai'|'code',
   }
@@ -36,8 +39,10 @@ export type Conversation=ReturnType<typeof newConversation>
 
 /**
  * R35: 0–2 tap-to-send next prompts for the state a turn leaves behind. Each is an exact command the controller
- * already handles. None is offered while an approval is pending (the preview has its own buttons and consent is never
- * one suggested tap away), during any pause or safety question, or after a failed turn.
+ * already handles. None is offered during any pause or safety question, or after a failed turn.
+ * R37 (owner request): while an approval is pending, the chips are exactly "Yes" and "No". They send the same plain
+ * words a typed reply would, so the fresh preview, the one-use confirmation and the second challenge still apply.
+ * Code alone offers them: AI picks are ignored while an approval is pending.
  *
  * Hybrid: an AI planner may pick chips (o.ai, from the closed NEXT_PROMPTS list, only while its quota is plentiful).
  * Code keeps only picks that are allowed in this state and fills the rest with its own; with no usable pick (or no AI
@@ -46,22 +51,25 @@ export type Conversation=ReturnType<typeof newConversation>
 export function nextOptions(state:Conversation,cart:Cart|undefined,o:{model:boolean,checkout:boolean,failed:boolean,mildShown:boolean}):{defaults:string[],allowed:string[]} {
   const l=state.limits
   const none={defaults:[],allowed:[]}
-  if (!o.model||o.failed||!cart||state.pending||state.swapAsk||l.hold||l.amount||l.unclear||l.foodQuery||l.allergens.size||
-      cart.restrictions.saved.unknown||(cart.restrictions.saved.allergens.length>0&&!cart.restrictions.saved.acknowledged)) return none
+  if (!o.model||o.failed||!cart||state.swapAsk||l.hold||l.amount||l.unclear||l.foodQuery||l.allergens.size) return none
+  if (state.pending) return {defaults:['Yes','No'],allowed:['Yes','No']}
+  if (cart.restrictions.saved.unknown||(cart.restrictions.saved.allergens.length>0&&!cart.restrictions.saved.acknowledged)) return none
   if (state.quantityFor) return {defaults:['1','2'],allowed:['1','2']}
   const empty=!cart.items.length
   const canCheckout=!empty&&o.checkout&&!cart.blocked&&cart.total<=(l.cap??Infinity)
   const track=o.checkout&&state.lastOrder?['Where is my order?']:[]
   const browse=[...(o.mildShown?[]:['Something mild']),'Surprise me']
   const cartChips=[...(canCheckout?['Checkout']:[]),...(empty?[]:['Show my cart'])]
-  if (state.choices.length) return {defaults:['Add the first one',empty?(o.mildShown?'Surprise me':'Something mild'):'Show my cart'],
-    allowed:['Add the first one',...browse,...cartChips]}
+  // R37: "Show more" while the last search has options not shown yet (owner request: alternatives one tap away).
+  const more=state.more?.left?['Show more']:[]
+  if (state.choices.length) return {defaults:['Add the first one',...more,empty?(o.mildShown?'Surprise me':'Something mild'):'Show my cart'],
+    allowed:['Add the first one',...more,...browse,...cartChips]}
   if (!empty) return {defaults:canCheckout?['Checkout','Show my cart']:['Show my cart'],allowed:[...cartChips,...browse,...track]}
   return {defaults:track.length?['Where is my order?','Surprise me']:['Surprise me','Something mild'],allowed:['Surprise me','Something mild',...track]}
 }
 export function suggestNext(state:Conversation,cart:Cart|undefined,o:{model:boolean,checkout:boolean,failed:boolean,mildShown:boolean,ai?:readonly string[]}):string[] {
   const {defaults,allowed}=nextOptions(state,cart,o)
-  const picks=[...new Set(o.ai??[])].filter(x=>allowed.includes(x)).slice(0,2)
+  const picks=state.pending?[]:[...new Set(o.ai??[])].filter(x=>allowed.includes(x)).slice(0,2)
   state.nextFrom=picks.length?'ai':'code'
   if (!picks.length) return defaults
   const fill=[...defaults,...allowed].find(x=>!picks.includes(x))
@@ -114,6 +122,11 @@ const reviewWords=/^preview all items[.!]?$/i
 // failing the turn. It only requests a preview: every check below still runs and placement still needs a fresh yes.
 const checkoutWords=/^(?:please,? )?(?:check ?out|place (?:the |my )?order)(?: please)?[.!]?$/i
 const reviewQuestion=/^preview all items\?$/i
+// R37: "Show more" (chip or typed) lists the next options from the last search.
+const moreWords=/^(?:show (?:me )?)?(?:more|more (?:options|dishes)|other options|more like (?:these|this))$/
+// R37: a dessert category, not a dish. Searched as the Desserts cuisine, never as a name ("Sweet House 27" is a
+// Chinese restaurant in Delhi, so the word "sweet" alone matched noodles and chole bhature).
+const sweetCategory=/^(?:something |anything |some )?(?:sweets?|sweet (?:dish(?:es)?|things?|food|stuff|treats?)|desserts?|mithai|meetha|meethi?)$/i
 const ordinalPick=/^(?:add |i'?ll (?:take|have) |give me )?(?:the )?(?:first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th) (?:one|dish|option)$/
 const swapUnavailable='Automatic swaps are unavailable. I didn’t edit your cart. Ask for the menu to make a separate choice.'
 // R31d: name what was asked for when it is not on any menu, and why nothing was ordered. Only a plain word phrase is
@@ -332,6 +345,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
   const clarify=(slot:keyof typeof questions)=>say(questions[slot])
   function clearChoices() {
     state.choices=[]
+    state.more=undefined
     state.swap=undefined
     state.listedQuantity=undefined
   }
@@ -420,6 +434,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
     state.choices=(mildFirst?[...options].sort((a,b)=>a.spice-b.spice):spicyFirst?[...options].sort((a,b)=>b.spice-a.spice):
       cheapFirst?[...options].sort((a,b)=>a.price-b.price):options).slice(0,8)
     emit({type:'choices',choices:structuredClone(state.choices)})
+    return options.length
   }
   // R34: order replies come from the server's track_order view (simulated timeline); catalogue names are data.
   function describeStatus(o:OrderView) {
@@ -744,7 +759,10 @@ export async function turn(state:Conversation,input:string,opts:Options) {
     const direct=/^add 1 (D\d{4})$/i.exec(message)
     const step=/^set (D\d{4}) to ([1-9]|[1-4]\d|50)$/i.exec(message)
     const swapAnswer=swapAsked&&!paused?namedLine(message,cart.items.map(i=>({id:i.dish_id,name:i.name}))):undefined
+    const moreRequest=!paused&&moreWords.test(wording)?state.more:undefined
+    const shownBefore=moreRequest?state.choices:[]
     const local:Proposal|undefined=paused?heldCommand(message):
+      moreRequest?{tool:'search_restaurants',args:{...moreRequest.args}}:
       swapAnswer?{tool:'swap_milder',dish_id:swapAnswer}:
       direct&&state.choices.some(c=>c.id===direct[1].toUpperCase())?{tool:'add_to_cart',mode:'add',quantity:1,dish_id:direct[1].toUpperCase()}:
       step&&cart.items.some(i=>i.dish_id===step[1].toUpperCase())?{tool:'add_to_cart',mode:'set',quantity:Number(step[2]),dish_id:step[1].toUpperCase()}:
@@ -911,7 +929,8 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       }
       const preview=await read<{confirmation_id:string,expires_at:string,items:Cart['items'],total:number,
         restaurant_id:string,budget:number,delivery_address:{label:string},eta_minutes:number,
-        max_total:number|null,above_2000:boolean,over_budget:boolean,reconfirmation_reasons:string[]}>('preview_order',l.cap===undefined?{}:{max_total:l.cap})
+        max_total:number|null,above_2000:boolean,over_budget:boolean,reconfirmation_reasons:string[],
+        restaurant_name?:unknown,closes_soon?:{closes_at?:unknown,minutes_left?:unknown}}>('preview_order',l.cap===undefined?{}:{max_total:l.cap})
       const deadline=Date.parse(preview.expires_at)
       const reasons=[...(cart.total>2000?['ABOVE_2000']:[]),...(cart.total>cart.budget?['OVER_BUDGET']:[])]
       if (!validId(preview.confirmation_id)||!Number.isFinite(deadline)||now()>=deadline||
@@ -921,19 +940,34 @@ export async function turn(state:Conversation,input:string,opts:Options) {
           !preview.delivery_address?.label||preview.delivery_address.label!==raw.delivery_address?.label||
           JSON.stringify(lines(preview.items))!==JSON.stringify(cart.items)||
           JSON.stringify(preview.reconfirmation_reasons)!==JSON.stringify(reasons)) return say(expired)
+      // R37: the server's closing heads-up, shown only if it is well formed and the restaurant name is a plain name.
+      const soon=preview.closes_soon
+      const closing=soon&&typeof soon.closes_at==='string'&&/^\d{2}:\d{2}$/.test(soon.closes_at)&&
+        Number.isSafeInteger(soon.minutes_left)&&(soon.minutes_left as number)>=1&&(soon.minutes_left as number)<=60&&
+        typeof preview.restaurant_name==='string'&&/^[\p{L}\p{N} &'(),.-]{1,60}$/u.test(preview.restaurant_name)?
+        {restaurant:preview.restaurant_name,at:soon.closes_at,minutes:soon.minutes_left as number}:undefined
       const summary={items:cart.items,total:cart.total,eta:preview.eta_minutes,address:preview.delivery_address.label,
-        expires:preview.expires_at,reasons}
+        expires:preview.expires_at,reasons,...(closing?{closing}:{})}
       state.pending={kind:'place',confirmation:preview.confirmation_id,snapshot,preview:summary,deadline}
       action='preview'
       emit({type:'preview',summary,again:false})
-      return say(tagged?'None of these dishes’ menu tags list '+cart.restrictions.saved.allergens.join(', ')+
-        ', but tags can be incomplete and don’t cover kitchen cross-contact. '+ask:ask)
+      // R37: one plain sentence, matching the card's note ("only" at ten minutes or less; owner asked for no alarm words).
+      const heads=!closing?'':closing.restaurant+' closes at '+closing.at+', '+(closing.minutes<=10?'only ':'')+closing.minutes
+        +(closing.minutes===1?' minute':' minutes')+' left. '
+      return say(heads+(tagged?'None of these dishes’ menu tags list '+cart.restrictions.saved.allergens.join(', ')+
+        ', but tags can be incomplete and don’t cover kitchen cross-contact. '+ask:ask))
     }
     if (p.tool==='search_restaurants'||p.tool==='get_menu') {
       clearChoices()
       mildFirst=mildBrowse||spiceOrder==='mild'
       spicyFirst=spiceOrder==='spicy'
       cheapFirst=!mildFirst&&!spicyFirst&&cheapWords.test(wording)&&!/\d/.test(wording)
+      if (moreRequest) {
+        mildFirst=moreRequest.order==='mild'
+        spicyFirst=moreRequest.order==='spicy'
+        cheapFirst=moreRequest.order==='cheap'
+        suggesting=moreRequest.suggesting
+      }
       state.listedQuantity=discoveryQuantity(message)
       // R34: the restaurants behind the options, so the reply can name them (plain catalogue names only).
       const seen=new Map<string,{name:string,rating:number,cuisine:string}>()
@@ -967,25 +1001,55 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       }
       if (p.tool==='search_restaurants') {
         const args={...p.args}
+        if (!moreRequest&&typeof args.query==='string'&&sweetCategory.test(args.query.trim())) {
+          delete args.query
+          args.cuisine='Desserts'
+        }
         // R34: a meal-time suggestion for a vegetarian, Jain or eggetarian diet asks only for vegetarian dishes.
         if (timed&&(cart.restrictions.saved.diet!=='nonveg'||l.diets.size)) args.veg_only=true
         filters={cuisine:args.cuisine,min_rating:args.min_rating}
         queryWords=typeof args.query==='string'?args.query.toLowerCase().split(/[^a-z0-9]+/).filter(w=>w.length>2):[]
         if (l.cap!==undefined) args.max_price=Math.min(args.max_price??Infinity,l.cap)
         if (l.etaMinutes!==undefined) args.max_eta_minutes=Math.min(args.max_eta_minutes??Infinity,l.etaMinutes)
+        let searched:SearchRestaurantsInput=args
+        const search=(a:SearchRestaurantsInput)=>{searched=a;return read<SearchRestaurantsOutput>(p.tool,a as Record<string,unknown>)}
+        const hide=new Set(moreRequest?.shown??[])
+        // R39: the server matches query words against dish name, restaurant name and cuisine together, so "biryani"
+        // in Bengaluru (no biryani anywhere) used to list Rasmalai from the dessert shop "Biryani Express 31". A dish
+        // is dropped when a query word appears in its restaurant's name but not in the dish name or cuisine, unless
+        // the query names that restaurant (two of its name words, such as "biryani express", or its number, "31").
+        const byDish=(d:{name:string},r:{name:string,cuisine?:string},query:unknown=searched.query)=>{
+          const words=typeof query==='string'?query.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean):[]
+          const name=String(r.name).toLowerCase(), hay=(d.name+' '+(r.cuisine??'')).toLowerCase()
+          const onlyInName=words.filter(w=>name.includes(w)&&!hay.includes(w))
+          if (!onlyInName.length) return true
+          const named=name.split(/[^a-z0-9]+/).filter(w=>w&&words.includes(w))
+          return named.length>=2||named.some(w=>/^\d+$/.test(w))
+        }
         const show=(data:SearchRestaurantsOutput)=>{
           const open=data.restaurants.filter(r=>r.is_open&&(!suggesting||!raw.restaurant_id||r.id===raw.restaurant_id))
           seen.clear()
           for (const r of open) seen.set(r.id,{name:plainName(r.name,r.id),rating:r.rating,cuisine:plainName(r.cuisine,'')})
-          choices(open.flatMap(r=>r.top_dishes.filter(d=>!suggesting||cart.total+d.price<=(l.cap??Infinity)).map(d=>({d,r:r.id}))))
+          const eligible=choices(open.flatMap(r=>r.top_dishes.filter(d=>!hide.has(d.id)&&byDish(d,r)&&(!suggesting||cart.total+d.price<=(l.cap??Infinity))).map(d=>({d,r:r.id}))))
+          state.more=state.choices.length?{args:searched,shown:[...hide,...state.choices.map(c=>c.id)],left:eligible-state.choices.length,
+            ...(mildFirst?{order:'mild' as const}:spicyFirst?{order:'spicy' as const}:cheapFirst?{order:'cheap' as const}:{}),suggesting}:undefined
         }
-        show(await read<SearchRestaurantsOutput>(p.tool,args))
+        show(await search(args))
+        if (moreRequest) {
+          action=p.tool
+          const n=state.choices.length
+          if (n) return say('Here '+(n===1?'is 1 more option':'are '+n+' more options')+' from the same search.'+tagLimit+' Which one would you like?')
+          // Nothing new: keep the options already on screen (their Add buttons stay valid).
+          state.choices=shownBefore
+          state.more={...moreRequest,left:0}
+          return say('That’s everything I found for that search. Try a different dish or cuisine, or say “surprise me”.')
+        }
         // R34: a time-of-day cuisine is only a starting point; if nothing fits, fall back to every cuisine.
         let fellBack=false
         if (timed&&!state.choices.length) {
           const all={...args}
           delete all.cuisine
-          show(await read<SearchRestaurantsOutput>(p.tool,all))
+          show(await search(all))
           filters={}
           fellBack=true
         }
@@ -997,7 +1061,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
           delete open.query
           delete open.cuisine
           delete open.min_spice
-          show(await read<SearchRestaurantsOutput>(p.tool,open))
+          show(await search(open))
           filters={}
           widened=state.choices.length>0
         }
@@ -1027,7 +1091,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
         if (!state.choices.length&&soft.length&&!suggesting) {
           const relaxed={...args}
           for (const k of soft) delete relaxed[k]
-          show(await read<SearchRestaurantsOutput>(p.tool,relaxed))
+          show(await search(relaxed))
           if (state.choices.length) {
             action=p.tool
             const what=soft.map(k=>k==='min_spice'?'that spice level':k==='min_rating'?'that rating':'that cuisine').join(' or ')
@@ -1042,14 +1106,20 @@ export async function turn(state:Conversation,input:string,opts:Options) {
           const limitWords=[...(l.cap!==undefined||args.max_price!==undefined?['price']:[]),
             ...(l.etaMinutes!==undefined||args.max_eta_minutes!==undefined?['delivery time']:[])]
           const inMenu=limitWords.length>0&&(await read<SearchRestaurantsOutput>(p.tool,{query:args.query})).restaurants
-            .some(r=>r.is_open&&r.top_dishes.some(d=>allowed(d)))
+            .some(r=>r.is_open&&r.top_dishes.some(d=>allowed(d)&&byDish(d,r,args.query)))
           const broad={...args}
           delete broad.query
           for (const k of soft) delete broad[k]
           const sweet=dessertWords.test(String(args.query))
-          if (sweet) show(await read<SearchRestaurantsOutput>(p.tool,{...broad,cuisine:'Desserts'}))
+          if (sweet) show(await search({...broad,cuisine:'Desserts'}))
           const desserts=state.choices.length>0
-          if (!desserts) show(await read<SearchRestaurantsOutput>(p.tool,broad))
+          if (!desserts) {
+            // R39: a savoury request ("biryani") gets savoury alternatives: dessert shops are left out before anything
+            // is shown, unless they are all that fits.
+            const found=await search(broad)
+            const savoury={...found,restaurants:found.restaurants.filter(r=>sweet||plainName(r.cuisine,'')!=='Desserts')}
+            show(savoury.restaurants.some(r=>r.is_open&&r.top_dishes.some(d=>allowed(d)))?savoury:found)
+          }
           const fits=[...(cart.restrictions.saved.diet!=='nonveg'||l.diets.size?['diet']:[]),...(tagged?['allergen tags']:[])]
           const missing=inMenu
             ? asked(args.query)+' is on the menu, but not within your '+limitWords.join(' and ')+' limit'+(limitWords.length>1?'s':'')+', so I can’t order it.'

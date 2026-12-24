@@ -1,0 +1,99 @@
+/*
+ * Twiggy Genie design tokens and interaction states (R36).
+ *
+ * Pattern sources:
+ * - Shopify Polaris: semantic tokens; a focused control keeps its hover look and gains an outline in a dedicated
+ *   focus colour, drawn with an offset.
+ * - WCAG 2.2: focus indicator at least 2 CSS px with 3:1 change against the unfocused state (2.4.13); control
+ *   boundaries 3:1 (1.4.11); text 4.5:1 (1.4.3); pointer targets at least 24 px (2.5.8), 40 px used here.
+ *
+ * Contrast (checked): focus #0f5132 on white 9.4:1, on the page background 8.5:1; field border #7f8a83 on white
+ * 3.4:1; accent text #c2410c on #fff2e8 4.7:1; muted text on white 5.7:1; placeholder 4.7:1.
+ *
+ * R38 dark theme: the same token names get dark values under :root[data-theme=dark] (set before paint by the script in
+ * app/layout.tsx; see app/theme.ts). Dark contrast, checked: body text 14.3:1 on surfaces, muted 7.6:1, brand text 8.4:1,
+ * dark text on the light-green buttons 9.2:1, field border 4.5:1, focus ring 9.9:1. Components never use raw colours:
+ * every colour is a token, so both themes stay in step.
+ *
+ * Global on purpose (Next.js guidance: global CSS for truly global rules); component styles stay in CSS Modules.
+ * Selectors use :where() so they carry no specificity and any module rule can refine them.
+ */
+:root {
+  /* Surfaces and text */
+  --bg:#f5f4ef; --surface:#fff; --sunken:#f8f7f3; --ink:#18201c; --muted:#5d6a63; --placeholder:#6b766f;
+  --line:#e3e1d8; --line-strong:#cbd2cc; --field-border:#7f8a83; --field-border-hover:#5d6a63;
+  /* Brand (green), accent (saffron), warning */
+  --brand:#0f5132; --brand-hover:#0b3f27; --brand-pressed:#082f1d; --brand-soft:#e7f2ec; --brand-line:#cfe6d9;
+  --accent:#c2410c; --accent-hover:#a6380a; --accent-soft:#fff2e8; --accent-line:#fbd5bf;
+  --warn:#9a3412; --warn-soft:#fff4ed; --warn-line:#fed7c3;
+  /* Text on filled brand, accent and warning backgrounds; ink for tinted callouts; caution (amber) notes */
+  --on-brand:#fff; --on-accent:#fff; --on-warn:#fff; --brand-ink:#0b3f27; --warn-ink:#7c2d12;
+  --caution:#b45309; --caution-soft:#fffbeb; --caution-line:#fde68a; --caution-ink:#713f12;
+  --neutral-soft:#f1f1ef; --header-bg:rgb(255 255 255/.86); --selection:#cfe6d9;
+  /* Password-strength meter: bar colour and label colour per level */
+  --meter:#799182; --meter-ink:#476154; --meter-bad:#d93b2b; --meter-bad-ink:#a3261b;
+  --meter-warn:#b7791f; --meter-warn-ink:#7a5200; --meter-good:#2e9e5b; --meter-good-ink:#1d6b3d;
+  /* Disabled */
+  --disabled-bg:#e9ece9; --disabled-ink:#7d8781;
+  /* Focus */
+  --focus:#0f5132; --focus-width:2px; --focus-offset:2px; --focus-halo:rgb(15 81 50/.16);
+  --ring-field:0 0 0 1px var(--focus),0 0 0 4px var(--focus-halo);
+  /* Shape, size, depth, motion */
+  --radius-sm:8px; --radius-md:10px; --radius-lg:14px; --radius-xl:16px; --radius-full:999px;
+  --control-h:2.5rem; --control-h-sm:2.25rem;
+  --shadow-1:0 1px 2px rgb(16 24 20/.06); --shadow:0 1px 2px rgb(16 24 20/.06),0 8px 24px rgb(16 24 20/.05);
+  --ease:cubic-bezier(.2,0,0,1); --dur:.15s;
+  --font:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,monospace;
+  color-scheme:light;
+  accent-color:var(--brand);
+}
+
+/* R38: dark theme. Brand green becomes a light green with dark text on it; tints become deep, low-glare surfaces. */
+:root[data-theme=dark] {
+  --bg:#0e1311; --surface:#161c19; --sunken:#121815; --ink:#e6ebe8; --muted:#a2afa8; --placeholder:#8f9b95;
+  --line:#28312c; --line-strong:#3a4540; --field-border:#77857e; --field-border-hover:#98a59e;
+  --brand:#5cc994; --brand-hover:#7ad6a9; --brand-pressed:#46b27f; --brand-soft:#15291f; --brand-line:#22432f;
+  --accent:#fb923c; --accent-hover:#fdba74; --accent-soft:#2a1a10; --accent-line:#5a3218;
+  --warn:#fdba74; --warn-soft:#2b1a10; --warn-line:#5a3218;
+  --on-brand:#04140b; --on-accent:#1c0a02; --on-warn:#1c0a02; --brand-ink:#bfe8d2; --warn-ink:#fed7c3;
+  --caution:#f59e0b; --caution-soft:#2a2210; --caution-line:#5a4714; --caution-ink:#fde68a;
+  --neutral-soft:#262d29; --header-bg:rgb(22 28 25/.86); --selection:#22432f;
+  --meter:#6f8578; --meter-ink:#a9bdb1; --meter-bad:#f87171; --meter-bad-ink:#fca5a5;
+  --meter-warn:#fbbf24; --meter-warn-ink:#fcd34d; --meter-good:#4ade80; --meter-good-ink:#86efac;
+  --disabled-bg:#232a26; --disabled-ink:#7f8b85;
+  --focus:#7ad6a9; --focus-halo:rgb(122 214 169/.22);
+  --shadow-1:0 1px 2px rgb(0 0 0/.35); --shadow:0 1px 2px rgb(0 0 0/.35),0 8px 24px rgb(0 0 0/.25);
+  color-scheme:dark;
+}
+
+html { -webkit-text-size-adjust:100%; text-size-adjust:100%; }
+body { margin:0; background:var(--bg); color:var(--ink); font-family:var(--font);
+  -webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale; text-rendering:optimizeLegibility; }
+::selection { background:var(--selection); color:var(--ink); }
+
+/* Focus: keyboard focus only, following the element's own rounded corners (outline follows border-radius). */
+:where(a,button,summary,select,[tabindex],input[type=checkbox],input[type=radio]):focus { outline:none; }
+:where(a,button,summary,[tabindex],input[type=checkbox],input[type=radio]):focus-visible {
+  outline:var(--focus-width) solid var(--focus); outline-offset:var(--focus-offset);
+}
+:where(a):focus-visible { border-radius:4px; }
+
+/* Text fields: the border itself becomes the focus indicator (1 px border + 1 px ring = 2 px, plus a soft halo),
+   so there is never a second, square outline inside a rounded field. */
+:where(input:not([type=checkbox],[type=radio],[type=range],[type=hidden]),select,textarea) {
+  transition:border-color var(--dur) var(--ease),box-shadow var(--dur) var(--ease);
+}
+:where(input:not([type=checkbox],[type=radio],[type=range],[type=hidden]),select,textarea):focus-visible,
+:where(input:not([type=checkbox],[type=radio],[type=range],[type=hidden]),select,textarea):focus {
+  outline:none; border-color:var(--focus); box-shadow:var(--ring-field);
+}
+:where(input,textarea)::placeholder { color:var(--placeholder); opacity:1; }
+
+@media (prefers-reduced-motion:reduce) {
+  *,*::before,*::after { transition-duration:0s !important; animation-duration:0s !important; scroll-behavior:auto !important; }
+}
+/* Windows high-contrast and forced colours: keep a visible system focus ring. */
+@media (forced-colors:active) {
+  :where(a,button,summary,input,select,textarea,[tabindex]):focus-visible { outline:2px solid CanvasText; }
+}

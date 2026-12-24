@@ -1,5 +1,6 @@
 // Client-side presentation. A sync must finish with a cursor and a cart before
 // the composer can be used. A failed turn never triggers an automatic retry.
+import {STARTER_PROMPTS} from './starters.ts'
 import {ALLERGENS,BRIEF_TOOL_NAMES,DIETS,VEG_TYPES} from '../domain/types.ts'
 import {NEXT_PROMPTS,type Event} from './contract.ts'
 
@@ -76,11 +77,15 @@ function validFrame(e:unknown):e is Event {
       const p=e.summary
       return typeof e.again==='boolean'&&record(p)&&Array.isArray(p.items)&&p.items.length>0&&
         validLines(p.items,p.total)&&text(p.address)&&amount(p.eta)&&text(p.expires)&&Number.isFinite(Date.parse(p.expires))&&
-        tags(['ABOVE_2000','OVER_BUDGET'],p.reasons)
+        tags(['ABOVE_2000','OVER_BUDGET'],p.reasons)&&
+        (p.closing===undefined||(record(p.closing)&&text(p.closing.restaurant)&&typeof p.closing.at==='string'&&
+          /^\d{2}:\d{2}$/.test(p.closing.at)&&amount(p.closing.minutes)&&p.closing.minutes>=1&&p.closing.minutes<=60))
     }
     case 'done': return text(e.cursor)&&typeof e.model==='boolean'&&typeof e.checkout==='boolean'&&typeof e.useHistory==='boolean'&&
-      (e.next===undefined||(Array.isArray(e.next)&&e.next.length<=2&&new Set(e.next).size===e.next.length&&
-        e.next.every(p=>(NEXT_PROMPTS as readonly unknown[]).includes(p))))
+      (e.next===undefined||(Array.isArray(e.next)&&e.next.length<=3&&new Set(e.next).size===e.next.length&&
+        e.next.every(p=>(NEXT_PROMPTS as readonly unknown[]).includes(p))))&&
+      (e.starters===undefined||(Array.isArray(e.starters)&&e.starters.length<=4&&new Set(e.starters).size===e.starters.length&&
+        e.starters.every(p=>(STARTER_PROMPTS as readonly unknown[]).includes(p))))
     default: return false
   }
 }

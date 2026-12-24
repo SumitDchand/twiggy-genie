@@ -107,7 +107,7 @@ describe('R34 · live leads from 24 Dec no longer hit an unrelated hold', () => 
     ['Chinese restaurants', /from \d+ Chinese restaurants?: /, {cuisine:'Chinese'}],
     ['restaurants rated above 4.5', /rated 4\.5\+: /, {min_rating:4.5}],
     ['South Indian rated 4+', /South Indian restaurants? rated 4\+: /, {cuisine:'South Indian', min_rating:4}],
-    ['show me 4 star and above biryani', /rated 4\+: /, {min_rating:4}],
+    ['show me 4 star and above dosa', /rated 4\+: /, {min_rating:4}],
   ])('restaurant filter "%s" searches with its filters and names the restaurants', async (text, reply, args) => {
     const w = world()
     await w.say('')
@@ -117,6 +117,18 @@ describe('R34 · live leads from 24 Dec no longer hit an unrelated hold', () => 
     expect(r.choices.length).toBeGreaterThan(0)
     const search = w.calls.filter(c => c.name === 'search_restaurants').at(-1)!
     expect(search.args).toMatchObject(args)
+  })
+
+  // R39: this user is in Bengaluru, which has no biryani. The only "biryani" there is a dessert shop's name (Biryani
+  // Express 31); that name must not answer the request with Rasmalai. The reply says so and offers savoury dishes.
+  test('"show me 4 star and above biryani" where no menu has biryani: says so, and no dessert shop stands in', async () => {
+    const w = world()
+    await w.say('')
+    const r = await w.say('show me 4 star and above biryani')
+    expect(r.text).not.toMatch(pauseText)
+    expect(r.text).toMatch(/^“biryani” isn’t on any open menu near you/)
+    expect(r.choices.length).toBeGreaterThan(0)
+    expect(r.choices.some(c => /biryani express/i.test(c.restaurant) || /rasmalai|gulab|kulfi|halwa/i.test(c.name))).toBe(false)
   })
 
   test('generic tracking, explicit tracking, last order and Hinglish tracking answer from the server', async () => {
@@ -356,6 +368,7 @@ describe('R34 · browse, order commands and time-of-day suggestions', () => {
   test('an open suggestion starts from the meal-time cuisine, says why, and still applies the diet', async () => {
     const w = world()
     await w.say('')
+    const before = w.calls.length // the opening sync also probes for starter chips (R39)
     const r = await w.say('what should I eat?')
     const t = mealFor(Date.now(), 'what should i eat')
     // Either the meal-time cuisine had options, or the reply says it fell back to other cuisines.
@@ -363,6 +376,6 @@ describe('R34 · browse, order commands and time-of-day suggestions', () => {
       ' dishes|I looked for ' + t.cuisine + ' dishes for ' + t.meal + ' but none fit your limits right now)'))
     expect(r.choices.length).toBeGreaterThan(0)
     expect(r.choices.every(c => c.veg === 'veg')).toBe(true)
-    expect(w.calls.filter(c => c.name === 'search_restaurants')[0]!.args).toMatchObject({cuisine:t.cuisine, veg_only:true})
+    expect(w.calls.slice(before).filter(c => c.name === 'search_restaurants')[0]!.args).toMatchObject({cuisine:t.cuisine, veg_only:true})
   })
 })

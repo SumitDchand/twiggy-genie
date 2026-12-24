@@ -127,8 +127,12 @@ test('a dietary disclosure clears an existing preview and survives refresh only 
 test('R31c · a plain dish request in one stream session searches directly and leaves other sessions untouched',async()=>{
   const {post,a}=server()
   const sync=await stream(await post())
+  // R39: the opening sync also runs read-only starter-chip searches (veg_only, ₹300); the turn itself searches once.
+  const starterSearches=a.argsFor('search_restaurants').length
+  assert.ok(sync.rows.some(r=>r.type==='done'&&Array.isArray(r.starters)))
   const asked=await stream(await post('find me kottu',sync.cursor))
-  assert.deepEqual(a.argsFor('search_restaurants'),[{query:'kottu'}])
+  assert.deepEqual(a.argsFor('search_restaurants').slice(starterSearches),[{query:'kottu'}])
+  assert.ok(a.argsFor('search_restaurants').slice(0,starterSearches).every(s=>s.veg_only===true&&s.max_price===300))
   assert.ok(asked.rows.some(r=>r.type==='choices'&&r.choices.length>0))
   assert.ok(asked.rows.some(r=>r.type==='cart'&&r.cart?.blocked===false&&!r.cart.restrictions.chat.clarifyFood))
   const other=await stream(await post('','','b'))

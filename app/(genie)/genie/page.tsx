@@ -4,11 +4,13 @@ import Link from 'next/link'
 import {useEffect,useEffectEvent,useRef,useState,type FormEvent} from 'react'
 import type {Cart} from '../../../src/agent/contract.ts'
 import {presentation,type Availability} from '../../../src/agent/availability.ts'
-import {accountChanged,begin,checkLines,DEADLINE,empty,profileChanged,receive,request,SESSION_CHANNEL,sessionGuard,settle,WARNINGS,type Shown} from './view.ts'
+import {accountChanged,begin,checkLines,DEADLINE,empty,profileChanged,receive,request,SESSION_CHANNEL,sessionGuard,settle,WARNINGS,closingText,type Shown} from './view.ts'
 import {CHAT_NOTICE,panelStatus,tagNotice,type Caps} from '../allergyNotice.ts'
 import {noticeKind,type Notice} from '../session.ts'
 import type {TrackFrame} from '../../../src/agent/tracking.ts'
 import s from './genie.module.css'
+import {OTHER_STARTERS} from '../../../src/agent/starters.ts'
+import {ThemeToggle} from '../../ThemeToggle.tsx'
 
 const money=(n:number)=>'₹'+n.toLocaleString('en-IN')
 const reasons:Record<string,string>={ABOVE_2000:'above ₹2,000',OVER_BUDGET:'above your default budget'}
@@ -86,6 +88,18 @@ function Restrictions({cart}:{cart:Cart}) {
   </section>
 }
 
+// R37: the closing-soon note counts down while the review card is open. It counts from when the card appeared
+// (elapsed time, not the device clock, so a wrong phone clock cannot skew it). Owner: one plain line, no alarm styling.
+// aria-live="off": the chat log is a live region, and a per-minute change must not be read out each time.
+function ClosingNote({closing}:{closing:{restaurant:string,at:string,minutes:number}}) {
+  const [shownAt]=useState(()=>Date.now())
+  const [now,setNow]=useState(shownAt)
+  useEffect(()=>{const id=setInterval(()=>setNow(Date.now()),15_000);return ()=>clearInterval(id)},[])
+  const left=closing.minutes-Math.floor((now-shownAt)/60_000)
+  return <p className={s.closing} role="note" aria-live="off">
+    <span aria-hidden="true">◷</span> {closingText(closing,left)}</p>
+}
+
 export default function Genie() {
   const [shown,setShown]=useState<Shown>(empty)
   const {rows,cart}=shown
@@ -94,6 +108,7 @@ export default function Genie() {
   const view=presentation(availability)
   const [message,setMessage]=useState('')
   const [busy,setBusy]=useState(false)
+  const [starters,setStarters]=useState<string[]|null>(null)
   const log=useRef<HTMLDivElement>(null)
   useEffect(()=>{const el=log.current;if (el) el.scrollTop=el.scrollHeight},[shown,availability])
   // One request at a time per session epoch (CX-29). An account change or unmount aborts the request in flight,
@@ -115,6 +130,7 @@ export default function Genie() {
     turn.end()
     if (!result) return
     setShown(old=>settle(old,text,result))
+    if (result.kind==='ready'&&result.ready.starters?.length) setStarters(result.ready.starters)
     setAvailability(result)
     setBusy(false)
   }
@@ -150,10 +166,13 @@ export default function Genie() {
   const canChat=!busy && !!ready?.model
   // Mark single lines only when specific items are blocked; a chat-wide or allergy pause is explained by its own card.
   const itemsBlocked=!!cart&&panelStatus(cart,{chat:!!ready?.model,checkout:!!ready?.model&&!!ready.checkout})?.label==='Blocked items'
-  const suggestions=['Veg biryani under ₹300','Something mild for lunch','Paneer dishes, kam teekha','Show my cart']
+  // R39: the server picks the first chip from what this user's city actually serves (biryani only where it exists).
+  // Until it answers, or if it doesn't, the chips skip the food suggestion rather than offer one that may not exist.
+  const suggestions=starters??[...OTHER_STARTERS]
   return <main className={s.page}>
-    <header><Link href="/" className={s.brand}><span aria-hidden="true">✳</span> Twiggy Genie</Link>
-      <nav aria-label="Main"><Link href="/genie" aria-current="page">Genie</Link><Link href="/account">Delivery profile</Link></nav></header>
+    <header><Link href="/" className={s.brand}><span aria-hidden="true">✳</span> <b className={s.name}>Twiggy Genie</b></Link>
+      <div className={s.end}><nav aria-label="Main"><Link href="/genie" aria-current="page">Genie</Link><Link href="/account">Delivery profile</Link></nav>
+        <ThemeToggle/></div></header>
     <div className={s.workspace}>
       <section className={s.chat} aria-label="Chat with Genie">
         <div ref={log} role="log" aria-live="polite" className={s.log}>
@@ -179,6 +198,7 @@ export default function Genie() {
               {r.summary.items.map(item=><div className={s.line} key={item.dish_id}><span>{item.quantity} × {item.name}</span><b>{money(item.line_total)}</b></div>)}
               <div className={s.line}><strong>Total</strong><strong>{money(r.summary.total)}</strong></div>
               <p>{r.summary.address} · About {r.summary.eta} min</p>
+              {r.summary.closing && <ClosingNote closing={r.summary.closing}/>}
               {r.summary.reasons.length>0 && <p className={s.warning}>This is {r.summary.reasons.map(reason=>reasons[reason]).join(' and ')}.</p>}
               <ul aria-label="Checks for this review">{checkLines(r.checks).map((line,j)=><li key={j}><small>{line}</small></li>)}</ul>
               <small>Valid until {new Date(r.summary.expires).toLocaleTimeString()}</small>
@@ -189,8 +209,9 @@ export default function Genie() {
             </article>
             return <p key={i} className={r.type==='user'?s.user:s.reply}>{r.text}</p>
           })}
-          {/* R35: 1–2 predicted next prompts under the latest reply; a tap sends exactly that text. */}
-          {canChat&&!shown.warning&&!previewOpen&&rows.at(-1)?.type!=='user'&&rows.some(r=>r.type==='user')&&(ready?.next?.length??0)>0&&
+          {/* R35: 1–3 predicted next prompts under the latest reply; a tap sends exactly that text.
+              R37: while an order review waits they are Yes / No, the same consent words the card's buttons send. */}
+          {canChat&&!shown.warning&&rows.at(-1)?.type!=='user'&&rows.some(r=>r.type==='user')&&(ready?.next?.length??0)>0&&
             <div className={s.chips} aria-label="Suggested next">{ready!.next!.map(text=>
               <button type="button" key={text} onClick={()=>void send(text)}>{text}</button>)}</div>}
           {shown.warning && <p role="alert" className={s.warning}>{WARNINGS[shown.warning]}</p>}

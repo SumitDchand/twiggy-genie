@@ -404,3 +404,13 @@ test('R31d · an empty choices event draws no empty card list; a non-empty one s
   assert.equal(shown.rows.length, start.rows.length + 1)
   assert.equal(shown.rows.at(-1)?.type, 'choices')
 })
+
+test('R37 closing note text: plain minutes, "only" at ten or less, passed at zero', async () => {
+  const {closingText} = await import('../../app/(genie)/genie/view.ts')
+  const c = {restaurant:'Tiffin Darbar 63', at:'23:00'}
+  assert.equal(closingText(c, 40), 'Tiffin Darbar 63 closes at 23:00 · 40 minutes left')
+  assert.equal(closingText(c, 11), 'Tiffin Darbar 63 closes at 23:00 · 11 minutes left')
+  assert.equal(closingText(c, 10), 'Tiffin Darbar 63 closes at 23:00 · only 10 minutes left')
+  assert.equal(closingText(c, 1), 'Tiffin Darbar 63 closes at 23:00 · only 1 minute left')
+  assert.equal(closingText(c, 0), 'Tiffin Darbar 63’s listed closing time, 23:00, has passed')
+})

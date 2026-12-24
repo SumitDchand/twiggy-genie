@@ -144,11 +144,13 @@ Everything in §4 still applies:
 
 ### 5.6 Suggested next prompts (chips)
 
-After each reply, the page can show up to 2 tap-to-send chips, for example "Add the first one" and "Something mild" after a list of options. The owner proposed this on 24 Dec.
+After each reply, the page can show up to 3 tap-to-send chips, for example "Add the first one", "Show more" and "Something mild" after a list of options. The owner proposed this on 24 Dec and asked for Yes / No chips on 25 Dec (R37).
 
 - **Chips come from a closed list** (`NEXT_PROMPTS` in `src/agent/contract.ts`). Each is a command the controller already handles, so tapping one never needs the AI.
 - **Code predicts them** from the state the turn leaves behind (`suggestNext` in `src/agent/genie.ts`), at no model cost.
-- **Chips never appear** while an approval is pending, during a pause or safety question, or after a failed turn. Consent is never one suggested tap away.
+- **While an approval is pending, the chips are exactly Yes and No** (R37). They send the same plain words as the review card's Place order and Cancel buttons, so consent still needs a fresh preview, an unexpired confirmation id and an explicit tap, and a total above ₹2,000 or the saved budget still asks twice. Code alone sets them: Yes and No are left out of the list the AI may pick from.
+- **"Show more"** (R37) appears when a search found more eligible dishes than it showed. It repeats the same search with the same filters and hides dishes already shown.
+- **Chips never appear** during a pause or safety question, or after a failed turn.
 - **Hybrid option (opt-in, `GENIE_AI_CHIPS=on`).** The AI planner may pick the chips while the provider's rate-limit headers show plenty of quota. Code keeps only picks that fit the current state and fills the rest with its own. On Groq `gpt-oss-120b` this gave 0 picks in 7 calls and caused 2 invalid tool calls, so it is off by default ([quality-scorecard.md](quality-scorecard.md#hybrid-next-prompt-chips-owner-idea-measured)).
 
 ## 6. Safety invariants (tested in §8)

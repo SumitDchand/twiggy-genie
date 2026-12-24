@@ -3,6 +3,7 @@ import dishes from '../../twiggy_genie_v1/dishes.json'
 import { inspectCatalog } from '@/db/seed-input'
 import styles from './preview.module.css'
 import Link from 'next/link'
+import { ThemeToggle } from '../ThemeToggle.tsx'
 
 const features = [
   ['Ask in plain words', 'English or a little Hinglish: “veg biryani under ₹300”, “kam teekha paneer”. Genie asks when something is unclear.'],
@@ -17,8 +18,11 @@ export default function Home() {
   return (
     <main className={styles.page}>
       <header className={styles.bar}>
-        <Link href="/" className={styles.brand}><span aria-hidden="true">✳</span> Twiggy Genie</Link>
-        <nav aria-label="Main"><Link href="/genie">Genie</Link><Link href="/account">Delivery profile</Link></nav>
+        <Link href="/" className={styles.brand}><span aria-hidden="true">✳</span> <b className={styles.name}>Twiggy Genie</b></Link>
+        <div className={styles.end}>
+          <nav aria-label="Main"><Link href="/genie">Genie</Link><Link href="/account">Delivery profile</Link></nav>
+          <ThemeToggle />
+        </div>
       </header>
       <div className={styles.sheet}>
         <section className={styles.hero}>
