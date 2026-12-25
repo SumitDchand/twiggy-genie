@@ -88,6 +88,19 @@
 .note {color:var(--muted);font-size:.88rem;line-height:1.45}
 p.warning,div.warning {background:var(--warn-soft);border:1px solid var(--warn-line);border-radius:10px;padding:.55rem .75rem}
 .empty {color:var(--muted);text-align:center;padding:1.2rem 0}
+.empty p {margin:.55rem 0 .1rem;color:var(--ink);font-weight:650}
+/* R48 (Option 1): empty basket with a spark, in the brand tint. */
+.emptyArt {position:relative;display:inline-grid;place-items:center;width:3.6rem;height:3.6rem;border-radius:50%;background:var(--brand-soft);color:var(--brand)}
+.emptyArt svg:last-child {position:absolute;top:.2rem;right:.15rem}
+.budget {border:1px solid var(--line);border-radius:12px;padding:.7rem .85rem;margin-top:.9rem;background:var(--sunken)}
+.budgetHead {display:flex;justify-content:space-between;align-items:center;gap:.6rem;font-size:.9rem}
+.budgetHead span {display:inline-flex;align-items:center;gap:.4rem;font-weight:650}
+.budgetHead span svg {color:var(--brand)}
+.bar {height:.5rem;border-radius:999px;background:var(--line);overflow:hidden;margin:.5rem 0 .1rem}
+.bar span {display:block;height:100%;border-radius:inherit;background:var(--brand);transition:width var(--dur) var(--ease)}
+.budget[data-over] .bar span {background:var(--warn)}
+.budget .meta,.budget .over {margin-top:.25rem}
+.factIcon {vertical-align:-2px;margin-right:.3rem;color:var(--muted)}
 /* R33 cart panel: one status card, compact facts, folded secondary detail. */
 .meta {margin:.3rem 0 0;color:var(--muted);font-size:.88rem}
 .over {margin:.3rem 0 0;color:var(--warn);font-weight:650;font-size:.88rem}

@@ -82,6 +82,20 @@ function Status({cart,caps}:{cart:Cart,caps:Caps}) {
   </div>
 }
 
+// R48: the default budget as a progress bar (owner picked "Option 1: Progress Bar"): spent / budget, a bar,
+// and what is left or over. role=meter (not progressbar): it is a level, not a task finishing. The bar caps at
+// 100 %; going over is said in words and colour, never by colour alone.
+function Budget({total,budget}:{total:number,budget:number}) {
+  const over=total>budget
+  const pct=budget>0?Math.min(100,Math.round(total/budget*100)):100
+  return <section className={s.budget} aria-label="Default budget" data-over={over||undefined}>
+    <div className={s.budgetHead}><span><Icon name="wallet" size={16}/> Budget</span><b className="num">{money(total)} / {money(budget)}</b></div>
+    <div className={s.bar} role="meter" aria-label="Budget used" aria-valuemin={0} aria-valuemax={budget} aria-valuenow={Math.min(total,budget)}
+      aria-valuetext={money(total)+' of '+money(budget)+(over?', over budget':'')}><span style={{width:pct+'%'}}/></div>
+    <p className={over?s.over:s.meta}>{over?money(total-budget)+' over budget':money(budget-total)+' remaining'}</p>
+  </section>
+}
+
 function Restrictions({cart}:{cart:Cart}) {
   const {saved,chat}=cart.restrictions
   const chatLimits=[...chat.diets.map(d=>labels[d]),...(chat.allergens.length?['avoid '+tags(chat.allergens)]:[]),
@@ -90,8 +104,8 @@ function Restrictions({cart}:{cart:Cart}) {
   return <section className={s.facts} aria-label="Order restrictions">
     <div className={s.factsHead}><h3><Icon name="shield" size={15}/> Applied to suggestions</h3><Link href="/account" className={s.small}>Edit profile</Link></div>
     <dl>
-      <dt>Diet</dt><dd>{labels[saved.diet]} <small>· profile</small></dd>
-      <dt>Allergens</dt><dd>{saved.allergens.length?tags(saved.allergens):'None saved'}{saved.allergens.length>0&&<small> · profile</small>}
+      <dt>Diet</dt><dd><Icon name="leaf" size={14} className={s.factIcon}/>{labels[saved.diet]} <small>· profile</small></dd>
+      <dt>Allergens</dt><dd><Icon name="alert" size={14} className={s.factIcon}/>{saved.allergens.length?tags(saved.allergens):'None saved'}{saved.allergens.length>0&&<small> · profile</small>}
         {tagged&&<small className={s.block}>Tag-based ordering on: {tagged}</small>}</dd>
       {chatLimits.length>0&&<><dt>This chat</dt><dd>{chatLimits.join(' · ')}<small className={s.block}>Only for this chat, not saved.</small></dd></>}
     </dl>
@@ -418,7 +432,7 @@ export default function Genie() {
           {availability.kind!=='signedOut'&&availability.kind!=='origin'&&
             <button type="button" className={s.iconButton} disabled={busy} onClick={()=>void send('')} aria-label="Refresh cart" title="Refresh cart"><Icon name="refresh" size={16}/></button>}</div>
         {!cart?<div className={s.empty}>{availability.kind==='checking'&&<div className={s.skeleton} aria-hidden="true"><span/><span/></div>}<p>{view.cart||'Checking your cart…'}</p></div>:<>
-          {!cart.items.length && <div className={s.empty}><Icon name="cart" size={22}/><p>Your cart is empty.</p><small>Ask Genie for a dish, then tap Add.</small></div>}
+          {!cart.items.length && <div className={s.empty}><span className={s.emptyArt} aria-hidden="true"><Icon name="basket" size={34}/><Icon name="sparkles" size={13}/></span><p>Your cart is empty.</p><small>Ask Genie for a dish, then tap Add.</small></div>}
           {cart.items.map(item=><div className={s.line} key={item.dish_id}>
             <span className={s.item}>{item.name}<small className="num">{money(item.unit_price)} each{itemsBlocked&&cart.restrictions.blockedItems.includes(item.dish_id)&&<b className={s.flag}> · can’t be ordered</b>}</small></span>
             {ready?.model?<span className={s.stepper}>
@@ -430,7 +444,7 @@ export default function Genie() {
             </span>:<span>× {item.quantity}</span>}
             <strong className="num">{money(item.line_total)}</strong></div>)}
           {cart.items.length>0&&<div className={s.total}><span>Total</span><b className="num">{money(cart.total)}</b></div>}
-          <p className={cart.total>cart.budget?s.over:s.meta}>Default budget {money(cart.budget)} · {cart.total>cart.budget?money(cart.total-cart.budget)+' over':money(cart.budget-cart.total)+' left'}</p>
+          <Budget total={cart.total} budget={cart.budget}/>
           {cart.restrictions.chat.cap!==null&&<p className={cart.total>cart.restrictions.chat.cap?s.over:s.meta}>
             {cart.restrictions.chat.cap<0?'Chat spending limit: no order fits':'Chat spending limit '+money(cart.restrictions.chat.cap)}</p>}
           {ready?.model&&ready.checkout&&cart.items.length>0&&<button type="button" className={cart.blocked?s.ghost:s.primary} disabled={!canChat} onClick={()=>void send('checkout')}><Icon name="receipt" size={16}/>Review order</button>}
