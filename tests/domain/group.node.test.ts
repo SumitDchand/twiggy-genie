@@ -6,7 +6,7 @@ import {createCommerceService} from '../../src/domain/commerce.ts'
 import {createGroupService, digestOf, friendBlock, GROUP_LIMITS, type GroupItem, type GroupRecord, type GroupRepo} from '../../src/domain/group.ts'
 import {createGroupRoute} from '../../src/server/groupRoute.ts'
 import type {Dish, Restaurant, UserContext} from '../../src/domain/types.ts'
-import {makeMemoryRepo} from './memoryRepo.ts'
+import {makeMemoryRepo, type MemoryFaults} from './memoryRepo.ts'
 
 const read = (f:string) => JSON.parse(readFileSync(new URL('../../' + f, import.meta.url), 'utf8'))
 const restaurants:Restaurant[] = read('twiggy_genie_v1/restaurants.json')
@@ -43,12 +43,13 @@ function world() {
   const host = user('host-1'), friend = user('friend-1', {diet:'veg'}), nutty = user('friend-2', {allergens:['peanut'], allergenTagsAcknowledged:true}),
     unacked = user('friend-3', {allergens:['peanut']})
   const extra = Array.from({length:GROUP_LIMITS.FRIENDS + 1}, (_, i) => user('crowd-' + i))
-  const repo = makeMemoryRepo({users:[host, friend, nutty, unacked, ...extra], restaurants, dishes})
+  const faults:MemoryFaults = {}
+  const repo = makeMemoryRepo({users:[host, friend, nutty, unacked, ...extra], restaurants, dishes}, faults)
   const commerce = createCommerceService(repo)
   let clock = Date.UTC(2026, 11, 25, 7, 0)
   const groups = memoryGroups()
   const service = createGroupService(groups, commerce, () => new Date(clock))
-  return {host, friend, nutty, unacked, extra, commerce, groups, service, tick:(ms:number) => { clock += ms }}
+  return {host, friend, nutty, unacked, extra, commerce, groups, service, faults, tick:(ms:number) => { clock += ms }}
 }
 
 test('a host needs a dish in the cart; the link stores only a digest and lasts 3 hours', async () => {
@@ -160,4 +161,53 @@ test('POST /api/group: same origin, JSON, signed in; errors never change anythin
 test('friendBlock is conservative about unrecognised allergy labels', () => {
   assert.match(friendBlock(user('x', {unrecognizedAllergens:['kiwi']}), vegPlain)!, /can’t check/)
   assert.equal(friendBlock(user('x'), vegPlain), null)
+})
+
+// R43: the host picks how long the link stays open; anything but the offered spans falls back to 3 hours.
+test('the host picks 30, 60, 120 or 180 minutes; other values mean 3 hours', async () => {
+  const w = world()
+  assert.ok((await w.commerce.addToCart(w.host, {dish_id:vegPlain.id, quantity:1, mode:'add'})).ok)
+  const start = Date.UTC(2026, 11, 25, 7, 0)
+  for (const [asked, minutes] of [[30, 30], [60, 60], [120, 120], [180, 180], [45, 180], ['30', 180], [-5, 180], [undefined, 180]] as const) {
+    const made = await w.service.create(w.host, asked)
+    assert.ok(made.ok)
+    assert.equal(made.ok && Date.parse(made.value.expiresAt) - start, minutes * 60_000, String(asked))
+  }
+  const short = await w.service.create(w.host, 30)
+  assert.ok(short.ok)
+  assert.ok(short.ok && (await w.service.add(short.value.token, w.friend, vegPlain.id, 'Asha')).ok)
+  w.tick(30 * 60_000)
+  const late = short.ok ? await w.service.add(short.value.token, w.friend, vegPlain.id, 'Asha') : null
+  assert.equal(late && !late.ok && late.error, 'CLOSED')
+})
+
+test('the route passes the chosen minutes through', async () => {
+  let got:unknown = 'unset'
+  const route = createGroupRoute({origin:'http://g.test', user:async () => user('host-9'),
+    service:{create:async (_me:UserContext, minutes:unknown) => { got = minutes; return {ok:true, value:{token:'t', expiresAt:'x', restaurant:'r'}} }} as never})
+  const r = await route(new Request('http://g.test/api/group', {method:'POST', headers:{origin:'http://g.test', 'content-type':'application/json'},
+    body:JSON.stringify({action:'create', minutes:60})}))
+  assert.equal(r.status, 200)
+  assert.equal(got, 60)
+})
+
+// R43: two people editing the host's cart at once (Swiggy's write-up names lost orders as the main group-cart risk).
+test('a friend’s add that loses a cart race is retried; one that keeps losing records nothing and says so', async () => {
+  const w = world()
+  assert.ok((await w.commerce.addToCart(w.host, {dish_id:vegPlain.id, quantity:1, mode:'add'})).ok)
+  const made = await w.service.create(w.host)
+  assert.ok(made.ok)
+  const token = made.ok ? made.value.token : ''
+  w.faults.casFailures = 1
+  const raced = await w.service.add(token, w.friend, vegPlain.id, 'Asha')
+  assert.equal(w.faults.casFailures, 0)
+  assert.ok(raced.ok)
+  assert.equal(raced.ok && raced.value.cart.items[0]!.quantity, 2)
+  w.faults.casFailures = 50
+  const lost = await w.service.add(token, w.friend, vegPlain.id, 'Asha')
+  w.faults.casFailures = 0
+  assert.equal(!lost.ok && lost.error, 'CONFLICT')
+  assert.deepEqual((await w.groups.items(digestOf(token))).map(i => i.quantity), [1])
+  const cart = await w.commerce.viewCart(w.host)
+  assert.equal(cart.ok && cart.value.items[0]!.quantity, 2)
 })

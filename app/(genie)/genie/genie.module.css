@@ -276,3 +276,9 @@ details.activity .stepList {border-top:1px solid var(--line)}
 .inviteLink input {flex:1;min-width:0;font:.8rem var(--mono);min-height:var(--control-h-sm);padding:.3rem .5rem;border:1px solid var(--field-border);
   border-radius:var(--radius-md);background:var(--sunken);color:var(--ink)}
 .page .inviteLink .iconButton {margin-left:0}
+.inviteNew {display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+.inviteNew label {display:flex;align-items:center;gap:.4rem;color:var(--muted)}
+.inviteNew select {font:inherit;min-height:var(--control-h-sm);padding:.2rem .4rem;border:1px solid var(--field-border);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink)}
+.page .inviteNew .ghost {margin-top:0}
+.invite .meta svg {vertical-align:-2px}
+.groupFeed {margin:0;padding-left:1.1rem;display:grid;gap:.15rem}

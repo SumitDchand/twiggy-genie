@@ -13,7 +13,8 @@ import {OTHER_STARTERS} from '../../../src/agent/starters.ts'
 import {ThemeToggle} from '../../ThemeToggle.tsx'
 import {Icon,type IconName} from '../../icons.tsx'
 import {recognitionCtor,speakable,voiceAction,VOICE_NOTE,type Recognition} from './voice.ts'
-import {groupCall,GROUP_LINK_KEY} from '../group/link.ts'
+import {clock as clockTime,friendLines,groupCall,GROUP_LINK_KEY,LINK_MINUTES,readLink,type StoredLink} from '../group/link.ts'
+import type {GroupView} from '../../../src/domain/group.ts'
 
 const money=(n:number)=>'₹'+n.toLocaleString('en-IN')
 const reasons:Record<string,string>={ABOVE_2000:'above ₹2,000',OVER_BUDGET:'above your default budget'}
@@ -109,30 +110,72 @@ function ClosingNote({closing}:{closing:{restaurant:string,at:string,minutes:num
     <Icon name="clock" size={15}/> {closingText(closing,left)}</p>
 }
 
+// Browser capabilities never change while the page is open, so useSyncExternalStore needs no subscription.
+const noop=()=>()=>{}
+
 // R42 (bonus X3): invite friends to add dishes to this cart from a shared link. The link is kept for this tab only.
-function Invite({busy}:{busy:boolean}) {
-  const [link,setLink]=useState(()=>typeof window==='undefined'?null:sessionStorage.getItem(GROUP_LINK_KEY))
+// R43: the host picks how long the link stays open, shares it with the system share sheet (WhatsApp and so on),
+// and sees friends' adds every 10 s while this tab is visible. The link closes when an order is placed.
+function Invite({busy,cartTotal,onRefresh}:{busy:boolean,cartTotal:number,onRefresh:()=>void}) {
+  const [link,setLink]=useState<StoredLink|null>(()=>typeof window==='undefined'?null:readLink(sessionStorage.getItem(GROUP_LINK_KEY)))
+  const [minutes,setMinutes]=useState<number>(60)
+  const [group,setGroup]=useState<GroupView|null>(null)
   const [note,setNote]=useState('')
   const [copied,setCopied]=useState(false)
+  const canShare=useSyncExternalStore(noop,()=>typeof navigator.share==='function',()=>false)
+  const token=link?.token
+  useEffect(()=>{
+    if (!token) return
+    let stop=false
+    const tick=async()=>{
+      if (document.hidden) return
+      const {status,data}=await groupCall<GroupView>({action:'view',token})
+      if (stop) return
+      if (status===200&&data.open) {setGroup(data);return}
+      if (status===200||status===404||status===410) {
+        sessionStorage.removeItem(GROUP_LINK_KEY);setLink(null);setGroup(null)
+        setNote('Your group link has closed. Make a new one to invite friends again.')
+      }
+    }
+    void tick()
+    const id=setInterval(()=>void tick(),10_000)
+    return ()=>{stop=true;clearInterval(id)}
+  },[token])
   async function create() {
     setNote('Creating a link…')
-    const {status,data}=await groupCall<{token:string,expiresAt:string,restaurant:string}>({action:'create'})
+    const {status,data}=await groupCall<{token:string,expiresAt:string,restaurant:string}>({action:'create',minutes})
     if (status!==200) {setNote(data.message??'Couldn’t create a link.');return}
-    const url=window.location.origin+'/group#'+data.token
-    sessionStorage.setItem(GROUP_LINK_KEY,url);setLink(url);setCopied(false)
-    setNote('Open until '+new Date(data.expiresAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})+'. Friends sign in, then add dishes from '+data.restaurant+'.')
+    const next={url:window.location.origin+'/group#'+data.token,token:data.token,expiresAt:data.expiresAt}
+    sessionStorage.setItem(GROUP_LINK_KEY,JSON.stringify(next));setLink(next);setGroup(null);setCopied(false)
+    setNote('Friends sign in, then add dishes from '+data.restaurant+'.')
   }
+  async function share(url:string) {
+    try { await navigator.share({title:'Twiggy group order',text:'Add your dishes to my Twiggy order:',url}) } catch { /* dismissed */ }
+  }
+  const expiresAt=group?.expiresAt??link?.expiresAt
+  const added=group?friendLines(group.cart.items):[]
   return <div className={s.invite}>
     <div><strong><Icon name="users" size={15}/> Group order</strong>
-      <small>Friends add dishes to this cart from a link (tap refresh to see them). You review and place the order here.</small></div>
-    {link?<div className={s.inviteLink}>
-        <input readOnly aria-label="Group order link" value={link} onFocus={e=>e.currentTarget.select()}/>
+      <small>Friends add dishes to this cart from a link. You review and place the order here; that closes the link.</small></div>
+    {link?<>
+      <div className={s.inviteLink}>
+        <input readOnly aria-label="Group order link" value={link.url} onFocus={e=>e.currentTarget.select()}/>
+        {canShare&&<button type="button" className={s.iconButton} aria-label="Share group link" title="Share link"
+          onClick={()=>void share(link.url)}><Icon name="share" size={16}/></button>}
         <button type="button" className={s.iconButton} aria-label="Copy group link" title="Copy link"
-          onClick={()=>void navigator.clipboard?.writeText(link).then(()=>setCopied(true))}><Icon name={copied?'check':'copy'} size={16}/></button>
-        <a href={link.slice(window.location.origin.length)} className={s.small}>Open</a>
+          onClick={()=>void navigator.clipboard?.writeText(link.url).then(()=>setCopied(true))}><Icon name={copied?'check':'copy'} size={16}/></button>
+        <a href={link.url.slice(window.location.origin.length)} className={s.small}>Open</a>
       </div>
-      :<button type="button" className={s.ghost} disabled={busy} onClick={()=>void create()}><Icon name="link" size={16}/>Invite friends</button>}
-    {link&&<button type="button" className={s.link} disabled={busy} onClick={()=>void create()}>New link</button>}
+      {expiresAt&&<p className={s.meta}><Icon name="clock" size={14}/> Open until {clockTime(expiresAt)}{group?' · '+group.people+(group.people===1?' friend':' friends')+' joined':''}</p>}
+      {added.length>0&&<ul className={s.groupFeed} aria-label="Added by friends">{added.map(t=><li key={t}>{t}</li>)}</ul>}
+      {group&&group.cart.total!==cartTotal&&<button type="button" className={s.ghost} disabled={busy} onClick={onRefresh}>
+        <Icon name="refresh" size={16}/>Friends changed the cart · Update cart</button>}
+      <button type="button" className={s.link} disabled={busy} onClick={()=>void create()}>New link</button>
+    </>:<div className={s.inviteNew}>
+      <label>Open for <select value={minutes} disabled={busy} onChange={e=>setMinutes(Number(e.target.value))}>
+        {LINK_MINUTES.map(m=><option key={m} value={m}>{m<60?m+' min':m/60+(m===60?' hour':' hours')}</option>)}</select></label>
+      <button type="button" className={s.ghost} disabled={busy} onClick={()=>void create()}><Icon name="link" size={16}/>Invite friends</button>
+    </div>}
     {note&&<p className={s.meta} role="status">{note}</p>}
   </div>
 }
@@ -186,7 +229,11 @@ export default function Genie() {
     // streamed outcome and warns; account failures clear everything. Nothing is retried.
     const result=await request({fetch:(input,init)=>fetch(input,init),message:text,cursor:ready?.cursor??'',
       signal:turn.signal,deadlineMs:text?DEADLINE.message:DEADLINE.sync,current:turn.current,
-      receive:event=>setShown(old=>receive(old,event))})
+      receive:event=>{
+        // R43: the server closes the host's group link when an order is placed; forget it in this tab too.
+        if (event.type==='order') sessionStorage.removeItem(GROUP_LINK_KEY)
+        setShown(old=>receive(old,event))
+      }})
     turn.end()
     if (!result) return
     setShown(old=>settle(old,text,result))
@@ -216,7 +263,6 @@ export default function Genie() {
   },[guard])
   function submit(e:FormEvent) {e.preventDefault();if (message.trim()) void send(message.trim())}
   // R42 (bonus X1): voice in and out. Feature-detected in the browser; nothing is shown where it is unsupported.
-  const noop=()=>()=>{}
   const canListen=useSyncExternalStore(noop,()=>!!recognitionCtor(window),()=>false)
   const canSpeak=useSyncExternalStore(noop,()=>'speechSynthesis' in window,()=>false)
   const [listening,setListening]=useState(false)
@@ -386,7 +432,7 @@ export default function Genie() {
           <button type="button" role="switch" aria-checked={!!ready.useHistory} aria-label="Order history" className={s.toggle} disabled={busy}
             onClick={()=>void send(ready.useHistory?'stop using order history':'use order history')}><span aria-hidden="true"/></button>
         </div>}
-        {ready?.model&&ready.checkout&&cart&&cart.items.length>0&&<Invite busy={busy}/>}
+        {ready?.model&&ready.checkout&&cart&&cart.items.length>0&&<Invite busy={busy} cartTotal={cart.total} onRefresh={()=>void send('')}/>}
         {ready?.model&&<button type="button" className={s.ghost} disabled={busy} onClick={newChat}>Start new chat</button>}
         {cart&&<>
           {ready?.model&&<p className={s.note}>Depending on server configuration, chat messages may be sent to an external AI model provider; don’t include personal or health details.</p>}

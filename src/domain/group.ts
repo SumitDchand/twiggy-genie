@@ -7,8 +7,9 @@
  * and allergies are checked as well (a friend eats what they add). Only the host can check out, and only through the
  * usual review and "yes" in Genie: a link can never place, cancel or confirm an order.
  *
- * Limits: a link lasts 3 hours, one open link per host, at most 8 people besides the host, at most 10 portions per
- * friend. Tokens are random 256-bit values; only their SHA-256 digest is stored.
+ * Limits: a link lasts 30 minutes to 3 hours (the host picks) and closes when the host places an order (R43);
+ * one open link per host, at most 8 people besides the host, at most 10 portions per friend.
+ * Tokens are random 256-bit values; only their SHA-256 digest is stored.
  */
 import {createHash, randomBytes} from 'node:crypto'
 import {allergenTagsAcknowledged, dietAllows} from './eligibility.ts'
@@ -16,6 +17,8 @@ import type {CommerceService} from './commerce.ts'
 import type {CartView, Dish, DishView, UserContext} from './types.ts'
 
 export const GROUP_LIMITS = {HOURS: 3, FRIENDS: 8, PORTIONS: 10} as const
+/** R43: the host picks how long friends can add (an "order by" time, as in Uber Eats and DoorDash). */
+export const GROUP_MINUTES = [30, 60, 120, 180] as const
 
 export type GroupRecord = {digest: string, hostUserId: string, restaurantId: string, expiresAt: Date, closedAt: Date | null}
 export type GroupItem = {userId: string, displayName: string, dishId: string, quantity: number}
@@ -69,13 +72,14 @@ export function createGroupService(repo: GroupRepo, commerce: CommerceService, n
     return g ? {ok: true, value: g} : fail('NOT_FOUND', 'This group link isn’t valid.')
   }
 
-  async function create(me: UserContext): Promise<GroupResult<{token: string, expiresAt: string, restaurant: string}>> {
+  async function create(me: UserContext, minutes: unknown = 180): Promise<GroupResult<{token: string, expiresAt: string, restaurant: string}>> {
+    const span = GROUP_MINUTES.find(m => m === minutes) ?? 180
     const cart = await commerce.viewCart(me, {})
     if (!cart.ok) return fail('CART', 'Your cart couldn’t be read. Try again.')
     if (!cart.value.restaurant_id || !cart.value.items.length)
       return fail('EMPTY_CART', 'Add one dish first: the group orders from the restaurant in your cart.')
     const token = randomBytes(32).toString('base64url')
-    const expiresAt = new Date(now().getTime() + GROUP_LIMITS.HOURS * 3600_000)
+    const expiresAt = new Date(now().getTime() + span * 60_000)
     await repo.open({digest: digestOf(token), hostUserId: me.userId, restaurantId: cart.value.restaurant_id, expiresAt, closedAt: null})
     return {ok: true, value: {token, expiresAt: expiresAt.toISOString(), restaurant: plain(cart.value.restaurant_name ?? '')}}
   }
@@ -122,8 +126,10 @@ export function createGroupService(repo: GroupRepo, commerce: CommerceService, n
     }
     // The host's own rules (diet, allergens, open restaurant, one restaurant, line limit) are applied here.
     const added = await commerce.addToCart(host(g), {dish_id: dishId, quantity: 1, mode: 'add'})
+    // R43: a cart race that outlasts commerce's own retry is CONFLICT (409, try again), not a refusal.
+    if (!added.ok && added.error.code === 'CART_CONFLICT') return fail('CONFLICT', 'The cart changed at the same moment. Try again.')
     if (!added.ok) return fail('NOT_ALLOWED', added.error.code === 'DIFFERENT_RESTAURANT' ? 'The host’s cart now has another restaurant, so this link can’t add dishes.' :
-      added.error.code === 'CART_CONFLICT' ? 'The cart changed at the same moment. Try again.' : 'This dish can’t be added for the host’s order.')
+      'This dish can’t be added for the host’s order.')
     await repo.change(g.digest, {userId: me.userId, displayName: name.trim(), dishId}, 1)
     return view(token, me)
   }

@@ -23,7 +23,7 @@ import type {WeatherSource} from '../../src/agent/weather.ts'
 const read = (f:string) => JSON.parse(readFileSync(new URL('../../' + f, import.meta.url), 'utf8'))
 const origin = 'http://genie.test'
 
-function world(budget = 500, weather?:WeatherSource) {
+function world(budget = 500, weather?:WeatherSource, orderPlaced?:(userId:string) => Promise<void>) {
   const base = read('src/domain/examples/slice1.json').fixture_users.u_example
   // Matches the reported profile: saved vegetarian diet, ₹500 default budget, no saved allergens.
   const user = {...base, userId:'r34-veg', diet:'veg', allergens:[], unrecognizedAllergens:[], budget} as UserContext
@@ -37,7 +37,8 @@ function world(budget = 500, weather?:WeatherSource) {
   const model:GenieModel = {async decide(input, signal) { seen.push(input.message); return planner.decide(input, signal) }}
   const tools:Tools & {close():Promise<void>} = {checkout:true, async close() {},
     async call(name, args) { calls.push({name, args}); const r = await registry.call(user, name as never, args ?? {}); return {isError:r!.isError, data:r!.structuredContent} }}
-  const chat = createChat({origin, model, ...(weather ? {weather} : {}), session:async () => ({key:'r34', profileVersion:user.profileVersion, expires:Date.now() + 3600e3, city:user.city, open:async () => tools})})
+  const chat = createChat({origin, model, ...(weather ? {weather} : {}), ...(orderPlaced ? {orderPlaced} : {}),
+    session:async () => ({key:'r34', profileVersion:user.profileVersion, expires:Date.now() + 3600e3, city:user.city, userId:user.userId, open:async () => tools})})
   let cursor = ''
   async function say(message:string) {
     const before = calls.length
@@ -395,5 +396,24 @@ describe('R34 · browse, order commands and time-of-day suggestions', () => {
     const n = asked.length
     await w.say('checkout')
     expect(asked.length).toBe(n) // button commands never look up the weather
+  })
+})
+
+// R43 (bonus X3): a placed order closes the host's group link, so friends cannot add to the next, empty cart.
+describe('R43 · placing an order closes the host’s group link', () => {
+  test('the hook runs once, only for the turn that placed the order, and its failure never breaks the chat', async () => {
+    const closed:string[] = []
+    const w = world(2000, undefined, async id => { closed.push(id); throw new Error('no tg_groups table') })
+    await w.say('')
+    await w.say('paneer butter masala')
+    await w.say('add the first one')
+    await w.say('checkout')
+    expect(closed).toEqual([])
+    const placed = await w.say('yes')
+    expect(placed.text).toMatch(/^Order [0-9a-f-]{36} placed for ₹/)
+    expect(closed).toEqual(['r34-veg'])
+    const after = await w.say('track my order')
+    expect(after.text).not.toMatch(/Connection interrupted/)
+    expect(closed).toEqual(['r34-veg'])
   })
 })

@@ -8,7 +8,7 @@ import {encodeMemory,type MemoryStore} from './memoryStore.ts'
 
 // Session key is server-derived. A new cursor is issued only at the end of each stream.
 // Never reconstruct a preview, history, owner or tool result from browser input.
-export type Session = {key:string,profileVersion:number,expires:number,city?:string,open:(signal:AbortSignal)=>Promise<Tools&{close():Promise<void>}>}
+export type Session = {key:string,profileVersion:number,expires:number,city?:string,userId?:string,open:(signal:AbortSignal)=>Promise<Tools&{close():Promise<void>}>}
 // A turn holds a lease longer than its own 45 s abort, so an instance that dies mid-turn unlocks the session.
 const LEASE_MS=60000
 interface Options {
@@ -18,6 +18,8 @@ interface Options {
   model:GenieModel|null
   /** R42 (bonus X4): optional live weather by city; absent in tests and when TWIGGY_WEATHER=off. */
   weather?:WeatherSource
+  /** R43: called once after a turn placed an order (closes the host's group link). Failures are ignored. */
+  orderPlaced?:(userId:string)=>Promise<void>
   now?:()=>number
   /** Shared conversation storage. Defaults to process memory; production passes PostgreSQL (chatStore.ts). */
   store?:ChatStore
@@ -48,7 +50,7 @@ async function input(req:Request) {
 const remembered=(s:{tastes:Parameters<typeof encodeMemory>[0]['tastes'],useHistory:boolean,recentOrders:string[]})=>
   encodeMemory({tastes:s.tastes,useHistory:s.useHistory,recentOrders:s.recentOrders})
 
-export function createChat({session,origin,accountConfigured,model,now=Date.now,store=memoryChatStore(),memory,weather}:Options) {
+export function createChat({session,origin,accountConfigured,model,now=Date.now,store=memoryChatStore(),memory,weather,orderPlaced}:Options) {
   const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff',
     ...(!model?{'X-Genie-Chat':'disabled'}:{})}
   const fail=(status:number)=>new Response(null,{status,headers})
@@ -102,7 +104,9 @@ export function createChat({session,origin,accountConfigured,model,now=Date.now,
     const encoder=new TextEncoder()
     const stream=new ReadableStream({
       async start(controller) {
+        let placed=false
         const emit=(event:Event)=>{
+          if (event.type==='order') placed=true
           if (!abort.signal.aborted) controller.enqueue(encoder.encode(JSON.stringify(event)+'\n'))
         }
         let tools:Awaited<ReturnType<Session['open']>>|undefined
@@ -127,6 +131,8 @@ export function createChat({session,origin,accountConfigured,model,now=Date.now,
         // R32: keep changed preferences for the account's later sessions (best effort; the chat itself is saved above).
         if (memory && remembered(state)!==before)
           await memory.save(user.key,{tastes:state.tastes,useHistory:state.useHistory,recentOrders:state.recentOrders}).catch(()=>{})
+        // R43: an order placed this turn closes the host's group link, so friends cannot add to the next, empty cart.
+        if (placed && orderPlaced && user.userId) await orderPlaced(user.userId).catch(()=>{})
         try {
           // R39: on the read-only sync that opens the page, the intro chips start with a dish this user can order.
           const starters=cursor&&!data.message&&tools?await starterChips(tools).catch(()=>undefined):undefined

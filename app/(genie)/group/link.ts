@@ -14,3 +14,32 @@ export async function groupCall<T>(body: Record<string, unknown>): Promise<{stat
     return {status: 0, data: {error: 'NETWORK', message: 'Couldn’t reach Twiggy. Check your connection and try again.'} as T & {error: string, message: string}}
   }
 }
+
+/** R43: how long a new link stays open, as the host picks it (the server accepts only these). */
+export const LINK_MINUTES = [30, 60, 120, 180] as const
+export type StoredLink = {url: string, token: string, expiresAt: string | null}
+/** The host's link as kept in this tab: JSON since R43, a plain URL before. Anything else is ignored. */
+export function readLink(raw: string | null): StoredLink | null {
+  if (!raw) return null
+  try {
+    const v: unknown = JSON.parse(raw)
+    if (v && typeof v === 'object') {
+      const {url, expiresAt} = v as Record<string, unknown>
+      const token = typeof url === 'string' ? groupToken(url.slice(url.indexOf('#'))) : null
+      return token && typeof url === 'string' ? {url, token, expiresAt: typeof expiresAt === 'string' ? expiresAt : null} : null
+    }
+  } catch { /* the pre-R43 plain URL */ }
+  const token = raw.includes('#') ? groupToken(raw.slice(raw.indexOf('#'))) : null
+  return token ? {url: raw, token, expiresAt: null} : null
+}
+export const clock = (iso: string) => new Date(iso).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})
+/** "Closes in 42 min" / "Closes in 1 h 5 min" / "Closing now". */
+export function closesIn(expiresAt: string, now: number) {
+  const left = Math.ceil((new Date(expiresAt).getTime() - now) / 60_000)
+  if (!(left > 0)) return 'Closing now'
+  return 'Closes in ' + (left >= 60 ? Math.floor(left / 60) + ' h' + (left % 60 ? ' ' + (left % 60) + ' min' : '') : left + ' min')
+}
+type Line = {name: string, by: readonly string[]}
+/** What friends have added, for the host's feed: "Asha added Rava Upma". The host's own portions are left out. */
+export const friendLines = (items: readonly Line[]) =>
+  items.filter(i => i.by.length > 0).map(i => i.by.join(', ') + ' added ' + i.name)

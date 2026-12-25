@@ -8,7 +8,7 @@ import s from '../genie/genie.module.css'
 import g from './group.module.css'
 import {ThemeToggle} from '../../ThemeToggle.tsx'
 import {Icon} from '../../icons.tsx'
-import {groupCall, groupToken, RETURN_KEY} from './link.ts'
+import {closesIn, groupCall, groupToken, RETURN_KEY} from './link.ts'
 import type {GroupView} from '../../../src/domain/group.ts'
 
 const money = (n:number) => '₹' + n.toLocaleString('en-IN')
@@ -27,10 +27,11 @@ export default function Group() {
   const [note, setNote] = useState<{tone:'ok'|'warn', text:string}|null>(null)
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [seenAt, setSeenAt] = useState(0)
 
   async function refresh(t:string) {
     const {status, data} = await groupCall<GroupView>({action:'view', token:t})
-    if (status === 200) setState({kind:'ready', view:data})
+    if (status === 200) { setState({kind:'ready', view:data}); setSeenAt(Date.now()) }
     else if (status === 401) setState({kind:'signedOut'})
     else setState({kind:'invalid', message:data.message ?? 'This group link isn’t available.'})
   }
@@ -86,7 +87,8 @@ export default function Group() {
         <section className={g.panel} aria-labelledby="group-title">
           <p className={s.label}><Icon name="users" size={13}/> Group order{view.isHost ? ' · you’re the host' : ''}</p>
           <h1 id="group-title">{view.restaurant}</h1>
-          <p className={g.muted}>{view.open ? 'Open until ' + until : 'This group order is closed.'} · {view.people === 1 ? '1 friend has added dishes' : view.people + ' friends have added dishes'}</p>
+          <p className={g.muted}>{view.open ? (seenAt ? closesIn(view.expiresAt, seenAt) + ' (open until ' + until + ')' : 'Open until ' + until)
+            : 'This group order is closed: the host placed the order, closed the link, or it timed out.'} · {view.people === 1 ? '1 friend has added dishes' : view.people + ' friends have added dishes'}</p>
           <p>Dishes go into the host’s cart. Only the host can place the order, in Genie, after reviewing it and saying yes. Orders are simulated: nothing is cooked, delivered or charged.</p>
           {view.isHost ? <div className={g.share}>
               <label htmlFor="group-link">Share this link with friends</label>

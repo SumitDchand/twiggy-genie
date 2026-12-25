@@ -32,7 +32,7 @@ export function createGroupRoute({origin, user, service}:Options) {
     try {
       let result:GroupResult<unknown>
       switch (body.action) {
-        case 'create': result = await service.create(me); break
+        case 'create': result = await service.create(me, body.minutes ?? 180); break
         case 'close': await service.close(me); return json(200, {closed:true})
         case 'view': result = await service.view(body.token, me); break
         case 'add': result = await service.add(body.token, me, body.dish_id, body.name); break

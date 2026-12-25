@@ -7,6 +7,7 @@ import {postgresPreferenceStore} from '../../../src/agent/memoryStore.ts'
 import {modelFromEnv} from '../../../src/server/model.server.ts'
 import {checkoutEnabled} from '../../../src/server/features.ts'
 import {openMeteo} from '../../../src/agent/weather.ts'
+import {postgresGroups} from '../../../src/db/groups.ts'
 
 export const runtime='nodejs'
 const origin=process.env.APP_ORIGIN || (process.env.NODE_ENV==='development'?'http://127.0.0.1:3000':undefined)
@@ -27,4 +28,6 @@ export const POST=createChat({
   session:webSession(store,checkout),
   // R42 (bonus X4): live weather for open suggestions (city coordinates only). TWIGGY_WEATHER=off disables it.
   ...(process.env.TWIGGY_WEATHER==='off'?{}:{weather:openMeteo(globalThis.fetch)}),
+  // R43: placing an order closes the host's open group link (best effort; chat ignores failures, e.g. no tg_groups table).
+  orderPlaced:userId=>postgresGroups(database).close(userId,new Date()),
 })

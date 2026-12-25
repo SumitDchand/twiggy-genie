@@ -28,7 +28,7 @@ export function webSession(store:ReturnType<typeof postgresAccounts>,checkout:bo
     const key=createHash('sha256').update(bearer).digest('hex')
     const current=await store.current(key)
     if (!current) return null
-    return {key,expires:current.expiresAt.getTime(),profileVersion:current.profile.profileVersion,city:current.profile.city,
+    return {key,expires:current.expiresAt.getTime(),profileVersion:current.profile.profileVersion,city:current.profile.city,userId:current.profile.userId,
       open:(signal:AbortSignal)=>openMcp(site,bearer,signal,{checkout})}
   }
 }
