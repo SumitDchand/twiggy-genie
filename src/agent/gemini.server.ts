@@ -3,6 +3,7 @@ import {Buffer} from 'node:buffer'
 import {versions} from 'node:process'
 import {CONSENT_PROMPTS,NEXT_PROMPTS,type GenieModel,type ModelInput,type NextPrompt,type Proposal} from './contract.ts'
 import {CUISINES} from '../domain/types.ts'
+import {modelError} from './failover.ts'
 
 if (typeof window!=='undefined'||!versions.node) throw Error('Server runtime required')
 
@@ -199,6 +200,8 @@ export function createGeminiModel(config:Config):GenieModel {
     const signal=AbortSignal.any([caller,timer.signal])
     const timeout=setTimeout(()=>timer.abort(),timeoutMs)
     let interrupt:(()=>void)|undefined
+    // R47 (D-18): whether Gemini answered; a failure before that is "busy" (failover.ts).
+    let answered=false
     try {
       signal.throwIfAborted()
       const json=body(input)
@@ -208,10 +211,13 @@ export function createGeminiModel(config:Config):GenieModel {
       })
       const request=send(url,{method:'POST',redirect:'error',cache:'no-store',credentials:'omit',signal,
         headers:{'content-type':'application/json','x-goog-api-key':apiKey},body:json})
-        .then(response=>readJson(response,signal)).then(parse)
+        .then(response=>{
+          if (response.status===200) answered=true
+          return readJson(response,signal)
+        }).then(parse)
       return await Promise.race([request,cancelled])
     } catch {
-      throw Error('Model request unavailable')
+      throw modelError(answered?'invalid':'busy')
     } finally {
       clearTimeout(timeout)
       if (interrupt) signal.removeEventListener('abort',interrupt)

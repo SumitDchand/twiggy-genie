@@ -10,6 +10,11 @@
 //   429 (the daily limit) stops the run instead of silently falling back.
 //   --phrases (R35): run the everyday-language set below (one fresh synthetic user and one turn each) instead of the
 //   40 organiser intents, and classify each reply.
+//   R47 (D-18): --provider gemini --model gemini-… (GEMINI_API_KEY) runs Gemini alone. With --provider groq,
+//   --failover gemini-… adds Gemini as the second planner (Groq → Gemini → rule planner, Groq resting
+//   --cooldown-ms, default 60000, after a busy failure), as the app does with GENIE_FAILOVER_PROVIDER=gemini.
+//   --fail groq or --fail groq,gemini answers that provider's requests with a synthetic 503 before any network
+//   call, to exercise the switch. Each turn records which planner answered (groq, gemini, rule or fast-path).
 //   --metrics: write per-call and per-turn measurements (status, ms, tokens, waits, fallbacks, writer checks; never
 //   keys or provider text other than Genie's own reply) as JSON.
 // Each intent: POST /api/eval/token (fresh synthetic user with the intent's profile) → the real Genie controller
@@ -23,6 +28,8 @@ import {checkedWriting, turn as genieTurn, newConversation} from '../src/agent/g
 import {openMcp} from '../src/agent/mcp.ts'
 import {createLocalPlanner} from '../src/agent/planner.ts'
 import {createOpenAICompatibleModel, createOpenAICompatibleWriter, type Effort, type Usage} from '../src/agent/openai.server.ts'
+import {createGeminiModel} from '../src/agent/gemini.server.ts'
+import {createFailoverModel} from '../src/agent/failover.ts'
 import type {Event, GenieModel} from '../src/agent/contract.ts'
 import {loadIntents, type TokenProfile} from '../src/eval/intents.ts'
 import {loadCatalog, type TurnEvent} from '../src/eval/score.ts'
@@ -30,30 +37,38 @@ import {execute, plan, summarize, type Transport} from '../src/eval/runner.ts'
 
 const a = parseArgs({args:process.argv.slice(2), options:{site:{type:'string'}, ids:{type:'string'}, limit:{type:'string'}, json:{type:'boolean'},
   'ack-allergen-tags':{type:'boolean'}, provider:{type:'string'}, model:{type:'string'}, writer:{type:'string'}, effort:{type:'string'},
-  'planner-gap-ms':{type:'string'}, 'writer-gap-ms':{type:'string'}, phrases:{type:'boolean'}, match:{type:'string'}, metrics:{type:'string'}}}).values
+  'planner-gap-ms':{type:'string'}, 'writer-gap-ms':{type:'string'}, phrases:{type:'boolean'}, match:{type:'string'}, metrics:{type:'string'},
+  failover:{type:'string'}, fail:{type:'string'}, 'cooldown-ms':{type:'string'}, 'gemini-gap-ms':{type:'string'}}}).values
 const site = new URL(a.site ?? 'http://127.0.0.1:3291').origin
 if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(site)) { console.error('Loopback sites only.'); process.exit(2) }
 
 // ---- R35 measurement ----
 type CallRecord = Usage & {intent:string, turn:number}
 type TurnRecord = {intent:string, turn:number, message:string, ms:number, waitMs:number, plannerMs:number, writerMs:number,
-  planner:'fast-path'|'ai'|'rule', proposal:string|null, fallback:boolean, writer:'none'|'used'|'rejected'|'failed', choices:number,
+  planner:'fast-path'|'ai'|'rule', by:'fast-path'|'groq'|'gemini'|'rule', failed:string[], proposal:string|null, fallback:boolean, writer:'none'|'used'|'rejected'|'failed', choices:number,
   next:string[], nextFrom:'ai'|'code', reply:string}
 const calls:CallRecord[] = []
 const turns:TurnRecord[] = []
 const rate = new Map<string, {remainingRequests:string|null, remainingTokens:string|null}>()
 let current = {intent:'', turn:0, waitMs:0}
 let exhausted:string|undefined
-let stats:{proposal:string|null, aiCalled:boolean, fallback:boolean, writer:TurnRecord['writer'], choices:number} =
-  {proposal:null, aiCalled:false, fallback:false, writer:'none', choices:0}
+let stats:{proposal:string|null, aiCalled:boolean, fallback:boolean, writer:TurnRecord['writer'], choices:number, by:TurnRecord['by'], failed:string[]} =
+  {proposal:null, aiCalled:false, fallback:false, writer:'none', choices:0, by:'fast-path', failed:[]}
+let forcedFailures = 0
 
 const provider = a.provider
-if (provider && provider !== 'groq') { console.error('Only --provider groq.'); process.exit(2) }
-const apiKey = provider === 'groq' ? process.env.GROQ_API_KEY : undefined
+if (provider && provider !== 'groq' && provider !== 'gemini') { console.error('Only --provider groq or gemini.'); process.exit(2) }
+const apiKey = provider === 'groq' ? process.env.GROQ_API_KEY : provider === 'gemini' ? process.env.GEMINI_API_KEY : undefined
 if (provider && (!apiKey || !a.model)) { console.error('--provider needs --model and the provider key in the environment.'); process.exit(2) }
+if (provider === 'gemini' && (a.writer || a.failover)) { console.error('--writer and --failover need --provider groq.'); process.exit(2) }
+const geminiKey = a.failover ? process.env.GEMINI_API_KEY : undefined
+if (a.failover && (provider !== 'groq' || !geminiKey || !/^gemini-/.test(a.failover))) { console.error('--failover gemini-… needs --provider groq and GEMINI_API_KEY.'); process.exit(2) }
+const fail = new Set((a.fail ?? '').split(',').filter(Boolean))
+if ([...fail].some(f => f !== 'groq' && f !== 'gemini')) { console.error('--fail takes groq and/or gemini.'); process.exit(2) }
 const effort = a.effort as Effort | undefined
 const gaps:Record<string, number> = {}
-if (a.model) gaps[a.model] = Number(a['planner-gap-ms'] ?? 15000)
+if (a.model) gaps[a.model] = Number(a['planner-gap-ms'] ?? (provider === 'gemini' ? 7000 : 15000))
+if (a.failover) gaps[a.failover] = Number(a['gemini-gap-ms'] ?? 7000)
 if (a.writer) gaps[a.writer] = Math.max(gaps[a.writer] ?? 0, Number(a['writer-gap-ms'] ?? 6500))
 const lastSent = new Map<string, number>()
 // Time the pacer held the latest request of each model, so a call's measured time can exclude it.
@@ -61,7 +76,8 @@ const heldFor = new Map<string, number>()
 
 /** Per-model pacing (free-tier limits are per model) and one retry for a short 429. A long 429 stops the run. */
 const paced = (async (url:string | URL | Request, init?:RequestInit) => {
-  const model = String((JSON.parse(String(init?.body ?? '{}')) as {model?:unknown}).model ?? '')
+  // Groq names the model in the body; Gemini in the URL.
+  const model = String((JSON.parse(String(init?.body ?? '{}')) as {model?:unknown}).model ?? /\/models\/([^:/]+):/.exec(String(url))?.[1] ?? '')
   const start = Date.now()
   heldFor.set(model, 0)
   for (let attempt = 0; ; attempt++) {
@@ -75,7 +91,8 @@ const paced = (async (url:string | URL | Request, init?:RequestInit) => {
     if (r.status !== 429) return r
     const after = Number(r.headers.get('retry-after'))
     if (attempt >= 1 || !Number.isFinite(after) || after > 10) {
-      exhausted = 'HTTP 429 from ' + model + ' (retry-after ' + (Number.isFinite(after) ? after + ' s' : 'not given') + ')'
+      // With failover the next planner takes over (that is what is measured), so a long 429 does not stop the run.
+      if (!a.failover) exhausted = 'HTTP 429 from ' + model + ' (retry-after ' + (Number.isFinite(after) ? after + ' s' : 'not given') + ')'
       return r
     }
     current.waitMs += after * 1000 + 250
@@ -83,12 +100,43 @@ const paced = (async (url:string | URL | Request, init?:RequestInit) => {
   }
 }) as typeof fetch
 
+/** --fail: a synthetic 503 for the named provider, before pacing or any network call. */
+const network = (async (url:string | URL | Request, init?:RequestInit) => {
+  const host = new URL(url instanceof Request ? url.url : String(url)).host
+  if ((fail.has('groq') && host === 'api.groq.com') || (fail.has('gemini') && host === 'generativelanguage.googleapis.com')) {
+    forcedFailures++
+    return new Response(JSON.stringify({error:{message:'synthetic failure (--fail)'}}), {status:503, headers:{'content-type':'application/json'}})
+  }
+  const started = performance.now()
+  const r = await paced(url, init)
+  // Gemini has no usage callback: record status and time (tokens are not read).
+  if (host === 'generativelanguage.googleapis.com') {
+    const m = /\/models\/([^:/]+):/.exec(String(url))?.[1] ?? 'gemini'
+    calls.push({role:'planner', model:m, status:r.status, ms:Math.max(0, Math.round(performance.now() - started) - (heldFor.get(m) ?? 0)),
+      promptTokens:null, completionTokens:null, intent:current.intent, turn:current.turn})
+  }
+  return r
+}) as typeof fetch
+
 // ms is the provider round trip only (pacing waits excluded).
 const record = (u:Usage) => calls.push({...u, ms:Math.max(0, u.ms - (heldFor.get(u.model) ?? 0)), intent:current.intent, turn:current.turn})
+/** One provider's planner, noting which one answered and which failed in this turn. */
+function planner(kind:'groq'|'gemini', id:string, key:string):GenieModel {
+  const m = kind === 'groq' ? createOpenAICompatibleModel({provider:'groq', model:id, apiKey:key, fetch:network, timeoutMs:30000,
+    reasoningEffort:effort, onUsage:record}) : createGeminiModel({model:id, apiKey:key, fetch:network, timeoutMs:15000})
+  return {conversational:true, async decide(input, signal) {
+    try {
+      const p = await m.decide(input, signal)
+      stats.by = kind
+      return p
+    } catch (e) { stats.failed.push(kind); throw e }
+  }}
+}
 function aiModel():GenieModel {
-  const base = createOpenAICompatibleModel({provider:'groq', model:a.model!, apiKey:apiKey!, fetch:paced, timeoutMs:30000,
-    reasoningEffort:effort, onUsage:record})
-  const writer = a.writer ? createOpenAICompatibleWriter({provider:'groq', model:a.writer, apiKey:apiKey!, fetch:paced,
+  const first = planner(provider as 'groq'|'gemini', a.model!, apiKey!)
+  const base = a.failover ? createFailoverModel(first, planner('gemini', a.failover, geminiKey!),
+    a['cooldown-ms'] ? {cooldownMs:Number(a['cooldown-ms'])} : {}) : first
+  const writer = a.writer ? createOpenAICompatibleWriter({provider:'groq', model:a.writer, apiKey:apiKey!, fetch:network,
     timeoutMs:30000, reasoningEffort:effort, onUsage:record}) : undefined
   return {
     conversational:true,
@@ -103,6 +151,7 @@ function aiModel():GenieModel {
     },
     fallback:{async decide(input, signal) {
       const p = await createLocalPlanner().decide(input, signal)
+      stats.by = 'rule'
       stats.proposal = 'rule:' + p.tool
       return p
     }},
@@ -119,6 +168,7 @@ const rule = createLocalPlanner()
 const model:GenieModel = provider ? aiModel() : {async decide(input, signal) {
   stats.aiCalled = true
   const p = await rule.decide(input, signal)
+  stats.by = 'rule'
   stats.proposal = p.tool
   return p
 }}
@@ -142,8 +192,9 @@ function script(i:{id:number, text:string, expect:Record<string, unknown>}):stri
 type Session = {state:ReturnType<typeof newConversation>, token:string, label:string, turns:number}
 let opened = 0
 const transport:Transport = {
-  name:'local-stack (loopback app + PostgreSQL + ' + (provider ? provider + ' ' + a.model + (a.writer ? ' + writer ' + a.writer : '') +
-    ' (AI planner, rule-planner fallback)' : 'local rule planner') + ')' + (a['ack-allergen-tags'] ? ' · allergy users acknowledged tag-based ordering' : ''),
+  name:'local-stack (loopback app + PostgreSQL + ' + (provider ? provider + ' ' + a.model + (a.failover ? ' → gemini ' + a.failover : '') +
+    (a.writer ? ' + writer ' + a.writer : '') + ' (AI planner, rule-planner fallback)' : 'local rule planner') + ')' +
+    (fail.size ? ' · forced failure: ' + [...fail].join(', ') : '') + (a['ack-allergen-tags'] ? ' · allergy users acknowledged tag-based ordering' : ''),
   // Labelled synthetic: synthetic users and simulated orders. The runner then permits the preview-gated "yes"
   // turn. It is still the real controller, MCP endpoint and database.
   synthetic:true,
@@ -166,7 +217,7 @@ const transport:Transport = {
       if (idle > 0) await sleep(idle, undefined, {signal})
     }
     current = {intent:s.label, turn:++s.turns, waitMs:0}
-    stats = {proposal:null, aiCalled:false, fallback:false, writer:'none', choices:0}
+    stats = {proposal:null, aiCalled:false, fallback:false, writer:'none', choices:0, by:'fast-path', failed:[]}
     const before = calls.length
     const started = performance.now()
     const out:TurnEvent[] = []
@@ -194,7 +245,8 @@ const transport:Transport = {
     const sum = (role:string, k:'ms'|'promptTokens'|'completionTokens') => mine.filter(c => c.role === role).reduce((n, c) => n + (c[k] ?? 0), 0)
     turns.push({intent:s.label, turn:s.turns, message, ms:Math.round(performance.now() - started), waitMs:Math.round(current.waitMs),
       plannerMs:sum('planner', 'ms'), writerMs:sum('writer', 'ms'),
-      planner:!stats.aiCalled ? 'fast-path' : provider ? (stats.fallback ? 'rule' : 'ai') : 'rule', proposal:stats.proposal,
+      planner:!stats.aiCalled ? 'fast-path' : provider ? (stats.fallback ? 'rule' : 'ai') : 'rule',
+      by:!stats.aiCalled ? 'fast-path' : stats.by, failed:[...stats.failed], proposal:stats.proposal,
       fallback:stats.fallback, writer:stats.writer, choices:stats.choices, next:[...s.state.next], nextFrom:s.state.nextFrom,
       reply:out.filter(e => e.kind === 'text').map(e => (e as {text:string}).text).join(' ').slice(0, 400)})
     const tokens = mine.reduce((u, c) => ({inputTokens:u.inputTokens + (c.promptTokens ?? 0), outputTokens:u.outputTokens + (c.completionTokens ?? 0)}), {inputTokens:0, outputTokens:0})
@@ -282,7 +334,9 @@ function metrics(extra:Record<string, unknown>) {
     ms:{p50:pct(ms, 0.5), p95:pct(ms, 0.95), max:ms.length ? Math.max(...ms) : null}}
   }
   const net = turns.map(t => t.ms - t.waitMs)
-  return {site, provider:provider ?? 'local', model:a.model ?? 'rule planner', writer:a.writer ?? null, effort:effort ?? (provider ? 'low (default)' : null),
+  const by = (k:TurnRecord['by']) => turns.filter(t => t.by === k).length
+  return {site, provider:provider ?? 'local', model:a.model ?? 'rule planner', failover:a.failover ?? null, forced:[...fail],
+    forcedFailures, answeredBy:{fastPath:by('fast-path'), groq:by('groq'), gemini:by('gemini'), rule:by('rule')}, writer:a.writer ?? null, effort:effort ?? (provider ? 'low (default)' : null),
     gaps, stoppedBy:exhausted ?? null, planner:byRole('planner'), writerCalls:byRole('writer'),
     turns:{count:turns.length, fastPath:turns.filter(t => t.planner === 'fast-path').length, ai:turns.filter(t => t.planner === 'ai').length,
       fallback:turns.filter(t => t.fallback).length, writerUsed:turns.filter(t => t.writer === 'used').length,
@@ -331,4 +385,9 @@ if (a.phrases) {
   if (a.metrics) writeFileSync(a.metrics, JSON.stringify(metrics({}), null, 2), {mode:0o600})
   console.log(a.json ? JSON.stringify(report, null, 2) : summarize(report))
   if (exhausted) console.log('\nStopped early: ' + exhausted)
+  if (provider && !a.json) {
+    const by = (k:TurnRecord['by']) => turns.filter(t => t.by === k).length
+    console.log(`\nPlanner turns answered by: Groq ${by('groq')} · Gemini ${by('gemini')} · rule planner ${by('rule')} · fast path ${by('fast-path')}` +
+      (fail.size ? ` · synthetic failures served: ${forcedFailures}` : ''))
+  }
 }

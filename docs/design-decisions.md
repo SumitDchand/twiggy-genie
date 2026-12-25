@@ -740,6 +740,64 @@ Token figures are estimates (characters ÷ 4, prompt included, from `r44/size.ts
 
 ---
 
+## D-18 · When Groq is busy: Gemini next, then the rule planner (R47)
+
+**Request.** The owner, 25 Dec 2026: compare "Groq then Gemini", "both in parallel by use case" and "Gemini then Groq", "think about that properly", then test the 40 intents that way.
+
+**Decision.** Groq stays the first planner and Gemini becomes the second.
+1. Each message goes to Groq. If Groq is **busy**, the same message goes to Gemini, and Groq rests for 60 seconds. Busy means a rate limit, a timeout, a network error or a server error.
+2. While Groq rests, every message goes straight to Gemini. The writer and the AI chips also skip Groq: replies use the template and chips come from code. Nobody waits on a provider that just failed.
+3. If Gemini fails too, the deterministic rule planner answers, as before (R35).
+4. A reply that **arrived but failed the action checks** is not "busy". Gemini gets that one message, and Groq does not rest.
+5. The cooldown is held in memory per server instance. A cold instance starts with Groq.
+
+**Why this order.**
+
+| Option | For | Against |
+|---|---|---|
+| **Groq → Gemini → rules** (chosen) | Groq is the fastest here: planner p50 416 ms. It feeds the quota-aware chips (D-16). Gemini only takes over when needed | Gemini's first call can be slow (14.9 s seen cold) |
+| Gemini → Groq | Gemini's free quota is larger | Gemini 3.5 Flash-Lite answered 5 of 40 "make it two" intents with a bare cart view. 503 "high demand" was seen twice in one run. It reports no quota headers, so chips can't adapt |
+| Both in parallel, by use case | Spreads load | Two models planning one turn is harder to test, and a disagreement needs a referee. A writer on another model can't be checked against the same tokenizer limits |
+
+**Settings (Vercel).**
+- `GENIE_FAILOVER_PROVIDER=gemini`.
+- `GENIE_FAILOVER_MODEL=gemini-3.5-flash-lite`. `gemini-2.5-flash` returns 404 "no longer available to new users".
+- `GEMINI_API_KEY`.
+- Optional: `GENIE_FAILOVER_TIMEOUT_MS`, 1–15000, default 8000. Use 12000: the first Gemini call took 14.9 s cold and later ones about 1 s.
+- Optional: `GENIE_FAILOVER_COOLDOWN_MS`, default 60000.
+- A missing key or an invalid value leaves failover off. Groq and the rule planner keep working, and the chat never fails because of it.
+- Recommended small Groq models: `GENIE_SUGGEST_MODEL=openai/gpt-oss-20b` and `GENIE_WRITER_MODEL=openai/gpt-oss-20b`. They take load off the 120b model's daily quota.
+
+**Measured (25 Dec, local stack, 40 intents, default allergy policy).**
+
+| Run | Success | Violations | Who answered the planner turns |
+|---|---|---|---|
+| Rule planner only | 39/40 | 0 | rules 40 |
+| Groq only (`openai/gpt-oss-120b`) | 39/40 | 0 | Groq 38, rules 2 (invalid replies) |
+| Gemini only (`gemini-3.5-flash-lite`) | 34/40 | 0 | Gemini 40 |
+| Forced switch: Groq made to fail | 34/40 | 0 | Gemini 38, rules 2 (real Gemini 503s) |
+| Both made to fail | 39/40 | 0 | rules 40 |
+
+- The forced runs answer every Groq (or Gemini) request with a synthetic 503 before any network call (`--fail`).
+- In the switch run, Groq was tried only 5 times in the whole run: once, then once per minute after each cooldown.
+- The 5 Gemini misses were all "make it two" with an empty cart. Gemini proposed `view_cart` and Genie answered "Your cart is empty." without a question. The controller now asks "Which dish would you like, and how many?" whatever the planner proposed (R47 fix, with a test).
+- Intent 34 ("a dessert under 150", Hyderabad) has no answer in the dataset: the cheapest dish there costs ₹184.
+
+**Turned down.**
+- *Retrying Groq on every message during an outage.* Each user would wait for a timeout.
+- *A shared cooldown across instances (database or KV).* An extra write per failure, and a new service, for little gain on Fluid compute.
+
+**Where.**
+- `src/agent/failover.ts`: the wrapper, `modelError` and `isBusy`.
+- Busy and invalid tagging in `src/agent/openai.server.ts` and `src/agent/gemini.server.ts`.
+- `failoverFrom` and the writer and chip guards in `src/server/model.server.ts`.
+- `--provider gemini`, `--failover` and `--fail` in `scripts/eval-stack.ts`.
+- Tests: `tests/agent/failover.node.test.ts` (7 tests).
+
+**Status.** Built and verified locally. Not live until pushed and the Gemini settings are added in Vercel.
+
+---
+
 ## What we chose not to build (and why)
 
 | Feature | Why not (yet) |

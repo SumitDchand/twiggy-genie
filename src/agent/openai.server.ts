@@ -6,6 +6,7 @@
 import {Buffer} from 'node:buffer'
 import {versions} from 'node:process'
 import type {GenieModel,GenieWriter,ModelInput,NextPrompt,Proposal,WriterInput} from './contract.ts'
+import {modelError} from './failover.ts'
 import {actions,contextFor,NEXT_LINE,object,proposal,readJson,SYSTEM_PROMPT,withoutNext} from './gemini.server.ts'
 import {tierFor,type GenieSuggester,type SuggestInput} from './suggest.ts'
 
@@ -114,6 +115,8 @@ export function createOpenAICompatibleModel(config:Config):GenieModel {
     const signal=AbortSignal.any([caller,timer.signal])
     const timeout=setTimeout(()=>timer.abort(),timeoutMs)
     let interrupt:(()=>void)|undefined
+    // R47 (D-18): whether the provider answered; a failure before that is "busy" and rests this provider (failover.ts).
+    let answered=false
     try {
       signal.throwIfAborted()
       const json=body(provider,model,input,reasoningEffort,!self.aiChips||!plenty(quota))
@@ -134,7 +137,9 @@ export function createOpenAICompatibleModel(config:Config):GenieModel {
         if (response.status===400&&await toolUseFailed(response)) {
           note(400)
           response=await attempt()
+          if (response.status===400) answered=true
         }
+        if (response.status===200) answered=true
         quota=quotaFrom(response.headers)
         let payload:unknown
         try {payload=await readJson(response,signal)} finally {note(response.status,payload)}
@@ -142,7 +147,7 @@ export function createOpenAICompatibleModel(config:Config):GenieModel {
       })
       return await Promise.race([request,cancelled])
     } catch {
-      throw Error('Model request unavailable')
+      throw modelError(answered?'invalid':'busy')
     } finally {
       clearTimeout(timeout)
       if (interrupt) signal.removeEventListener('abort',interrupt)
