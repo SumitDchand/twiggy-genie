@@ -353,6 +353,7 @@ export default function Genie() {
                   <span><Icon name="flame" size={13}/>{spiceWord(c.spice)} {c.spice}/5</span>
                   {c.eta!==null&&<span><Icon name="clock" size={13}/>{c.eta} min</span>}</span>
                 <small className={s.tags}>{c.allergens.length?'Allergen tags: '+tags(c.allergens):'No allergen tags listed'}</small>
+                {c.hint&&<small className={s.hint}>{c.hint}, though its tags don’t list it</small>}
                 {ready?.model&&<button type="button" disabled={!canChat} aria-label={'Add '+c.name+' to cart'} onClick={()=>void send('add 1 '+c.id,'Add '+c.name)}>
                   <Icon name="plus" size={15}/>Add</button>}
               </li>)}</ol>

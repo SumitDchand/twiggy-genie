@@ -21,10 +21,11 @@ const unsafe=/\bsafe\b|allergen[- ]free|free (?:of|from)|guarantee|no peanut/i
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- tests read dynamic tool JSON
 type Data=Record<string,any>
 
-function world(extra:Partial<UserContext>={}) {
+function world(extra:Partial<UserContext>={},rename:Record<string,string>={}) {
   const base=read('src/domain/examples/slice1.json').fixture_users.u_example
   const user={...base,userId:'tag-user',budget:2000,...extra} as UserContext
-  const repo=makeMemoryRepo({users:[user],restaurants:read('twiggy_genie_v1/restaurants.json'),dishes:read('twiggy_genie_v1/dishes.json')})
+  const dishes=(read('twiggy_genie_v1/dishes.json') as {id:string,name:string}[]).map(d=>rename[d.id]?{...d,name:rename[d.id]}:d)
+  const repo=makeMemoryRepo({users:[user],restaurants:read('twiggy_genie_v1/restaurants.json'),dishes:dishes as never})
   let seq=0
   const registry=createMcpToolHandler({commerce:createCommerceService(repo),
     checkout:createCheckoutService(repo,{now:()=>new Date(now)},()=>'00000000-0000-4000-8000-'+String(++seq).padStart(12,'0'))})
@@ -36,7 +37,7 @@ function world(extra:Partial<UserContext>={}) {
   const tools:Tools={checkout:true,async call(name,args){calls.push(name);return mcp(name,args)}}
   const model:GenieModel={async decide({message}){
     if (message.startsWith('show menu')) return {tool:'get_menu',restaurant_id:'R001'}
-    if (message==='lemon rice') return {tool:'search_restaurants',args:{query:'lemon rice'}}
+    if (message==='lemon rice'||message==='vada'||message==='paneer vada') return {tool:'search_restaurants',args:{query:message}}
     if (message==='checkout') return {tool:'preview_order'}
     return {tool:'view_cart'}
   }}
@@ -66,15 +67,22 @@ test('R32 · profile input: the acknowledgement needs a boolean and a recognised
   assert.ok(off.ok && off.value.allergenTagsAcknowledged===undefined)
 })
 
-test('R32 · server: without the acknowledgement an allergy still pauses search, menu and cart (PD-27 default)', async()=>{
+test('R46 · server: without saved consent a recognised allergy blocks only tagged dishes; every result carries the tag note', async()=>{
   const w=world()
   const search=await w.mcp('search_restaurants',{query:'dosa'})
-  assert.equal(search.data.reason,'UNSUPPORTED_ALLERGEN')
+  assert.equal(search.data.reason,undefined)
+  assert.ok(search.data.restaurants.length>0)
+  for (const r of search.data.restaurants) for (const d of r.top_dishes) assert.ok(!d.allergens.includes('peanut'),d.id)
   assert.equal('allergen_tags_acknowledged' in search.data.active_restrictions,false)
+  assert.match(search.data.active_restrictions.allergen_note,/menu tags list peanut are blocked\. Tags can't confirm every ingredient or kitchen cross-contact/)
   const menu=await w.mcp('get_menu',{restaurant_id:'R001'})
-  assert.ok(menu.data.dishes.every((d:Data)=>d.allowed===false))
+  const byId=new Map(menu.data.dishes.map((d:Data)=>[d.id,d]))
+  assert.equal((byId.get('D0005') as Data).allowed,true)
+  assert.equal((byId.get('D0010') as Data).blocked_reasons[0].code,'ALLERGEN_CONFLICT')
+  assert.equal((await w.mcp('add_to_cart',{dish_id:'D0010',quantity:1})).data.error.code,'ALLERGEN_CONFLICT')
   const add=await w.mcp('add_to_cart',{dish_id:'D0005',quantity:1})
-  assert.ok(add.isError)
+  assert.ok(!add.isError)
+  assert.doesNotMatch(JSON.stringify([search.data,menu.data,add.data]),unsafe)
 })
 
 test('R32 · server: with the acknowledgement only dishes whose tags list none of the allergens are allowed', async()=>{
@@ -121,22 +129,76 @@ test('R32 · chat: acknowledged user browses, adds, previews and places; every d
   for (const t of [menu.text,add.text,review.text,placed.text]) assert.doesNotMatch(t,unsafe)
 })
 
-test('R32 · chat: an unacknowledged allergy pauses and explains how to turn on tag-based ordering', async()=>{
+const consentQuestion=/^You have a peanut allergy saved\. Idli Sambar’s menu tags don’t list peanut, but tags can’t confirm every ingredient or kitchen cross-contact\. Still add it\? Reply yes or no\.$/
+
+test('R46 · chat: without saved consent Genie asks once per chat before the first add, and adds only after yes', async()=>{
   const w=world()
-  const r=await w.send('show menu')
-  assert.match(r.text,/paused recommendations and ordering/)
-  assert.match(r.text,/tick “Order using menu allergen tags” in your delivery profile/)
-  assert.equal(r.choices.length,0)
-  assert.ok(!w.calls.includes('get_menu'))
+  const menu=await w.send('show menu')
+  assert.ok(menu.choices.length>0 && menu.choices.every(c=>!c.allergens.includes('peanut')))
+  assert.match(menu.text,/left out dishes whose menu tags list peanut.*incomplete.*cross-contact/i)
+  const ask=await w.send('add 1 D0005')
+  assert.match(ask.text,consentQuestion)
+  assert.ok(!w.calls.includes('add_to_cart'),'nothing is written before the yes')
+  assert.deepEqual(ask.cart?.items,[])
+  assert.equal(w.state.pending?.kind,'allergen')
+  assert.deepEqual(w.state.next,['Yes','No'])
+  const yes=await w.send('yes')
+  assert.deepEqual(yes.cart?.items.map(i=>[i.dish_id,i.quantity]),[['D0005',1]])
+  assert.match(yes.text,/^Added 1 × Idli Sambar/)
+  // Once per chat: the next untagged dish is added straight away.
+  await w.send('show menu')
+  const second=await w.send('add 1 D0001')
+  assert.deepEqual(second.cart?.items.map(i=>i.dish_id).sort(),['D0001','D0005'])
+  assert.doesNotMatch(second.text,/Still add it/)
+  for (const t of [menu.text,ask.text,yes.text,second.text]) assert.doesNotMatch(t,unsafe)
+  // A new chat asks again.
+  await w.send('start new chat')
+  await w.send('show menu')
+  assert.match((await w.send('add 1 D0005')).text,/Still add it\? Reply yes or no\.$/)
 })
 
-test('R32 · chat: an allergy stated only in chat still pauses an acknowledged user (it is not saved or acknowledged)', async()=>{
+test('R46 · chat: “no”, or any other reply, to the allergen question adds nothing', async()=>{
+  const w=world()
+  await w.send('show menu')
+  await w.send('add 1 D0005')
+  const no=await w.send('no')
+  assert.equal(no.text,'Okay, I didn’t add it. Would you like something else?')
+  assert.ok(!w.calls.includes('add_to_cart'))
+  await w.send('show menu')
+  await w.send('add 1 D0005')
+  const other=await w.send('show menu')
+  assert.match(other.text,/^I didn’t add that dish\./)
+  assert.ok(!w.calls.includes('add_to_cart'))
+  // A stale yes (the question was withdrawn) does nothing either.
+  const late=await w.send('yes')
+  assert.ok(!w.calls.includes('add_to_cart'),late.text)
+})
+
+test('R46 · chat: saved consent (“don’t ask me in each chat”) skips the question; a dish whose name suggests the allergen still asks', async()=>{
+  const w=world({allergens:['dairy'],allergenTagsAcknowledged:true},{D0006:'Paneer Vada'})
+  // Search lists a hinted dish after the others (it drops out of a restaurant's top three when there are more).
+  const vada=await w.send('vada')
+  assert.ok(vada.choices.length>0 && !vada.choices.some(c=>c.id==='D0006'))
+  const plain=await w.send('add 1 D0007')
+  assert.deepEqual(plain.cart?.items.map(i=>i.dish_id),['D0007'])
+  const menu=await w.send('paneer vada')
+  assert.deepEqual(menu.choices.map(c=>[c.id,c.hint]),[['D0006','Name suggests milk']])
+  const hinted=await w.send('add 1 D0006')
+  assert.match(hinted.text,/Paneer Vada’s menu tags don’t list dairy, but tags can’t confirm every ingredient or kitchen cross-contact\. Its name suggests milk, so check with the restaurant first\. Still add it\? Reply yes or no\.$/)
+  assert.deepEqual(hinted.cart?.items.map(i=>i.dish_id),['D0007'])
+  const yes=await w.send('yes')
+  assert.deepEqual(yes.cart?.items.map(i=>i.dish_id).sort(),['D0006','D0007'])
+})
+
+test('R46 · chat: an allergy stated only in this chat follows the tag rule here and still asks once, even with saved consent', async()=>{
   const w=world({allergenTagsAcknowledged:true})
-  const r=await w.send('I am allergic to soy')
-  assert.match(r.text,/paused/)
-  const next=await w.send('show menu')
-  assert.equal(next.choices.length,0)
-  assert.doesNotMatch(next.text,/tick “Order using menu allergen tags”/)
+  await w.send('I am allergic to soy')
+  assert.deepEqual(w.state.limits.covered,['soy'])
+  const menu=await w.send('show menu')
+  assert.ok(menu.choices.length>0 && menu.choices.every(c=>!c.allergens.includes('soy')&&!c.allergens.includes('peanut')))
+  assert.match(menu.text,/left out dishes whose menu tags list soy, peanut/)
+  const ask=await w.send('add 1 D0005')
+  assert.match(ask.text,/^You have a peanut allergy saved and you asked to avoid soy in this chat\. Idli Sambar’s menu tags don’t list soy, peanut/)
 })
 
 test('R32 · account form: allergenAck=yes saves the acknowledgement; omitting it clears it; other values are refused', async()=>{
@@ -168,27 +230,26 @@ test('R32 · account form: allergenAck=yes saves the acknowledgement; omitting i
   assert.equal((await post({action:'update',...profile,allergenAck:'yes',extra:'x',editKey:after.editKey},cookie)).status,400)
 })
 
-test('R32 · chat: restating a saved, acknowledged allergy (“without peanuts”) is covered, not a pause; a new one still pauses', async()=>{
+test('R46 · chat: restating a saved allergy (“without peanuts”) or adding one (“without soy”) narrows the menu, not a pause', async()=>{
   const w=world({allergenTagsAcknowledged:true})
   const r=await w.send('show menu without peanuts')
   assert.ok(r.choices.length>0 && r.choices.every(c=>!c.allergens.includes('peanut')), r.text)
   assert.deepEqual([...w.state.limits.allergens],[])
   assert.deepEqual(w.state.limits.covered,['peanut'])
   const soy=await w.send('show menu without soy')
-  assert.equal(soy.choices.length,0)
-  assert.match(soy.text,/paused/)
+  assert.ok(soy.choices.length>0 && soy.choices.every(c=>!c.allergens.includes('soy')&&!c.allergens.includes('peanut')), soy.text)
+  assert.deepEqual(w.state.limits.covered,['soy','peanut'])
 })
 
-test('R32 · coverAllergens never drops an allergen: it moves back when the saved list stops covering it', async()=>{
+test('R46 · coverAllergens never drops an allergen: an unrecognised saved label moves them back to the pausing set', async()=>{
   const {coverAllergens,limits}=await import('../../src/agent/safety.ts')
-  const l=limits(); l.allergens.add('peanut'); l.allergens.add('soy')
-  coverAllergens(l,{allergens:['peanut'],acknowledged:true})
-  assert.deepEqual([...l.allergens],['soy']); assert.deepEqual(l.covered,['peanut'])
-  coverAllergens(l,{allergens:['peanut'],acknowledged:false}) // acknowledgement withdrawn
+  const l=limits(); l.allergens.add('soy'); l.allergens.add('peanut')
+  coverAllergens(l,{unknown:false})
+  assert.deepEqual([...l.allergens],[]); assert.deepEqual(l.covered,['soy','peanut'])
+  coverAllergens(l,{unknown:true}) // the profile now lists a label the tags can't check
   assert.deepEqual([...l.allergens].sort(),['peanut','soy']); assert.equal(l.covered,undefined)
-  coverAllergens(l,{allergens:['peanut'],acknowledged:true})
-  coverAllergens(l,{allergens:[],acknowledged:true}) // allergy removed from the profile
-  assert.deepEqual([...l.allergens].sort(),['peanut','soy'])
+  coverAllergens(l,{unknown:false})
+  assert.deepEqual(l.covered,['soy','peanut'])
 })
 
 test('R32 · chat: a dish whose every version lists the allergen is explained as such, not as missing', async()=>{

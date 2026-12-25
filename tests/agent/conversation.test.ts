@@ -168,13 +168,14 @@ describe('R33 · chat: a genuinely unclear request gets a clarifying question', 
     expect(resumed.cart.restrictions.chat.clarifyRequest).toBeUndefined()
   })
 
-  test('answering with a recognised ingredient applies the allergy pause; an unrecognised one becomes a hard hold', async () => {
+  test('answering with a recognised ingredient applies the menu-tag rule (R46); an unrecognised one becomes a hard hold', async () => {
     const a = world()
     await a.say('')
     await a.say('my grandmother observes ekadashi')
     const peanut = await a.say('avoid peanuts')
     expect(peanut.cart.restrictions.chat.allergens).toEqual(['peanut'])
-    expect(peanut.cart.blocked).toBe(true)
+    expect(peanut.cart.restrictions.chat.unverified).toBe(false)
+    expect(peanut.text).toMatch(/^Noted: in this chat I’ll leave out dishes whose menu tags list peanut\./)
     expect(peanut.tools).not.toContain('search_restaurants')
     const b = world()
     await b.say('')
@@ -276,7 +277,6 @@ describe('R33 · chat: a named restaurant goes through every restriction and men
     expect(r.writes).toEqual([])
   })
   test.each([
-    ['from royal co 19, i am allergic to peanuts', /allerg/i],
     ['anything from royal co 19 without onion', /can’t check that requirement/],
     ['something from royal co 19, i am diabetic', /can’t check that requirement/],
   ])('a restriction in the same message still pauses before any search: %s', async (message, reply) => {

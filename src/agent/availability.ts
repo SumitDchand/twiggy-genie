@@ -73,7 +73,7 @@ function validFrame(e:unknown):e is Event {
     case 'choices': return Array.isArray(e.choices)&&e.choices.length<=8&&e.choices.every(c=>
       record(c)&&dish(c.id)&&text(c.restaurant)&&/^R\d{3}$/.test(c.restaurant)&&text(c.name)&&
       amount(c.price)&&amount(c.spice)&&c.spice<=5&&member(VEG_TYPES,c.veg)&&tags(ALLERGENS,c.allergens)&&
-      (c.eta===null||amount(c.eta)))
+      (c.eta===null||amount(c.eta))&&(c.hint===undefined||(text(c.hint)&&/^Name suggests [a-z, ]{2,60}$/.test(c.hint))))
     case 'preview': {
       const p=e.summary
       return typeof e.again==='boolean'&&record(p)&&Array.isArray(p.items)&&p.items.length>0&&

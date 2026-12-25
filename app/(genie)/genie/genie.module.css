@@ -211,6 +211,7 @@ details.activity .stepList {border-top:1px solid var(--line)}
 .veg[data-veg=non] {border-color:var(--warn)} .veg[data-veg=non]::after {background:var(--warn)}
 .veg[data-veg=egg] {border-color:var(--caution)} .veg[data-veg=egg]::after {background:var(--caution)}
 .tags {font-size:.78rem;color:var(--muted)}
+.hint {font-size:.78rem;color:var(--warn);font-weight:600}
 .page .choices button {margin-top:auto;align-self:flex-start;min-height:var(--control-h-sm);padding:.3rem .85rem .3rem .65rem;font-size:.85rem;
   background:var(--brand-soft);color:var(--brand-ink);border:1px solid var(--brand-line)}
 .page .choices button:hover:not(:disabled) {background:var(--brand);border-color:var(--brand);color:var(--on-brand)}

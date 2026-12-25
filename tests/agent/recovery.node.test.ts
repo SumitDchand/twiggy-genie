@@ -26,16 +26,15 @@ for (const text of ['please stop using my order history','stop using order histo
     assert.deepEqual(f.state.recentOrders,[])
     assert.deepEqual(f.state.history,[])
     assert.equal(f.state.lastOrder,'TEST')
-    assert.ok(f.state.limits.allergens.has('dairy'))
+    // R46: a recognised chat allergen follows the menu-tag rule (covered) instead of pausing recommendations.
+    assert.deepEqual(f.state.limits.covered,['dairy'])
     assert.equal(f.state.limits.hold,false)
     await f.send('yes')
-    assert.equal(f.stats.placed,0)
+    assert.equal(f.stats.placed,0,'the history change withdrew the earlier preview')
     await f.send('please use my order history?')
     assert.equal(f.state.useHistory,false)
     await f.send('please use my order history')
-    assert.equal(f.state.useHistory,false) // Recommendations stay paused while restricted.
-    await f.send('my usual')
-    assert.deepEqual(f.argsFor('track_order'),[])
+    assert.equal(f.state.useHistory,true)
   })
 }
 
@@ -119,12 +118,13 @@ for (const text of ['I like rice and dal but no peanuts','I prefer mild food and
     if (pending) await f.send('I want khichdi')
     await f.send(text,view)
     assert.equal(f.state.limits.hold,false)
-    assert.ok(f.state.limits.allergens.has('peanut'))
+    assert.deepEqual(f.state.limits.covered,['peanut'])
     if (text.includes('vegetarian')) assert.ok(f.state.limits.diets.has('veg'))
     if (text.includes('mild')) assert.equal(f.state.tastes.spice,'mild')
     assert.deepEqual(f.argsFor('search_restaurants'),[])
     if (!pending) await f.send('show menu',menu)
-    assert.deepEqual(f.state.choices,[])
+    // R46: the peanut-tagged D0001 is left out (and its cart line blocks checkout); the untagged D0002 may be shown.
+    assert.ok(f.state.choices.every(c=>c.id==='D0002'))
     await f.send('checkout',preview)
     await f.send('yes')
     assert.deepEqual(f.argsFor('preview_order'),[])
@@ -528,8 +528,8 @@ test('F4 mixed reset explains the standalone command and preserves exclusions, h
     await f.send('reset tastes')
     assert.equal(f.state.tastes.like,undefined)
     assert.equal(f.state.useHistory,true)
-    // R34: a recognised allergen is kept (and pauses ordering); an unrecognised one is a hold.
-    if (suffix==='no peanuts') assert.ok(f.state.limits.allergens.has('peanut'))
+    // R34/R46: a recognised allergen is kept (the tagged D0001 line then blocks checkout); an unrecognised one is a hold.
+    if (suffix==='no peanuts') assert.deepEqual(f.state.limits.covered,['peanut'])
     else assert.ok(f.state.limits.hold)
     await f.send('checkout',preview)
     await f.send('yes')

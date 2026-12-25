@@ -85,28 +85,30 @@ test('unknown and mixed chat holds survive sync without changing the profile or 
   }
 })
 
-test('chat allergy is local to the conversation, a saved allergy also blocks direct MCP and fresh sessions',async()=>{
+test('chat allergy is local to the conversation; a saved allergy also applies to direct MCP and fresh sessions (R46 tag rule)',async()=>{
   const {alice,repo,registry,chat}=world()
+  const peanutTagged=(events:Event[])=>events.flatMap(e=>e.type==='choices'?e.choices.filter(c=>c.allergens.includes('peanut')).map(c=>c.id):[])
   const a=chat(alice,'allergy-chat')
   await a.send('')
   const notice=await a.send('I cannot eat peanuts')
   assert.ok(notice.some(e=>e.type==='text'&&e.text.includes('only in this conversation')))
-  assert.deepEqual(ids(await a.send('show menu')),[])
+  const shown=await a.send('show menu')
+  assert.ok(ids(shown).length>0 && peanutTagged(shown).length===0)
   const fresh=chat(alice,'other-chat')
   await fresh.send('')
   assert.ok(ids(await fresh.send('show menu')).length)
-  // Deliberately expose the gap. Direct tools only know the saved profile.
-  assert.equal((await registry.call(alice,'add_to_cart',{dish_id:'D0001'}))?.isError,false)
+  // Deliberately expose the gap. Direct tools only know the saved profile: D0010 lists peanut.
+  assert.equal((await registry.call(alice,'add_to_cart',{dish_id:'D0010'}))?.isError,false)
   await a.send('')
   await a.send('checkout')
   await a.send('yes')
-  assert.deepEqual(repo.counts(),{orders:0,confirmations:0,challenges:0})
+  assert.deepEqual(repo.counts(),{orders:0,confirmations:0,challenges:0},'the chat’s own peanut rule blocks the tagged line')
   repo.setProfile({...alice,allergens:['peanut'],profileVersion:2})
   assert.equal((await registry.call(alice,'preview_order',{}))?.isError,true)
-  assert.equal((await registry.call(alice,'add_to_cart',{dish_id:'D0003'}))?.isError,true)
+  assert.equal((await registry.call(alice,'add_to_cart',{dish_id:'D0015'}))?.isError,true)
   await fresh.send('')
-  assert.deepEqual(ids(await fresh.send('show menu')),[])
-  assert.equal((await registry.call(alice,'add_to_cart',{dish_id:'D0001',mode:'set',quantity:0,expected_version:1}))?.isError,false)
+  assert.equal(peanutTagged(await fresh.send('show menu')).length,0)
+  assert.equal((await registry.call(alice,'add_to_cart',{dish_id:'D0010',mode:'set',quantity:0,expected_version:1}))?.isError,false)
 })
 
 test('two sessions sharing one chat handler and store only recall their own confirmed dishes',async()=>{

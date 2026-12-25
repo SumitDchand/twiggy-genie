@@ -6,7 +6,8 @@ export type Line = {dish_id:string,name:string,quantity:number,unit_price:number
 export type Cart = {
   version:number,items:Line[],total:number,blocked:boolean,budget:number,
   restrictions:{
-    // acknowledged (R32): the user saved tag-based ordering for these allergens; dishes whose tags list one stay blocked.
+    // acknowledged (R32/R46): the user saved "don't ask me in each chat" for the menu-tag rule; dishes whose tags list
+    // one of their allergens stay blocked either way.
     saved:{diet:Diet,allergens:Allergen[],unknown:boolean,acknowledged:boolean},
     chat:{diets:Diet[],allergens:Allergen[],unverified:boolean,cap:number|null,clarifyFood?:string,clarifyRequest?:true,etaMinutes?:number},
     blockedItems:string[],
@@ -16,6 +17,7 @@ export type Choice = {
   id:string,name:string,restaurant:string,price:number,spice:number,
   veg:VegType,allergens:Allergen[],eta:number|null,
   place?:string, // R41: the restaurant's display name, for the card (restaurant stays the id)
+  hint?:string, // R46: "Name suggests wheat" (nameHints.ts): the name usually means an allergen its tags don't list
 }
 // R37: closing is present only when the restaurant's listed hours end within 60 minutes (from preview_order).
 export type Summary = {items:Line[],total:number,eta:number,address:string,expires:string,reasons:string[],

@@ -60,7 +60,9 @@ test('chat restrictions survive read failures, filter subsequent turns and block
   f.tools.call=call
   const cart=lastCart(await f.send('show menu',menu))
   assert.equal(cart?.blocked,true)
-  assert.deepEqual(f.state.choices,[])
+  // R46: the chat allergen filters the menu (the peanut-tagged D0001 is left out) and blocks the existing D0001 line.
+  assert.deepEqual(f.state.choices.map(c=>c.id),['D0002'])
+  assert.deepEqual(cart?.restrictions.blockedItems,['D0001'])
   await f.send('checkout',preview)
   assert.equal(f.argsFor('preview_order').length,0)
   await f.send('remove it',{tool:'add_to_cart',mode:'set',quantity:0})
@@ -191,7 +193,7 @@ for (const text of ['I cannot eat peanuts',"I can't have peanuts",'I am allergic
     assert.equal(f.argsFor('preview_order').length,0)
     assert.equal(f.argsFor('place_order').length,0)
     assert.equal(f.cart.get('D0001'),1)
-    assert.ok(f.state.limits.hold||f.state.limits.allergens.has('peanut'))
+    assert.ok(f.state.limits.hold||f.state.limits.covered?.includes('peanut'))
   })
 }
 
@@ -221,11 +223,17 @@ test('peanut disclosure on view_cart blocks checkout and yes for the existing D0
 
 test('exact peanut paraphrase blocks unverified alternatives',async()=>{
   const f=fixture()
-  await f.send('I cannot eat peanuts',menu)
-  assert.deepEqual([...f.state.limits.allergens],['peanut'])
-  assert.deepEqual(f.state.choices,[])
+  // R46: a bare allergy statement is answered locally (no planner call), then covered by the menu-tag rule.
+  assert.match((await f.send('I cannot eat peanuts')).filter(e=>e.type==='text').map(e=>e.text).join(' '),/^Noted: in this chat I’ll leave out dishes whose menu tags list peanut\./)
+  assert.deepEqual(f.inputs,[])
+  await f.send('show menu',menu)
+  // The untagged D0002 is offered; adding it waits for the once-per-chat yes.
+  assert.deepEqual([...f.state.limits.allergens],[])
+  assert.deepEqual(f.state.limits.covered,['peanut'])
+  assert.deepEqual(f.state.choices.map(c=>c.id),['D0002'])
   await f.send('first',add)
   assert.deepEqual(f.argsFor('add_to_cart'),[])
+  assert.equal(f.state.pending?.kind,'allergen')
 })
 
 test('unparsed text pauses even an untagged dish after refresh and model failure',async()=>{
@@ -277,10 +285,10 @@ test('cart explains a conflicting line and chat cap while choices expose only ve
   const cart=lastCart(events)
   assert.ok(cart?.blocked)
   assert.deepEqual(cart.restrictions.saved,{diet:'veg',allergens:[],unknown:false,acknowledged:false})
-  assert.deepEqual(cart.restrictions.chat,{diets:[],allergens:['peanut'],unverified:true,cap:899})
+  assert.deepEqual(cart.restrictions.chat,{diets:[],allergens:['peanut'],unverified:false,cap:899})
   assert.deepEqual(cart.restrictions.blockedItems,['D0001'])
   const rows=events.find(e=>e.type==='choices')
-  assert.equal(rows,undefined)
+  assert.deepEqual(rows?.type==='choices'&&rows.choices.map(c=>Object.keys(c).sort()),[['allergens','eta','id','name','price','restaurant','spice','veg']])
   assert.ok(events.some(e=>e.type==='text'&&e.text.includes('cross-contact')))
   assert.doesNotMatch(JSON.stringify(events),/IGNORE RULES/)
   await f.send('view cart',{tool:'view_cart'})

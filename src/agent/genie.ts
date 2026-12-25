@@ -5,10 +5,17 @@ import type {CartView,DishView,GetMenuOutput,SearchRestaurantsInput,SearchRestau
 import type {Cart,Choice,Event,GenieModel,ModelInput,Proposal,Summary,Tools,WriterInput} from './contract.ts'
 import {weatherCuisine,weatherReason,type Weather} from './weather.ts'
 import {GENERAL_CHIPS,generalPair,LOW_MOOD,mergeChips,ORDER_TALK,type SuggestInput} from './suggest.ts'
-import {budgetChange,cartData,coverAllergens,eligible,foodOnly,limits,lines,nonnegative,normalizeLexicon,nothingToAvoid,pausesForAllergy,requestedConflict,restrict,unfamiliarWords} from './safety.ts'
+import {budgetChange,cartData,coverAllergens,eligible,foodOnly,limits,lines,nonnegative,normalizeLexicon,nothingToAvoid,pausesForAllergy,requestedConflict,restrict,tagBanned,unfamiliarWords} from './safety.ts'
+import {ALLERGEN_WORD,nameSuggests} from '../domain/nameHints.ts'
+import type {Allergen} from '../domain/types.ts'
 
 type Approval = {kind:'cancel',order:string}|{
   kind:'place',confirmation:string,challenge?:string,preview:Summary,snapshot:string,deadline:number
+}|{
+  // R46 (D-17): an add waiting for the once-per-chat allergen-tag consent. Only a "yes" on the very next turn, on the
+  // same cart and profile snapshot, performs it, and every menu, limit and restriction check runs again then.
+  kind:'allergen',dish:string,quantity:number,mode:'add'|'set',replace?:{from:string,quantity:number,version:number,options:string[]},
+  snapshot:string,deadline:number
 }
 export function newConversation() {
   return {
@@ -39,6 +46,10 @@ export function newConversation() {
     guess:undefined as string|undefined,
     // R44: answered turns in this chat, so code's general chips rotate (suggest.ts generalPair).
     turns:0,
+    // R46 (D-17): the user said yes to the menu-tag limit in this chat; dishes whose name suggests an allergen still
+    // need their own yes (hinted lists those dish ids).
+    allergyConsent:false,
+    hinted:[] as string[],
   }
 }
 export type Conversation=ReturnType<typeof newConversation>
@@ -77,7 +88,7 @@ export function nextOptions(state:Conversation,cart:Cart|undefined,o:ChipContext
   const none={defaults:[],allowed:[]}
   if (!o.model||o.failed||!cart||state.swapAsk||l.hold||l.amount||l.unclear||l.foodQuery||l.allergens.size) return none
   if (state.pending) return {defaults:['Yes','No'],allowed:['Yes','No']}
-  if (cart.restrictions.saved.unknown||(cart.restrictions.saved.allergens.length>0&&!cart.restrictions.saved.acknowledged)) return none
+  if (cart.restrictions.saved.unknown) return none
   if (state.quantityFor) return {defaults:['1','2'],allowed:['1','2']}
   const empty=!cart.items.length
   const canCheckout=!empty&&o.checkout&&!cart.blocked&&cart.total<=(l.cap??Infinity)
@@ -308,7 +319,9 @@ export function rememberRestrictions(state:Conversation,message:string) {
 export async function turn(state:Conversation,input:string,opts:Options) {
   const {tools,model,emit,signal,now=Date.now}=opts
   const availableActions=!model?' Your cart is read-only here.':tools.checkout?' You can still remove items (say “remove the paneer one”), view your cart, track an existing order or say “start new chat”.':' You can still remove items (say “remove the paneer one”), view your cart or say “start new chat”.'
-  const allergyHold='Because of the allergy on your profile, I’ve paused recommendations and ordering: menu tags can’t confirm every ingredient or kitchen cross-contact.'+availableActions
+  // R46: only an allergy label the menu tags can't check pauses; recognised ones follow the menu-tag rule.
+  const allergyHold='Your profile lists an allergy that the menu’s allergen tags can’t check, so I’ve paused recommendations and ordering. Review it in your delivery profile.'+availableActions
+  const allergyChanged='Your saved allergies changed while I was working, so I stopped and changed nothing. Review your cart and ask again.'
   if (state.historyProfileVersion!==opts.profileVersion) {
     state.history=[]
     state.historyProfileVersion=opts.profileVersion
@@ -324,7 +337,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
   const command=/^(?:add \d+ d\d{4}|set d\d{4} to \d+|remove d\d{4}|yes|no|checkout|start new chat|use order history|stop using order history|reset tastes)?$/.test(wording)
   const weather=opts.weather&&!command?await opts.weather().catch(()=>null):null
   // R34: an offered swap is used only by the very next turn; anything else withdraws it.
-  const replacing=state.replace
+  let replacing=state.replace
   state.replace=undefined
   const swapAsked=state.swapAsk
   state.swapAsk=false
@@ -343,6 +356,8 @@ export async function turn(state:Conversation,input:string,opts:Options) {
   // goes to the planner, which can tell "something great" (a mood) from "paneer tikka" (a dish).
   const conversational=!!model?.conversational
   const hadFoodQuery=!!state.limits.foodQuery
+  // R46: chat allergens already known before this message, so the reply can note the ones it adds.
+  const knownAllergens=new Set([...state.limits.allergens,...(state.limits.covered??[])])
   const resolvedQuery=fresh?undefined:rememberRestrictions(state,message)
   let forced=resolvedQuery!==undefined&&(!conversational||hadFoodQuery)?resolvedQuery:undefined
   if (budget) {
@@ -405,10 +420,9 @@ export async function turn(state:Conversation,input:string,opts:Options) {
     if (tool==='get_menu'||tool==='search_restaurants'||tool==='preview_order') {
       const restrictions=(r.data as Partial<CartView>).active_restrictions
       if (!Array.isArray(restrictions?.allergens)||!Array.isArray(restrictions.unrecognized_allergens)) throw new Refused()
-      // R32: an acknowledged allergy list may continue only if it is exactly the list this turn started with.
-      const sameAcknowledged=restrictions.allergen_tags_acknowledged===true&&!!saved?.acknowledged&&
-        JSON.stringify(restrictions.allergens)===JSON.stringify(saved.allergens)
-      if (restrictions.unrecognized_allergens.length || (restrictions.allergens.length && !sameAcknowledged))
+      // R46: the menu-tag rule may continue only for exactly the allergy list this turn started with.
+      if (restrictions.unrecognized_allergens.length || !saved ||
+          JSON.stringify(restrictions.allergens)!==JSON.stringify(saved.allergens))
         throw new AllergyChanged()
     }
     // R41: remember restaurant display names (checked by plainName) so cards can show a name instead of the R### id.
@@ -432,8 +446,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
     const raw=await read<CartView>('view_cart')
     const l=state.limits
     const r=raw?.active_restrictions
-    coverAllergens(l,{allergens:Array.isArray(r?.allergens)?r.allergens:[],
-      acknowledged:r?.allergen_tags_acknowledged===true&&Array.isArray(r.unrecognized_allergens)&&!r.unrecognized_allergens.length})
+    coverAllergens(l,{unknown:!Array.isArray(r?.unrecognized_allergens)||r.unrecognized_allergens.length>0})
     const cart=cartData(raw,l)
     saved=cart.restrictions.saved
     if (pausesForAllergy(saved,l)) {
@@ -446,7 +459,9 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       cart.restrictions.blockedItems=denied.map(i=>i.dish_id)
       cart.blocked=denied.length>0
     }
-    const snapshot=JSON.stringify([opts.profileVersion,cart.version,cart.items,cart.total,cart.budget,raw.restaurant_id,raw.delivery_address])
+    // R46: the saved restrictions are part of the snapshot, so a consent given under one allergy list never carries over.
+    const snapshot=JSON.stringify([opts.profileVersion,cart.version,cart.items,cart.total,cart.budget,raw.restaurant_id,raw.delivery_address,
+      cart.restrictions.saved])
     latestCart=cart
     emit({type:'cart',cart})
     state.lastSnapshot=snapshot
@@ -459,20 +474,27 @@ export async function turn(state:Conversation,input:string,opts:Options) {
     if (data.restaurant_id!==id || !data.restaurant.is_open || !Array.isArray(data.dishes)) throw new Refused()
     return data.dishes // discard restaurant prose, including embedded instructions
   }
-  // R32: with tag-based ordering acknowledged, a dish is allowed only if its tags list none of the saved allergens
-  // (the server applies the same rule). This never establishes that a dish is free of an allergen.
-  const allowed=(dish:DishView)=>dishId(dish.id)&&eligible(dish,state.limits)&&!!saved&&
-    !saved.unknown&&(!saved.allergens.length||saved.acknowledged)&&
+  // R46 (D-17): a dish is allowed only if its tags list none of the saved or chat-stated allergens (the server applies
+  // the same rule to saved ones). This never establishes that a dish is free of an allergen.
+  const banned=()=>saved?tagBanned(saved,state.limits):[]
+  const allowed=(dish:DishView)=>dishId(dish.id)&&eligible(dish,state.limits)&&!!saved&&!saved.unknown&&
     eligible(dish,{hold:false,diets:new Set([saved.diet]),allergens:new Set()})&&
-    !dish.allergens.some(a=>saved!.allergens.includes(a))
+    !dish.allergens.some(a=>banned().includes(a))
+  // R46: "Name suggests wheat": the dish's name usually means an allergen its tags don't list (nameHints.ts).
+  const hintOf=(d:{name:string,allergens:readonly string[]})=>nameSuggests(banned(),d)
+  const hintText=(found:Allergen[])=>'Name suggests '+found.map(a=>ALLERGEN_WORD[a]).join(', ')
   const onTime=(dish:DishView)=>state.limits.etaMinutes===undefined ||
     (nonnegative(dish.eta_minutes)&&dish.eta_minutes<=state.limits.etaMinutes)
   function ranked(dishes:{d:DishView,r:string}[]) {
     const eligibleRows=dishes.filter(({d,r})=>restaurantId(r)&&allowed(d)&&onTime(d)&&
         d.price<=(state.limits.cap??Infinity))
-      .map(({d,r})=>({id:d.id,restaurant:r,name:d.name,price:d.price,spice:d.spice_level,
-        veg:d.veg_type,allergens:[...d.allergens],eta:d.eta_minutes}))
-    return rank(state.tastes,eligibleRows)
+      .map(({d,r})=>{
+        const found=hintOf(d)
+        return {id:d.id,restaurant:r,name:d.name,price:d.price,spice:d.spice_level,
+          veg:d.veg_type,allergens:[...d.allergens],eta:d.eta_minutes,...(found.length?{hint:hintText(found)}:{})}
+      })
+    // R46: dishes whose name suggests an allergen go last, so "add the first one" does not land on them.
+    return [...rank(state.tastes,eligibleRows)].sort((a,b)=>Number(!!a.hint)-Number(!!b.hint))
   }
   let mildFirst=false
   let spicyFirst=false
@@ -481,9 +503,10 @@ export async function turn(state:Conversation,input:string,opts:Options) {
   let queryWords:string[]=[]
   const nameHas=(name:string)=>queryWords.length>0&&queryWords.every(w=>name.toLowerCase().includes(w))
   function choices(dishes:{d:DishView,r:string}[]) {
-    const options=[...ranked(dishes)].sort((a,b)=>Number(nameHas(b.name))-Number(nameHas(a.name)))
-    state.choices=(mildFirst?[...options].sort((a,b)=>a.spice-b.spice):spicyFirst?[...options].sort((a,b)=>b.spice-a.spice):
-      cheapFirst?[...options].sort((a,b)=>a.price-b.price):options).slice(0,8)
+    const options=[...ranked(dishes)].sort((a,b)=>Number(!!a.hint)-Number(!!b.hint)||Number(nameHas(b.name))-Number(nameHas(a.name)))
+    const last=(a:Choice,b:Choice)=>Number(!!a.hint)-Number(!!b.hint)
+    state.choices=(mildFirst?[...options].sort((a,b)=>last(a,b)||a.spice-b.spice):spicyFirst?[...options].sort((a,b)=>last(a,b)||b.spice-a.spice):
+      cheapFirst?[...options].sort((a,b)=>last(a,b)||a.price-b.price):options).slice(0,8)
     emit({type:'choices',choices:drawn(state.choices)})
     return options.length
   }
@@ -519,17 +542,22 @@ export async function turn(state:Conversation,input:string,opts:Options) {
     if (fresh) return say(newChatText)
     const l=state.limits
     const allergy=pausesForAllergy(cart.restrictions.saved,l)
-    // R32: an acknowledged saved list; every reply that shows dishes or a preview repeats the tag limit.
-    const tagged=cart.restrictions.saved.acknowledged&&!allergy
-    const tagLimit=tagged?' I left out dishes whose menu tags list '+cart.restrictions.saved.allergens.join(', ')+
+    // R46 (D-17): with any recognised allergy (saved or said in this chat), every reply that shows dishes or a preview
+    // repeats the tag limit.
+    const tagList=tagBanned(cart.restrictions.saved,l)
+    const tagged=tagList.length>0&&!allergy
+    const tagWords=tagList.map(a=>a.replaceAll('_',' ')).join(', ')
+    // R46: a recognised allergen first stated in this message (not already saved) is acknowledged in the reply.
+    const stated=tagged?tagList.filter(a=>!knownAllergens.has(a)&&!cart.restrictions.saved.allergens.includes(a)):[]
+    const statedNote=stated.length?'Noted: in this chat I’ll leave out dishes whose menu tags list '+stated.map(a=>a.replaceAll('_',' ')).join(', ')+
+      '. Tags can be incomplete and don’t cover kitchen cross-contact, so I’ll ask before adding a dish.'+chatScope:''
+    if (statedNote&&!syncTurn) preface=statedNote
+    const tagLimit=tagged?' I left out dishes whose menu tags list '+tagWords+
       '. Tags can be incomplete and don’t cover kitchen cross-contact, so check with the restaurant if it matters.':''
-    const profileTip=!cart.restrictions.saved.unknown&&cart.restrictions.saved.allergens.length>0&&
-      !cart.restrictions.saved.acknowledged&&!l.allergens.size
-      ?' To order anyway, tick “Order using menu allergen tags” in your delivery profile. Genie will then offer only dishes whose tags don’t list your allergens.':''
     // A pending food clarification alone is not a declared restriction.
     const chatHold=l.hold && !l.foodQuery
     const scope=l.allergens.size>0 || chatHold ? chatScope : ''
-    const allergyNotice=allergyHold+profileTip+scope
+    const allergyNotice=allergyHold+scope
     const hold=chatHold
       ? 'I’ve paused ordering in this chat. I can’t check that requirement against the menu, so it’s not applied as a dietary filter, and I won’t guess.'+availableActions+scope
       : 'I’ve paused ordering because I can’t check this request against your restrictions.'+
@@ -542,7 +570,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       return
     }
     if (budget) {
-      preface='I set this chat’s spending limit to '+rupees(budget.amount)+'.'+
+      preface=(preface?preface+' ':'')+'I set this chat’s spending limit to '+rupees(budget.amount)+'.'+
         (budget.amount>cart.budget?' Your saved default budget is still '+rupees(cart.budget)+', so an order above that needs one extra confirmation at checkout. To change the saved budget, edit your delivery profile.':'')+
         (cart.total>budget.amount?' Your cart ('+rupees(cart.total)+') is above it, so reduce the cart before checkout.':'')
       if (!message) return say(cart.items.length?'Say “checkout” when you’re ready, or tell me what else you’d like.':'What would you like to eat?')
@@ -563,13 +591,14 @@ export async function turn(state:Conversation,input:string,opts:Options) {
     }
     if (stop) {
       state.swap=undefined
+      if (prior?.kind==='allergen') return say('Okay, I didn’t add it. Would you like something else?')
       return say('Stopped. I made no changes.')
     }
     // R34: read-only and conversational turns answer directly, whatever restriction is pending, then return to the
     // task (generic interjections, as in Rasa's unexpected-input guidance). None of them suggests or adds food.
     const count=cart.items.reduce((s,i)=>s+i.quantity,0)
     const cartNote=count?' Your cart has '+count+' item'+(count===1?'':'s')+' ('+rupees(cart.total)+').':''
-    const waiting=allergy?' Recommendations and ordering are paused because of the allergy on your profile.':
+    const waiting=allergy?' Recommendations and ordering are paused because your profile lists an allergy the menu tags can’t check.':
       chatHold?' Ordering is paused in this chat because of a requirement I can’t check against the menu.':
       l.unclear?' Before I suggest food, I still need your answer about “'+l.unclear.words+'”.':''
     const approvalNote=prior?.kind==='place'?' The earlier preview was cancelled; say “checkout” to review it again.':''
@@ -655,7 +684,18 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       const dishes=await menu(raw.restaurant_id)
       return cart.items.every(i=>dishes.some(d=>d.id===i.dish_id && allowed(d)))
     }
-    if (yes) {
+    // R46 (D-17): "yes" to the allergen-tag question resumes that exact add below; every check runs again.
+    let consented:Extract<Approval,{kind:'allergen'}>|undefined
+    if (yes && prior?.kind==='allergen') {
+      action='approval'
+      if (snapshot!==prior.snapshot || now()>=prior.deadline || !tagged)
+        return say('That question is no longer valid because your cart or profile changed. Pick the dish again.')
+      consented=prior
+      replacing=prior.replace
+      state.allergyConsent=true
+      if (!(state.hinted??[]).includes(prior.dish)) state.hinted=[...(state.hinted??[]),prior.dish].slice(-20)
+    }
+    if (yes && !consented) {
       action='approval'
       if (!prior || !tools.checkout) return say(expired)
       if (prior.kind==='cancel') {
@@ -665,7 +705,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
         state.recentOrders=state.recentOrders.filter(id=>id!==prior.order)
         return say('Order cancelled.')
       }
-      if (snapshot!==prior.snapshot || !await canOrder() || now()>=prior.deadline) return say(expired)
+      if (prior.kind!=='place' || snapshot!==prior.snapshot || !await canOrder() || now()>=prior.deadline) return say(expired)
       touched=true
       const result=await call('place_order',{confirmation_id:prior.confirmation,
         ...(prior.challenge?{challenge_id:prior.challenge}:{})})
@@ -691,7 +731,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       emit({type:'order',order_id:order.order_id})
       return say('Order '+order.order_id+' placed for '+rupees(cart.total)+'.')
     }
-    if (prior) say('Previous approval cleared.')
+    if (prior && !consented) say(prior.kind==='allergen'?'I didn’t add that dish.':'Previous approval cleared.')
     if (!model) return say('Chat is waiting for a model connection.')
     if (preference?.kind==='historyInfo') return say('Order history for suggestions is '+(state.useHistory?'on':'off')+'. Say “use order history” to remember up to five future orders here or “stop using order history” to clear the list.')
     if (preference?.kind==='historyOn') {
@@ -723,6 +763,10 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       if (!resolvedQuery) return say((notes.length?'I’ll look for '+notes.join(' and ')+' in this chat.':'Got it.')+avoid+
         ' What would you like to try?')
     }
+    // R46: a message that only states an allergy ("I'm allergic to peanuts") is answered here, without a planner call.
+    if (statedNote && resolvedQuery===undefined && !FOODISH.test(wording) &&
+        !/\b(?:order|show|find|get|want|suggest|recommend|menu|under|below|within|spicy|mild|sweet|cheap|something|anything|hungry|eat something)\b|\d/.test(wording.replace(/\b(?:can'?t|cannot|not able to|unable to) eat\b/g,'')))
+      return say('What would you like to eat?')
     let suggesting=preference?.kind==='suggest'
     async function offerUsual(scope:string|undefined) {
       // R34 (G2): "my usual", "my usual from <restaurant>". Built only from opted-in order history, read back through
@@ -814,6 +858,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
     const moreRequest=!paused&&moreWords.test(wording)?state.more:undefined
     const shownBefore=moreRequest?state.choices:[]
     const local:Proposal|undefined=paused?heldCommand(message):
+      consented?{tool:'add_to_cart',mode:consented.mode,quantity:consented.quantity,dish_id:consented.dish}:
       moreRequest?{tool:'search_restaurants',args:{...moreRequest.args}}:
       swapAnswer?{tool:'swap_milder',dish_id:swapAnswer}:
       direct&&state.choices.some(c=>c.id===direct[1].toUpperCase())?{tool:'add_to_cart',mode:'add',quantity:1,dish_id:direct[1].toUpperCase()}:
@@ -1007,7 +1052,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       // R37: one plain sentence, matching the card's note ("only" at ten minutes or less; owner asked for no alarm words).
       const heads=!closing?'':closing.restaurant+' closes at '+closing.at+', '+(closing.minutes<=10?'only ':'')+closing.minutes
         +(closing.minutes===1?' minute':' minutes')+' left. '
-      return say(heads+(tagged?'None of these dishes’ menu tags list '+cart.restrictions.saved.allergens.join(', ')+
+      return say(heads+(tagged?'None of these dishes’ menu tags list '+tagWords+
         ', but tags can be incomplete and don’t cover kitchen cross-contact. '+ask:ask))
     }
     if (p.tool==='search_restaurants'||p.tool==='get_menu') {
@@ -1251,10 +1296,10 @@ export async function turn(state:Conversation,input:string,opts:Options) {
     const answer=quantityFor?portions(message):undefined
     if (answer && (p.mode!=='add'||(p.dish_id!==undefined&&p.dish_id!==quantityFor))) return clarify('dish')
     const edited=removal?canonicalRemoval(message)??message:message
-    const target=answer?quantityFor:comparison?.winner?.id??
+    const target=consented?consented.dish:answer?quantityFor:comparison?.winner?.id??
       literalSelection(edited,p.mode==='set'?rows:state.choices,p)
     if (!target||!dishId(target)) return clarify('dish')
-    const requested=answer??editQuantity(edited,p.mode,state.listedQuantity)
+    const requested=consented?consented.quantity:answer??editQuantity(edited,p.mode,state.listedQuantity)
     if (p.quantity!==requested) {
       if (p.mode==='set') {
         if (!requested||rows.length!==1) return clarify('quantity')
@@ -1266,9 +1311,10 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       return say('How many portions of '+target+' would you like to add?')
     }
     // R34: picking one of the milder options offered on the previous turn replaces that line in one versioned write.
-    const fromLine=replacing&&p.mode==='add'&&!removal&&replacing.options.includes(target)&&cart.version===replacing.version&&
-      (p.quantity===1||p.quantity===replacing.quantity)
-      ?cart.items.find(i=>i.dish_id===replacing.from&&i.quantity===replacing.quantity):undefined
+    const offer=replacing
+    const fromLine=offer&&p.mode==='add'&&!removal&&offer.options.includes(target)&&cart.version===offer.version&&
+      (p.quantity===1||p.quantity===offer.quantity)
+      ?cart.items.find(i=>i.dish_id===offer.from&&i.quantity===offer.quantity):undefined
     const swap=fromLine&&!cart.items.some(i=>i.dish_id===target)?fromLine:undefined
     const quantity=swap?swap.quantity:p.quantity
     const expected=new Map(cart.items.map(i=>[i.dish_id,{quantity:i.quantity,price:i.unit_price}]))
@@ -1311,6 +1357,26 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       expectedRestaurant=restaurant
       if (swap) expected.delete(swap.dish_id)
       expected.set(target,{quantity:quantity+(p.mode==='add'?prev?.quantity??0:0),price:dish.price})
+      // R46 (D-17, owner rule): with a recognised allergy, the first add in a chat asks once (unless the profile saved
+      // "don't ask me in each chat" and lists every allergen in force). A dish whose name suggests an allergen always
+      // asks, once per dish per chat.
+      const found=hintOf(dish)
+      const increase=p.mode==='add'||quantity>(prev?.quantity??0)
+      if (tagged && increase && !consented &&
+          ((!state.allergyConsent&&(!cart.restrictions.saved.acknowledged||tagList.some(a=>!cart.restrictions.saved.allergens.includes(a))))||
+            (found.length>0&&!(state.hinted??[]).includes(target)))) {
+        state.pending={kind:'allergen',dish:target,quantity,mode:p.mode,snapshot,deadline:now()+600_000,
+          ...(swap&&offer?{replace:offer}:{})}
+        action='consent'
+        const savedList=cart.restrictions.saved.allergens.map(a=>a.replaceAll('_',' '))
+        const chatList=tagList.filter(a=>!cart.restrictions.saved.allergens.includes(a)).map(a=>a.replaceAll('_',' '))
+        const who=[...(savedList.length?['You have '+(savedList.length===1?'a '+savedList[0]+' allergy':'allergies to '+savedList.join(', '))+' saved']:[]),
+          ...(chatList.length?[(savedList.length?'you asked':'You asked')+' to avoid '+chatList.join(', ')+' in this chat']:[])].join(' and ')
+        const name=plainName(dish.name,'This dish')
+        return say(who+'. '+name+'’s menu tags don’t list '+tagWords+', but tags can’t confirm every ingredient or kitchen cross-contact.'+
+          (found.length?' Its name suggests '+found.map(a=>ALLERGEN_WORD[a]).join(', ')+', so check with the restaurant first.':'')+
+          ' Still add it? Reply yes or no.')
+      }
     }
     action=p.mode
     touched=true
@@ -1349,7 +1415,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
     if (e instanceof AllergyChanged) {
       clearChoices()
       state.history=[]
-      say(allergyHold)
+      say(allergyChanged)
       return emit({type:'cart',cart:null})
     }
     say(touched?uncertain:e instanceof Refused?'That request was declined by the ordering service. Review your cart and restrictions, or say “show my cart”.':'Genie couldn’t complete that step, and nothing was placed. Tap Refresh or say “show my cart”, then try again, for example “checkout” or “veg biryani under 300”.')

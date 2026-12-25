@@ -15,20 +15,24 @@ export type Limits = {
   unclear?:{words:string,request:string,asked?:number}
   // Separate from an allergy hold. A unit reply can resolve only this number.
   amount?:string
-  // R32: chat-stated allergens that the saved, acknowledged profile already lists. They are enforced by the
-  // profile's tag rule; if the profile stops listing one, it moves back to allergens (see coverAllergens).
+  // R32/R46: chat-stated recognised allergens enforced by the menu-tag rule (code leaves out and blocks any dish whose
+  // tags list one). They move back to allergens, which pauses, only while the saved profile has an unrecognised label.
   covered?:Allergen[]
 }
 
-/** R32: move chat allergens covered by an acknowledged saved list out of the pausing set, and back when the
- *  saved list no longer covers them. Nothing is ever dropped: each allergen is in exactly one of the two. */
-export function coverAllergens(l:Limits,saved:{allergens:readonly Allergen[],acknowledged:boolean}) {
+/** R46 (D-17): recognised chat allergens follow the menu-tag rule, like saved ones, so they move out of the pausing
+ *  set. While the saved profile has an unrecognised label everything pauses, so they move back. Nothing is ever
+ *  dropped: each allergen is in exactly one of the two. */
+export function coverAllergens(l:Limits,saved:{unknown:boolean}) {
   const covered=new Set(l.covered??[])
-  for (const a of [...covered]) if (!saved.acknowledged || !saved.allergens.includes(a)) { covered.delete(a); l.allergens.add(a) }
-  if (saved.acknowledged) for (const a of [...l.allergens]) if (saved.allergens.includes(a)) { l.allergens.delete(a); covered.add(a) }
-  if (covered.size) l.covered=[...covered]
+  if (saved.unknown) for (const a of [...covered]) { covered.delete(a); l.allergens.add(a) }
+  else for (const a of [...l.allergens]) { l.allergens.delete(a); covered.add(a) }
+  if (covered.size) l.covered=ALLERGENS.filter(a=>covered.has(a))
   else delete l.covered
 }
+/** R46: every allergen the menu-tag rule applies to in this chat (saved and chat-stated), in ALLERGENS order. */
+export const tagBanned=(saved:{allergens:readonly Allergen[]},l:Limits)=>
+  ALLERGENS.filter(a=>saved.allergens.includes(a)||(l.covered??[]).includes(a))
 export const limits=():Limits=>({allergens:new Set(),diets:new Set(),hold:false})
 
 const ordinary=new Set((
@@ -343,10 +347,10 @@ export function lines(items:Line[]):Line[] {
     return {dish_id,name,quantity,unit_price,line_total}
   })
 }
-/** Whether an allergy pauses recommendations and ordering: an unrecognised saved label, a saved allergy without the
- *  R32 tag-based ordering acknowledgement, or any allergy stated only in this chat (not saved, so not acknowledged). */
-export function pausesForAllergy(saved:{unknown:boolean,allergens:readonly unknown[],acknowledged:boolean},l:Limits) {
-  return saved.unknown || (saved.allergens.length>0 && !saved.acknowledged) || l.allergens.size>0
+/** Whether an allergy pauses recommendations and ordering. R46 (D-17): only an unrecognised saved label (and any chat
+ *  allergen while one is saved, see coverAllergens). Recognised allergies follow the menu-tag rule instead. */
+export function pausesForAllergy(saved:{unknown:boolean},l:Limits) {
+  return saved.unknown || l.allergens.size>0
 }
 export function cartData(raw:CartView,l:Limits):Cart {
   const items=lines(raw.items)
@@ -357,15 +361,18 @@ export function cartData(raw:CartView,l:Limits):Cart {
     items.reduce((s,i)=>s+i.line_total,0)!==raw.total || typeof raw.checkout_blocked!=='boolean') throw Error()
   const unknown=profile.unrecognized_allergens.length>0
   if (profile.allergen_tags_acknowledged!==undefined && profile.allergen_tags_acknowledged!==true) throw Error()
-  // R32: honoured only when the server reports it for a recognised, non-empty list with nothing unrecognised.
+  // R32/R46: the saved "don't ask me in each chat" consent, honoured only for a recognised, non-empty list.
   const acknowledged=profile.allergen_tags_acknowledged===true && profile.allergens.length>0 && !unknown
-  const allergy=pausesForAllergy({unknown,allergens:profile.allergens,acknowledged},l)
+  const allergy=pausesForAllergy({unknown},l)
+  // R46: a line whose tags list a saved or chat-stated allergen is blocked (the server also blocks the saved ones).
+  const banned=tagBanned(profile,l)
   const blockedItems=raw.items.filter(i=>allergy||i.allowed!==true||restrictedLine(i,l)||
-    (acknowledged&&(!Array.isArray(i.allergens)||i.allergens.some(a=>profile.allergens.includes(a))))).map(i=>i.dish_id)
+    !Array.isArray(i.allergens)||i.allergens.some(a=>banned.includes(a))).map(i=>i.dish_id)
+  const chatAllergens=ALLERGENS.filter(a=>l.allergens.has(a)||((l.covered??[]).includes(a)&&!profile.allergens.includes(a)))
   return {items,version:raw.version,total:raw.total,budget:raw.budget,
     restrictions:{
       saved:{diet:profile.diet,allergens:[...profile.allergens],unknown,acknowledged},
-      chat:{diets:[...l.diets],allergens:[...l.allergens],unverified:l.hold||l.allergens.size>0,cap:l.cap??null,
+      chat:{diets:[...l.diets],allergens:chatAllergens,unverified:l.hold||l.allergens.size>0,cap:l.cap??null,
         ...(l.foodQuery?{clarifyFood:l.foodQuery}:{}),
         ...(l.unclear?{clarifyRequest:true as const}:{}),
         ...(l.etaMinutes!==undefined?{etaMinutes:l.etaMinutes}:{})},

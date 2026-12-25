@@ -4,14 +4,14 @@
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import test from 'node:test'
-import {cartData, limits, restrict, type Limits} from '../../src/agent/safety.ts'
+import {cartData, coverAllergens, limits, restrict, type Limits} from '../../src/agent/safety.ts'
 import {createCommerceService} from '../../src/domain/commerce.ts'
 import {createCheckoutService} from '../../src/domain/checkout.ts'
 import {createMcpToolHandler} from '../../src/mcp/registry.ts'
 import type {Allergen, CartView, UserContext} from '../../src/domain/types.ts'
 import {makeMemoryRepo} from '../domain/memoryRepo.ts'
 import {now} from '../agent/fixture.ts'
-import {ALLERGY_PAUSE, CHAT_NOTICE, PANEL_TEXT, accountAllergyNotice, allergyPause, chatNotices, panelStatus, type Caps}
+import {ALLERGY_PAUSE, CHAT_NOTICE, PANEL_TEXT, accountAllergyNotice, allergyPause, chatNotices, panelStatus, tagNotice, type Caps}
   from '../../app/(genie)/allergyNotice.ts'
 
 const read = (f:string) => JSON.parse(readFileSync(new URL('../../' + f, import.meta.url), 'utf8'))
@@ -30,12 +30,24 @@ async function cart(saved:Allergen[], said:string[] = [], unrecognized:string[] 
   assert.equal(r!.isError, false)
   // '@pending:x' seeds a clarification stored before R31c (plain dish requests now search directly).
   const l:Limits = limits(); for (const m of said) if (m.startsWith('@pending:')) Object.assign(l, {hold:true, foodQuery:m.slice(9)}); else restrict(l, m)
+  // R46: as Genie does at the start of every turn (src/agent/genie.ts current()).
+  coverAllergens(l, {unknown:unrecognized.length > 0})
   return cartData(r!.structuredContent as unknown as CartView, l)
 }
 const all = (c:Awaited<ReturnType<typeof cart>>, caps:Caps) => [...(allergyPause(c, caps) ?? []), ...chatNotices(c, caps).lines]
 
-test('a saved allergy explains the pause the server already applies; actions follow capabilities', async () => {
-  const c = await cart(['peanut'])
+test('R46: a saved, recognised allergy is not a pause; the page restates the tag rule instead', async () => {
+  const saved = await cart(['peanut'])
+  assert.equal(saved.blocked, false)
+  for (const caps of [full, chatOnly, off]) assert.equal(allergyPause(saved, caps), null)
+  assert.match(tagNotice(saved) ?? '', /^Showing only dishes whose menu tags don’t list peanut\. Tags can be incomplete and don’t cover kitchen cross-contact\.$/)
+  assert.match(tagNotice(await cart([], ['avoid soy'])) ?? '', /don’t list soy/)
+  assert.equal(tagNotice(await cart([])), null)
+  assert.equal(tagNotice(await cart(['peanut'], [], ['durian'])), null, 'an unrecognised label pauses instead')
+})
+
+test('an allergy pause (unrecognised saved label plus a chat allergy) explains itself; actions follow capabilities', async () => {
+  const c = await cart([], ['avoid peanuts'], ['durian'])
   assert.equal(c.blocked, true, 'server-derived block precedes the notice')
   assert.deepEqual(allergyPause(c, full), [ALLERGY_PAUSE.reason, CHAT_NOTICE.removeOrTrack])
   assert.deepEqual(allergyPause(c, chatOnly), [ALLERGY_PAUSE.reason, CHAT_NOTICE.remove], 'no tracking promise without checkout')
@@ -49,8 +61,11 @@ test('a saved allergy explains the pause the server already applies; actions fol
 
 test('any chat restriction shows the conversation-only scope, including a chat allergy that duplicates a saved one', async () => {
   for (const said of [['avoid peanuts'], ['under 300'], ['jain'], ['within 30 minutes']]) {
-    for (const saved of [[], ['peanut']] as Allergen[][])
+    for (const saved of [[], ['peanut']] as Allergen[][]) {
+      // R46: restating a saved allergy in chat adds nothing chat-only, so it needs no scope line.
+      if (saved.length && said[0] === 'avoid peanuts') continue
       assert.ok(chatNotices(await cart(saved, said), full).lines.includes(CHAT_NOTICE.scope), JSON.stringify([saved, said]))
+    }
   }
   assert.deepEqual(chatNotices(await cart(['peanut']), full), {clarify:null, lines:[]}, 'no chat restriction, no chat block')
 })
@@ -75,12 +90,14 @@ test('a pending food clarification invites a search only when nothing would refu
   assert.equal(plain.restrictions.chat.clarifyFood, 'momos', 'fixture: a stored food clarification')
   assert.equal(chatNotices(plain, full).clarify, 'momos')
   assert.equal(chatNotices(plain, off).clarify, null, 'no chat, no invitation')
+  // R46: a recognised allergy (saved or said) no longer refuses the search, so the invitation stays.
   for (const c of [await cart(['peanut'], ['@pending:momos']), await cart([], ['avoid peanuts', '@pending:momos'])]) {
     const n = chatNotices(c, full)
-    assert.equal(n.clarify, null, 'no "reply food only to search" during the allergy pause')
-    assert.ok(n.lines.includes(CHAT_NOTICE.scope))
-    assert.ok(allergyPause(c, full))
+    assert.equal(n.clarify, 'momos')
+    assert.equal(allergyPause(c, full), null)
   }
+  const paused = chatNotices(await cart([], ['avoid peanuts', '@pending:momos'], ['durian']), full)
+  assert.equal(paused.clarify, null, 'no "reply food only to search" during the allergy pause')
   assert.equal(chatNotices(await cart([], ['@pending:momos'], ['durian']), full).clarify, null, 'unknown saved restriction')
 })
 
@@ -99,7 +116,7 @@ test('account notice: recognised saved allergy only; no capability promises or s
   assert.equal(accountAllergyNotice(['peanut', 'durian'], ['durian']), ALLERGY_PAUSE.saved)
   assert.doesNotMatch(ALLERGY_PAUSE.saved, unsafeWords)
   assert.doesNotMatch(ALLERGY_PAUSE.saved, /track|cancel|remove|you can still/i, 'the account page cannot know chat or checkout capability')
-  assert.match(ALLERGY_PAUSE.saved, /may be incomplete.*cross-contact/)
+  assert.match(ALLERGY_PAUSE.saved, /leaves out dishes whose menu tags list your allergens and asks once per chat.*can be incomplete.*cross-contact/)
   for (const t of [...Object.values(ALLERGY_PAUSE), ...Object.values(CHAT_NOTICE)]) {
     assert.doesNotMatch(t, unsafeWords)
     assert.doesNotMatch(t, /remove (?:the |your )?allerg/i, 'never nudges dropping an allergy')
@@ -124,18 +141,19 @@ test('pages render the notices from these helpers; session wiring is untouched',
 
 // R33: the cart panel shows one status card. Real carts from the MCP registry and the real parser.
 test('R33 · panel status: one card, highest priority first; full wording kept in details; no safety claims', async () => {
-  const allergy = panelStatus(await cart(['peanut']), full)!
+  // R46: a saved, recognised allergy raises no card (the tag notice line covers it).
+  assert.equal(panelStatus(await cart(['peanut']), full), null)
+  const allergy = panelStatus(await cart([], ['avoid peanuts'], ['durian']), full)!
   assert.equal(allergy.tone, 'alert')
   assert.equal(allergy.label, 'Allergy ordering pause')
   assert.equal(allergy.summary, PANEL_TEXT.allergySummary)
   assert.match(allergy.summary, /can’t confirm every ingredient or kitchen cross-contact/, 'the reason stays visible, not folded')
-  assert.deepEqual(allergy.details, [ALLERGY_PAUSE.reason, CHAT_NOTICE.removeOrTrack, PANEL_TEXT.profileTip])
+  assert.deepEqual(allergy.details, [ALLERGY_PAUSE.reason, CHAT_NOTICE.removeOrTrack, CHAT_NOTICE.mixed])
   assert.equal(allergy.profileLink, true)
-  // A chat allergy plus an unknown requirement: the allergy card wins and the "mixed" line is not hidden.
+  // A chat allergy plus an unknown requirement: the hold card shows, and the "mixed" line is not hidden.
   const mixed = panelStatus(await cart([], ['avoid peanuts and mushrooms']), full)!
-  assert.equal(mixed.tone, 'alert')
+  assert.equal(mixed.tone, 'caution')
   assert.ok(mixed.details.includes(CHAT_NOTICE.mixed))
-  assert.ok(!mixed.details.includes(PANEL_TEXT.profileTip), 'no profile tip for a chat-only allergy')
   const unknown = panelStatus(await cart([], [], ['durian']), full)!
   assert.deepEqual([unknown.tone, unknown.title, unknown.profileLink], ['alert', PANEL_TEXT.unknownTitle, true])
   const hold = panelStatus(await cart([], ['i am diabetic']), full)!

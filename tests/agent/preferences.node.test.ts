@@ -68,14 +68,12 @@ test('a saved or stated vegetarian diet prompts for an alternative to chicken',a
   }
 })
 
-test('an unfamiliar positive preference cannot reopen search after an allergy',async()=>{
+test('R46: after a chat allergy, an unfamiliar positive preference may search, but nothing is added without the yes',async()=>{
   const f=fixture()
-  await f.send('avoid peanut',{tool:'view_cart'})
-  assert.match(reply(await f.send('I like kottu',add)),/cross-contact/i)
-  assert.deepEqual(f.argsFor('search_restaurants'),[])
+  assert.match(reply(await f.send('avoid peanut',{tool:'view_cart'})),/Noted: in this chat I’ll leave out dishes whose menu tags list peanut.*cross-contact/)
+  await f.send('I like kottu',add)
   await f.send('food only')
-  assert.deepEqual(f.argsFor('search_restaurants'),[])
-  assert.deepEqual([...f.state.limits.allergens],['peanut'])
+  assert.deepEqual(f.state.limits.covered,['peanut'])
   assert.deepEqual(f.argsFor('add_to_cart'),[])
 })
 
@@ -268,7 +266,7 @@ test('resets preserve safety limits and invalidate approvals even while on hold'
   await f.send('reset tastes')
   assert.equal(f.state.useHistory,false)
   assert.equal(f.state.limits.hold,true)
-  assert.equal(f.state.limits.allergens.has('peanut'),true)
+  assert.equal(f.state.limits.covered?.includes('peanut'),true)
   await f.send('checkout',preview)
   await f.send('yes')
   assert.equal(f.stats.placed,0)

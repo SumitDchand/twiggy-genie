@@ -133,8 +133,8 @@ export default function Account() {
                 <label>Allergens<input name="allergens" maxLength={512} defaultValue={profile?.allergens.join(', ')} placeholder="Peanut, soy"/>
                   <small>Separate with commas. Leave blank only if none. We check menu tags and cannot verify kitchen cross-contact.</small></label>
                 <label className={styles.check}><input type="checkbox" name="allergenAck" value="yes" defaultChecked={profile?.allergenAck}/>
-                  <span><strong>Order using menu allergen tags</strong> Let Genie offer and order dishes whose menu tags don’t list my allergens.
-                    I understand tags can be incomplete and don’t cover kitchen cross-contact. Without this, ordering stays paused while an allergy is saved.</span></label>
+                  <span><strong>Don’t ask me in each chat</strong> Genie leaves out dishes whose menu tags list my allergens. I understand tags can be
+                    incomplete and don’t cover kitchen cross-contact. Without this, Genie asks me once per chat before adding a dish.</span></label>
                 <label>Default budget (₹)<input required type="number" name="budget" min="0" step="1" inputMode="numeric" defaultValue={profile?.budget}/></label>
               </>}
               <button>{busy?'Please wait…':mode==='update'?'Save changes':mode==='signup'?'Create account':'Log in'}</button>

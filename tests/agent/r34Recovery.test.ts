@@ -312,13 +312,18 @@ describe('R34 · genuine dietary, allergy, health and privacy signals still hold
     expect((await w.say('nothing to avoid')).cart.restrictions.chat.unverified).toBe(true)
   })
 
-  test.each(['allergic to peanuts', 'no peanuts', 'I am allergic to dairy and egg', 'mujhe peanut nahi chahiye'])('recognised allergen "%s" pauses ordering', async text => {
+  // R46 (D-17): a recognised allergen no longer pauses. It is kept for the chat, and every dish whose tags list it is
+  // left out; nothing is added without the once-per-chat yes.
+  test.each([['allergic to peanuts', ['peanut']], ['no peanuts', ['peanut']], ['I am allergic to dairy and egg', ['dairy', 'egg']],
+    ['mujhe peanut nahi chahiye', ['peanut']]] as const)('recognised allergen "%s" follows the menu-tag rule', async (text, tags) => {
     const w = world()
     await w.say('')
     const r = await w.say(text)
-    expect(r.cart.blocked).toBe(true)
-    expect(r.cart.restrictions.chat.allergens.length).toBeGreaterThan(0)
-    expect((await w.say('paneer')).choices).toEqual([])
+    expect(r.cart.restrictions.chat.allergens).toEqual(tags)
+    expect(r.cart.restrictions.chat.unverified).toBe(false)
+    const found = await w.say('paneer')
+    expect(found.choices.every(c => !c.allergens.some(a => (tags as readonly string[]).includes(a)))).toBe(true)
+    expect(found.writes).toEqual([])
   })
 
   test.each(['Swap the dosa for something less spicy', 'less spicy please', 'out for delivery yet?', 'check out', 'no thanks',

@@ -186,7 +186,7 @@ for (const [name,message] of [
   await send('remove D0001')
   assert.equal(f.cart.size,0)
   assert.ok(f.state.limits.hold)
-  if (name==='mixed restriction') assert.ok(f.state.limits.allergens.has('peanut'))
+  if (name==='mixed restriction') assert.ok(f.state.limits.covered?.includes('peanut'))
   assert.equal(sent.length,0)
   assert.deepEqual(f.state.history,[])
 })
@@ -244,12 +244,12 @@ test('P1 held tracking uses the exact UUID and rejects a mismatched result befor
   assert.equal(sent.length,0)
 })
 
-test('known allergy pauses communication and clears model history',async()=>{
+test('R46: a stated allergy is answered locally and never sent to the planner',async()=>{
   const {f,sent,send}=conversation()
   await send('avoid peanuts')
   await send('view cart')
   assert.equal(f.state.useHistory,false)
-  assert.ok(f.state.limits.allergens.has('peanut'))
+  assert.deepEqual(f.state.limits.covered,['peanut'])
   assert.deepEqual(sent,[])
   assert.deepEqual(f.state.history,[])
 })
@@ -287,6 +287,9 @@ test('P1 amount clarification, failed cart read and unsupported saved restrictio
   await send('find curry')
   await send('track it')
   f.tools.call=original
+  // R46: the saved restrictions are part of the turn snapshot, so the first message after they change only says so.
+  await send('what is in the basket')
+  assert.equal(sent.length,0)
   await send('what is in the basket')
   assert.equal(sent.length,1)
   assert.equal(sent[0].message,'what is in the basket')

@@ -1,5 +1,5 @@
-// U1 + R23 fixes (UI only): wording for the conservative allergy ordering pause (CX-34) and chat-hold notices.
-// The server decides the pause: the Genie allergy note shows only when the cart view is already marked blocked.
+// U1 + R23 fixes (UI only): wording for allergy notices and chat-hold notices. R46 (D-17, owner rule): a recognised
+// allergy no longer pauses ordering; dishes whose menu tags list it are left out and Genie asks once per chat.
 // No wording says a dish is free of an allergen, that tags are complete, or promises an action the session lacks.
 import type {Cart} from '../../src/agent/contract.ts'
 
@@ -7,17 +7,21 @@ import type {Cart} from '../../src/agent/contract.ts'
 export type Caps = {chat:boolean, checkout:boolean}
 
 export const ALLERGY_PAUSE = {
-  reason:'Ordering is paused because an allergy is set. Menu allergen tags may be incomplete and cannot confirm every ingredient or kitchen cross-contact, so Genie won’t suggest, add or order dishes while it applies.',
-  saved:'Ordering is paused while an allergy is saved. Menu allergen tags may be incomplete and cannot confirm every ingredient or kitchen cross-contact, so Genie won’t suggest, add or order dishes. Keep every allergy you need saved. To order anyway, tick “Order using menu allergen tags” below.',
-  // R32: shown after the user saved the acknowledgement.
-  acknowledged:'Tag-based ordering is on. Genie offers only dishes whose menu tags list none of your allergens. Tags can be incomplete and don’t cover kitchen cross-contact, so check with the restaurant when it matters.',
+  // R46: the one remaining allergy pause: a saved label the menu tags can't check, alongside any allergy said in chat.
+  reason:'Ordering is paused because your profile lists an allergy the menu’s allergen tags can’t check. Menu tags may be incomplete and cannot confirm every ingredient or kitchen cross-contact, so Genie won’t suggest, add or order dishes until you review it.',
+  // R46: shown for a saved, recognised allergy.
+  saved:'Genie leaves out dishes whose menu tags list your allergens and asks once per chat before adding a dish, because tags can be incomplete and can’t confirm every ingredient or kitchen cross-contact. Keep every allergy you need saved.',
+  // R32/R46: shown after the user saved "don't ask me in each chat".
+  acknowledged:'Genie leaves out dishes whose menu tags list your allergens, without asking in each chat. Tags can be incomplete and don’t cover kitchen cross-contact, so check with the restaurant when it matters.',
 } as const
 
-/** R32: a one-line reminder on the Genie page while tag-based ordering is on. */
+/** R32/R46: a one-line reminder on the Genie page while the menu-tag rule applies (saved or chat-stated allergens). */
 export function tagNotice(cart:Cart|null):string|null {
-  const saved = cart?.restrictions.saved
-  return saved?.acknowledged && saved.allergens.length
-    ? 'Showing only dishes whose menu tags don’t list '+saved.allergens.join(', ')+'. Tags can be incomplete and don’t cover kitchen cross-contact.'
+  const r = cart?.restrictions
+  if (!r || r.saved.unknown) return null
+  const list = [...new Set([...r.saved.allergens, ...(r.chat.unverified ? [] : r.chat.allergens)])].map(a => a.replaceAll('_', ' '))
+  return list.length
+    ? 'Showing only dishes whose menu tags don’t list '+list.join(', ')+'. Tags can be incomplete and don’t cover kitchen cross-contact.'
     : null
 }
 
@@ -32,11 +36,10 @@ export const CHAT_NOTICE = {
 
 const actions = (caps:Caps) => !caps.chat ? CHAT_NOTICE.readOnly : caps.checkout ? CHAT_NOTICE.removeOrTrack : CHAT_NOTICE.remove
 
-/** True only when the server marked the cart blocked and a recognised chat allergen, or a saved allergen without
- *  the R32 tag-based ordering acknowledgement, is active. */
+/** R46: true only while a chat allergen is paused, which happens only alongside an unrecognised saved label (the
+ *  recognised ones follow the menu-tag rule; see src/agent/safety.ts coverAllergens). */
 export const allergyActive = (cart:Cart|null) =>
-  !!cart?.blocked && ((cart.restrictions.saved.allergens.length > 0 && !cart.restrictions.saved.acknowledged) ||
-    cart.restrictions.chat.allergens.length > 0)
+  !!cart?.blocked && cart.restrictions.saved.unknown && cart.restrictions.chat.allergens.length > 0
 
 /** Genie allergy note lines, or null. */
 export function allergyPause(cart:Cart|null, caps:Caps):string[]|null {
@@ -78,8 +81,7 @@ export type PanelStatus = {tone:'alert'|'caution'|'info', label:string, title:st
 
 export const PANEL_TEXT = {
   allergyTitle:'Ordering paused · allergy',
-  allergySummary:'Menu tags can’t confirm every ingredient or kitchen cross-contact, so Genie won’t suggest, add or order dishes.',
-  profileTip:'To order anyway, tick “Order using menu allergen tags” in your delivery profile.',
+  allergySummary:'A saved allergy can’t be checked against menu tags, which also can’t confirm every ingredient or kitchen cross-contact, so Genie won’t suggest, add or order dishes.',
   unknownTitle:'A saved restriction can’t be checked',
   unknownSummary:'Ordering is paused until you review it in your delivery profile.',
   questionTitle:'Genie asked you a question',
@@ -98,9 +100,8 @@ export function panelStatus(cart:Cart, caps:Caps):PanelStatus|null {
   const extra = notices.lines.filter(line => line !== CHAT_NOTICE.scope)
   const allergy = allergyPause(cart, caps)
   if (allergy) {
-    const tip = !saved.acknowledged && saved.allergens.length > 0 && !chat.allergens.length ? [PANEL_TEXT.profileTip] : []
     return {tone:'alert', label:'Allergy ordering pause', title:PANEL_TEXT.allergyTitle, summary:PANEL_TEXT.allergySummary,
-      details:[...allergy, ...extra.filter(line => !allergy.includes(line)), ...tip], ...(tip.length ? {profileLink:true as const} : {})}
+      details:[...allergy, ...extra.filter(line => !allergy.includes(line))], profileLink:true}
   }
   if (saved.unknown)
     return {tone:'alert', label:'Unchecked saved restriction', title:PANEL_TEXT.unknownTitle, summary:PANEL_TEXT.unknownSummary, details:[], profileLink:true}

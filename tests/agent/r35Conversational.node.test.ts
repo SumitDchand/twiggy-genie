@@ -342,9 +342,10 @@ test('next prompts: predicted by code from the turn’s outcome; Yes and No duri
   const g=conversational()
   await g.send('I have diabetes, show me food')
   assert.deepEqual(g.state.next,[])
+  // R46: a recognised allergy is not a pause (menu-tag rule), so ordinary starting chips are offered.
   const h=conversational()
   await h.send('avoid peanuts')
-  assert.deepEqual(h.state.next,[])
+  assert.ok(h.state.next.length>0 && h.state.next.every(p=>(NEXT_PROMPTS as readonly string[]).includes(p)))
 })
 
 test('next prompts: a portion question offers 1 and 2, and the chip completes the add',async()=>{
