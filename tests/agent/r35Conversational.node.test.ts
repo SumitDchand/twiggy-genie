@@ -498,3 +498,14 @@ test('R37 Show more: offered only while the search has unseen options; nothing n
     {model:true,checkout:true,failed:false,mildShown:false})
   assert.deepEqual(next,['Add the first one','Show more','Something mild'])
 })
+
+test('R47: "make it two" with an empty cart asks which dish, whatever the AI proposed, and writes nothing',async()=>{
+  for (const proposal of [{tool:'view_cart'},{tool:'add_to_cart',mode:'set',quantity:2}] as Proposal[]) {
+    const f=conversational()
+    const out=await f.send('make it two',proposal)
+    assert.match(text(out),/^Your cart is empty, so there’s nothing to change yet\. Which dish would you like, and how many\?$/,JSON.stringify(proposal))
+    assert.deepEqual(writes(f),[])
+  }
+  const f=conversational()
+  assert.match(text(await f.send('show my cart',{tool:'view_cart'})),/^Your cart is empty\.$/,'a plain cart request is unchanged')
+})

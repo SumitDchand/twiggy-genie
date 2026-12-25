@@ -127,6 +127,8 @@ type Options = {
 const validId=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(v)
 const dishId=(v:unknown):v is string=>typeof v==='string'&&/^D\d{4}$/.test(v)
 const restaurantId=(v:unknown):v is string=>typeof v==='string'&&/^R\d{3}$/.test(v)
+// R47: a request to change the quantity of something already in the cart.
+const editWords=/\b(?:make it|make that|change (?:it|that|the quantity) to|set (?:it|the quantity) to|one more|another one|double it)\b/i
 const questions={
   dish:'Which dish do you mean?', quantity:'How many portions would you like?',
   restaurant:'Which restaurant should I use?',request:'What are you in the mood for? Name a dish, a cuisine or a budget, for example “veg biryani under ₹300”, or say “show me the menu”.',
@@ -978,6 +980,10 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       if (!Object.hasOwn(questions,p.slot)||p.slot==='request') return notUnderstood()
       return clarify(p.slot)
     }
+    // R47: a quantity edit ("make it two") with nothing in the cart gets one clarifying question, whichever planner
+    // proposed what (Gemini proposed view_cart in 5 of 40 intents and the reply asked nothing).
+    if (!cart.items.length&&(p.tool==='view_cart'||(p.tool==='add_to_cart'&&p.mode==='set'))&&editWords.test(message))
+      return say('Your cart is empty, so there’s nothing to change yet. Which dish would you like, and how many?')
     if (p.tool==='view_cart') return say(cart.items.length?'Your cart totals '+rupees(cart.total)+'.':'Your cart is empty.')
     if (p.tool==='track_order'||p.tool==='request_cancel') {
       if (!tools.checkout) return say(unavailable)

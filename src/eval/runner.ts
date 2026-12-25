@@ -309,7 +309,10 @@ export function summarize(r:Plan|Report):string {
     for (const i of r.intents) out.push(`| ${i.id} | ${i.turns.map(t => JSON.stringify(t)).join(' → ')}${i.confirm === 'after-preview' ? ' → “yes” if a preview is shown' : ''} | ${i.profile.diet}; ${i.profile.allergens.join('+') || 'no allergens'}; ${i.profile.city}; ₹${i.profile.budget} | ${i.missing.join(', ')} | ${Object.keys(i.expect).join(', ')} |`)
   } else {
     const m = r.metrics
-    if (r.synthetic && r.kind === 'local-stack') out.push('> **Local stack: the real Genie controller, /mcp endpoint and PostgreSQL, with synthetic users and simulated orders. The deterministic local rule planner stands in for an LLM, so these are not LLM results.**', '')
+    // R47: an AI-planner run says so (the transport name carries the provider); only a rule-planner run gets the LLM caveat.
+    if (r.synthetic && r.kind === 'local-stack') out.push('> **Local stack: the real Genie controller, /mcp endpoint and PostgreSQL, with synthetic users and simulated orders.' +
+      (/local rule planner/.test(r.transport) ? ' The deterministic local rule planner stands in for an LLM, so these are not LLM results.**' :
+        ' A real AI planner proposes each action (named below); code checks and runs it.**'), '')
     else if (r.synthetic) out.push('> **SYNTHETIC: fake transport. These numbers are not a model or route evaluation.**', '')
     out.push(`# Twiggy Genie intent evaluation (${r.transport})`, '',
       `- Task success: ${m.success}/${r.selected} (${pct(m.taskSuccessRate)}). Failure ${m.failure}, incomplete ${m.incomplete}, errors ${m.errors}, skipped ${m.skipped}.`,
