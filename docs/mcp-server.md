@@ -65,10 +65,14 @@ flowchart TB
 
 Every tool has `openWorldHint: false`. With checkout off, `createMcpRoute` passes `toolNames = S1_TOOL_NAMES`, so `tools/list` shows only the four S1 tools. If the checkout runtime is somehow missing, `unavailableCheckout` makes the S2 tools fail closed with a redacted error.
 
-### Guidance carried in results (R46–R47)
+### Guidance carried in results (R46–R48)
 Outside agents follow instructions in tool results more reliably than in descriptions, so the server writes three fields itself. None of them ever contains restaurant or user text.
 - `active_restrictions.allergen_note` (R46, D-17): present for an allergy user. Dishes whose tags list their allergen are blocked; the note says tags can't confirm every ingredient or kitchen cross-contact. Show it before the user chooses.
 - `name_suggests` on dishes and cart lines (R46): allergens the dish name suggests although its tags don't list them. Point them out.
+- **The second confirmation as a form (R48, D-21).** Above ₹2,000 or above the budget, a client on protocol 2026-07-28 that declares form elicitation gets `input_required` from `place_order`, with a yes/no form. It is the SDK's stateless multi-round-trip, so it works on serverless.
+  - Yes places the order with the challenge; no or cancel returns `RECONFIRMATION_DECLINED`, and nothing is placed.
+  - `requestState` is `ch:<challenge_id>` and is re-checked by the domain like any `challenge_id`.
+  - Every other client gets `RECONFIRMATION_REQUIRED` and the two-call flow, as before.
 - `next_step` on every `preview_order` result (R47): stop, show the items, total and address (and the note), end the turn, and call `place_order` only after the user's yes in a later message. In the 15-task harness, a Gemini agent previewed and placed in one turn until this field existed (README, *Multi-step MCP harness*).
 
 ## 3. Walkthrough

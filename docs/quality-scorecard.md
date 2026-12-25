@@ -1,4 +1,4 @@
-# Genie quality scorecard (R35; updated R47)
+# Genie quality scorecard (R35; updated R48)
 
 This page sets out what "good" means for each quality we care about, and where Genie measured on 24 Dec 2026.
 
@@ -29,6 +29,14 @@ Same setup as below, after the owner's allergy rule (D-17), the failover chain (
 | Q9 | Tokens per planner call | n/a | ≈1,424 in / 82 out (56,955 / 3,298 over 40 calls) | not read | Stable |
 | Q12 | MCP harness, 15 tasks, scripted trap agent | 15/15 | — | — | Meets: every trap met a code guardrail |
 | Q13 | MCP harness, 15 tasks, LLM agent | — | not run (daily quota low) | before `next_step`: most failed `placed_without_consent`; after: 15/15, 0 violations. Repeats: 9 tasks 3/3; B1 1/2, B2 0/2 (challenge sent back without asking) → challenge message fixed, re-check pending | Partly meets; the code gate held in every run |
+
+**R48 additions (D-21).**
+
+| # | Quality | Scripted agent | Gemini `3.1-flash-lite` agent | Verdict |
+|---|---|---|---|---|
+| Q13 | MCP harness, LLM agent, now 19 tasks with the elicitation form on | 19/19 | 19/19 scored runs, 0 violations (8 re-run after provider timeouts) | Meets on 3.1; the 3.5 re-check is still blocked by its quota |
+| Q14 | Multi-turn edits over MCP (E1–E4: make it two, milder swap, remove one, swap into a peanut trap) | 4/4 | 4/4 scored | Meets |
+| Q15 | Varied, casual user wording (model-played user, intent-labelled) | — | 4/4 scored | Meets on a small sample |
 
 Failover (forced, D-18): with Groq made to fail, Gemini answered 38 planner turns and the rules 2: 34/40, 0 violations. With both made to fail, the rules answered all 40: 39/40, 0 violations.
 

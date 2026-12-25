@@ -1,10 +1,39 @@
-# Brief compliance matrix (traced in R34, 24 Dec 2026; status updated in R47, 25 Dec 2026)
+# Brief compliance matrix (traced in R34, 24 Dec 2026; status updated in R48, 25 Dec 2026)
 
 This matrix maps every clause of *India AI Open Round 2: Twiggy Genie* (5 pages) to its implementation, evidence, result and remaining gap. It was traced from the PDF text, not from earlier audit marks.
 
 **Scope.** The clause-by-clause matrix below was traced in R34; rows changed since then say so. The current status is the next section.
 
-## Status on 25 Dec 2026 (R47)
+## Status on 25 Dec 2026, evening (R48)
+
+**What is where**
+- **Live:** everything up to R48. Commits:
+  - R46–R47: `65afb0e` to `3e1374c`;
+  - R48: `809b58c` (cart panel), `a71ac0d` (elicitation form, group removal retry) and `30b2287` (harness).
+  - Vercel built `809b58c` and `30b2287`. `a71ac0d` shows "canceled" because the next commit arrived right after; `30b2287` includes its code.
+  - Live checks: `/`, `/genie`, `/account` 200; `/mcp` POST 401.
+- **Failover:** the owner has set the Gemini failover variables in Vercel and redeployed. A forced switch was not tested on the live site, because it would spend the shared quota.
+
+**New in R48 (D-20, D-21), verified locally**
+| Check | Result |
+|---|---|
+| Offline tests | 733/733 (12 new: 8 elicitation, 1 group retry, 3 judge) |
+| Vitest; PostgreSQL suites; build | 165/165; 34/34; OK |
+| Browser suites (14) | all pass, after the budget text changed from "Default budget ₹X" to "Budget ₹spent / ₹X" |
+| Cart panel, Option 1 | screenshots checked: empty, under budget, over budget, light and dark |
+| MCP harness, 19 tasks (15 + 4 edits), scripted | 19/19, also with the elicitation form on |
+| MCP harness, Gemini 3.1 Flash-Lite agent, form on | 19/19 scored runs, 0 violations (8 were re-run after provider timeouts) |
+| Model-played user (Gemini 3.1) | 4/4 scored, 0 violations; casual and Hinglish replies scored by intent label |
+| Group load | 95 requests, all 200, 0 conflicts (R47: 80 × 409) |
+
+**Still not verified**
+| # | What | Why | Next |
+|---|---|---|---|
+| 1 | B1/B2 × 3 on `gemini-3.5-flash-lite`, the model that failed in R47 | Still HTTP 429 (daily quota) | Re-run after the quota resets |
+| 2 | Harness with a Groq agent | The Groq quota is shared with the live site | Run when the quota is plentiful |
+| 3 | The elicitation form in a real IDE or desktop client | Only the SDK client was tested | Connect a client that supports form elicitation on protocol 2026-07-28 |
+
+## Status on 25 Dec 2026 (R47) (superseded by R48 above for what is live)
 
 **What is where**
 - **Live** (https://twiggy-genie-five-ruddy.vercel.app): code up to R45, commit `bd68064` (group orders R43, AI chips R44, xAI removal R45). Vercel status: success. Live checks after the push: `/`, `/genie`, `/account`, `/group` 200; `/mcp` POST 401.

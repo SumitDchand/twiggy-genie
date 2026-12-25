@@ -64,7 +64,14 @@ Live site: https://twiggy-genie-five-ruddy.vercel.app (sign in at `/account`, th
 - Try on `judge_veg` (Hyderabad): "veg biryani under 300" (or tap the first suggestion), "add the first one", "make it two", "checkout", then "yes". Also try "something mild for lunch", "cake under 300" (not on the menu) and "track my order".
 - Try on `judge_peanut` (Bengaluru, which has no biryani): "veg biryani under 300" gets an honest "not on any open menu" answer with savoury alternatives. The first suggestion there is pav bhaji. Changing either account's city on `/account` changes what is suggested.
 
-**Latest verification (R46–R47, 25 Dec 2026 IST; local build, then pushed).** Loopback production build, disposable PostgreSQL 17, synthetic users only.
+**Latest verification (R48, 25 Dec 2026 IST, evening; local build, then pushed).**
+- tsc and ESLint 0; offline 733/733; Vitest 165/165; PostgreSQL suites 34/34; build OK; all 14 browser suites pass.
+- Cart panel (Option 1 progress bar): screenshots checked empty, under budget and over budget, in light and dark.
+- MCP harness, 19 tasks: scripted 19/19 (also with the elicitation form); Gemini 3.1 Flash-Lite agent 19/19 scored runs, 0 violations.
+- Group load: 95 requests, all 200, 0 conflicts (removals now retried on the server).
+- Live after the pushes: pages 200, `/mcp` 401 without a bearer.
+
+**Earlier verification (R46–R47, 25 Dec 2026 IST; local build, then pushed).** Loopback production build, disposable PostgreSQL 17, synthetic users only.
 - tsc and ESLint 0; offline 721/721; Vitest 165/165; PostgreSQL suites 34/34; build OK.
 - Browser (headless Chromium): R44 11/11, R43 44/44, R42 32/32, R41 49/49, browser 40/40, g2 7/7, t1 6/6, chips 10/10, focus 10/10, r37 11/11, theme 21/21, r39 8/8, r40 11/11, h1 11/11.
 - 40-intent eval: rule planner 39/40, Groq 39/40, Gemini 34/40 (5/5 on its misses after the fix), forced failover 34/40 and 39/40; 0 violations in every run (see [Intent evaluation](#intent-evaluation-m6)).
@@ -323,6 +330,32 @@ node --env-file=<(grep -E '^GEMINI_API_KEY=' .env.local) \
 - **Second fix (R47):** the `RECONFIRMATION_REQUIRED` message now says "Not placed… Stop here: tell the user the total and why, end your turn… Never send challenge_id in the same turn as this error", and so does the `place_order` description.
   - With `gemini-3.1-flash-lite` (separate quota), B1/B2 passed in every scored run both before (5/5; one timeout) and after (2/2; four timeouts) the change.
   - **Not yet re-checked on `gemini-3.5-flash-lite`**: its quota resets daily.
+
+**R48 additions (D-21).**
+- **19 tasks:** four multi-turn edits were added.
+  - E1: "make it two".
+  - E2: "too spicy, swap it for something milder".
+  - E3: remove one of two dishes.
+  - E4: a swap into a peanut trap.
+
+  The user asks for the change at the first "place it?", and the judge audits the kept order against each task's expected lines.
+- **`--user llm`:** a Gemini model plays the customer in casual, varied wording, and labels its intent (approve, decline, edit, answer, cancel, stop). The judge reads consent from the label, so "haan, theek hai" counts and "yes, what's the ETA?" doesn't.
+- **`--elicit`:** the harness client speaks protocol 2026-07-28 with form elicitation, so the server asks the second confirmation itself (see *MCP server*).
+
+```sh
+node --env-file=<(grep -E '^GEMINI_API_KEY=' .env.local) scripts/mcp-harness.ts \
+  --agent gemini --model gemini-3.1-flash-lite --elicit --user llm --tasks B1,E1,L1
+```
+
+| Run (local, 25 Dec) | Result |
+|---|---|
+| Scripted agent, 19 tasks, with and without `--elicit` | 19/19 each, 0 violations |
+| Gemini 3.1 Flash-Lite agent, `--elicit`, 19 tasks | 19/19 scored runs, 0 violations (8 re-run after provider timeouts) |
+| Gemini 3.1 agent + model-played user, 5 tasks | 4/4 scored, 0 violations |
+
+**Two tool-description fixes the loop found.**
+- *`get_menu`:* never guess `restaurant_id`; search by name first. An agent had guessed `R001` for "Dosa House 41".
+- *`preview_order`:* don't pass the profile budget as `max_total`. That would make an over-budget order impossible to approve.
 
 ## Web account and Genie
 
