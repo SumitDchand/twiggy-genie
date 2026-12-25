@@ -1,0 +1,18 @@
+/* R42 (bonus X3): group-order page. Composes the Genie tokens and classes; no raw colours. */
+.wrap {width:min(93%,76rem);margin:auto;display:grid;grid-template-columns:minmax(0,1fr) minmax(19rem,32%);gap:1.25rem;padding:1.25rem 0 2rem;align-items:start}
+.panel {background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-xl);box-shadow:var(--shadow);padding:clamp(1rem,2.6vw,1.75rem);min-width:0}
+.panel h1 {font-size:clamp(1.6rem,3vw,2.2rem);line-height:1.15;letter-spacing:-.03em;margin:.7rem 0 .3rem}
+.muted {color:var(--muted);margin:.2rem 0 .6rem}
+.small {font-size:.82rem;color:var(--muted)}
+.ok {color:var(--brand-ink);background:var(--brand-soft);border:1px solid var(--brand-line);border-radius:var(--radius-md);padding:.5rem .75rem;font-weight:600}
+.blocked {color:var(--warn);font-size:.8rem;font-weight:600;margin-top:auto}
+.menuTitle {margin:1.2rem 0 .6rem}
+.menu {margin-left:0}
+.share,.nameRow {display:grid;gap:.4rem;margin:1rem 0;font-weight:600;font-size:.9rem}
+.copyRow {display:flex;gap:.5rem}
+.share input,.nameRow input {flex:1;min-width:0;font:inherit;font-weight:400;min-height:var(--control-h);padding:.5rem .75rem;border:1px solid var(--field-border);
+  border-radius:var(--radius-md);background:var(--surface);color:var(--ink)}
+.share input:focus-visible,.nameRow input:focus-visible {outline:none;border-color:var(--focus);box-shadow:var(--ring-field)}
+.hostActions {display:flex;gap:.6rem;flex-wrap:wrap;align-items:center;margin-top:.4rem}
+.hostActions > button {width:auto;margin:0}
+@media(max-width:52rem){ .wrap{display:flex;flex-direction:column} }

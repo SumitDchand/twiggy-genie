@@ -49,7 +49,7 @@ test('R38 styles: every component colour is a token, and the dark theme defines 
     const text = readFileSync(new URL(file, import.meta.url), 'utf8')
     assert.doesNotMatch(text, /#[0-9a-f]{3,8}\b|rgba?\(/i, file + ' has a raw colour')
   }
-  // The Genie page keeps only the three decorative status dots as raw colours.
+  // R41: the Genie page uses tokens only (the activity status icons moved from raw dots to --success/--running/--warn).
   const genie = readFileSync(new URL('../../app/(genie)/genie/genie.module.css', import.meta.url), 'utf8')
-  assert.deepEqual([...genie.matchAll(/#[0-9a-f]{3,8}\b|rgba?\(/gi)].map(m => m[0]), ['#9aa8a1', '#2f9e5f', '#e0a100'])
+  assert.deepEqual([...genie.matchAll(/#[0-9a-f]{3,8}\b|rgba?\(/gi)].map(m => m[0]), [])
 })

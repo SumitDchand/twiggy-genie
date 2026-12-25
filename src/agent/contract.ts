@@ -14,6 +14,7 @@ export type Cart = {
 export type Choice = {
   id:string,name:string,restaurant:string,price:number,spice:number,
   veg:VegType,allergens:Allergen[],eta:number|null,
+  place?:string, // R41: the restaurant's display name, for the card (restaurant stays the id)
 }
 // R37: closing is present only when the restaurant's listed hours end within 60 minutes (from preview_order).
 export type Summary = {items:Line[],total:number,eta:number,address:string,expires:string,reasons:string[],

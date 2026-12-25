@@ -18,11 +18,12 @@ import {createCheckoutService} from '../../src/domain/checkout.ts'
 import {createMcpToolHandler} from '../../src/mcp/registry.ts'
 import type {UserContext} from '../../src/domain/types.ts'
 import {makeMemoryRepo} from '../domain/memoryRepo.ts'
+import type {WeatherSource} from '../../src/agent/weather.ts'
 
 const read = (f:string) => JSON.parse(readFileSync(new URL('../../' + f, import.meta.url), 'utf8'))
 const origin = 'http://genie.test'
 
-function world(budget = 500) {
+function world(budget = 500, weather?:WeatherSource) {
   const base = read('src/domain/examples/slice1.json').fixture_users.u_example
   // Matches the reported profile: saved vegetarian diet, ₹500 default budget, no saved allergens.
   const user = {...base, userId:'r34-veg', diet:'veg', allergens:[], unrecognizedAllergens:[], budget} as UserContext
@@ -36,7 +37,7 @@ function world(budget = 500) {
   const model:GenieModel = {async decide(input, signal) { seen.push(input.message); return planner.decide(input, signal) }}
   const tools:Tools & {close():Promise<void>} = {checkout:true, async close() {},
     async call(name, args) { calls.push({name, args}); const r = await registry.call(user, name as never, args ?? {}); return {isError:r!.isError, data:r!.structuredContent} }}
-  const chat = createChat({origin, model, session:async () => ({key:'r34', profileVersion:user.profileVersion, expires:Date.now() + 3600e3, open:async () => tools})})
+  const chat = createChat({origin, model, ...(weather ? {weather} : {}), session:async () => ({key:'r34', profileVersion:user.profileVersion, expires:Date.now() + 3600e3, city:user.city, open:async () => tools})})
   let cursor = ''
   async function say(message:string) {
     const before = calls.length
@@ -377,5 +378,22 @@ describe('R34 · browse, order commands and time-of-day suggestions', () => {
     expect(r.choices.length).toBeGreaterThan(0)
     expect(r.choices.every(c => c.veg === 'veg')).toBe(true)
     expect(w.calls.slice(before).filter(c => c.name === 'search_restaurants')[0]!.args).toMatchObject({cuisine:t.cuisine, veg_only:true})
+  })
+
+  test('R42: live weather for the delivery city can change the starting cuisine, and the reply says so', async () => {
+    const asked:string[] = []
+    const rain:WeatherSource = async city => { asked.push(city); return {city, kind:'rain', tempC:24} }
+    const w = world(500, rain)
+    await w.say('')
+    const r = await w.say('what should I eat?')
+    const t = mealFor(Date.now(), 'what should i eat', {city:'Bengaluru', kind:'rain', tempC:24})
+    expect(asked).toContain('Bengaluru')
+    expect(r.text).toMatch(t.because
+      ? new RegExp('^(?:It’s time for ' + t.meal + ' and it’s raining in Bengaluru right now \\(live weather\\), so I started with Street Food dishes|I looked for Street Food dishes for ' + t.meal + ' because it’s raining in Bengaluru)')
+      : new RegExp('^(?:It’s time for ' + t.meal + ' \\(India time\\)|I looked for ' + t.cuisine + ' dishes)'))
+    expect(r.choices.every(c => c.veg === 'veg')).toBe(true)
+    const n = asked.length
+    await w.say('checkout')
+    expect(asked.length).toBe(n) // button commands never look up the weather
   })
 })

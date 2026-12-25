@@ -142,7 +142,7 @@ test('Q1 spelled quantities edit one line, zero calls for explicit removal',asyn
   for (const zero of ['zero','0']) {
     const f=fixture(1)
     await f.send('checkout',preview)
-    assert.match(reply(await f.send('make it '+zero,remove)),/remove D0001/i)
+    assert.match(reply(await f.send('make it '+zero,remove)),/^To remove Curry, use the − button in the cart\.$/) // R42: names, no dish id
     await f.send('yes')
     assert.deepEqual(f.argsFor('add_to_cart'),[])
     assert.equal(f.stats.placed,0)
@@ -220,7 +220,7 @@ test('preexisting two-line cart still requires review after reset and permits ex
     const f=twoLines()
     if (restart) Object.assign(f.state,newConversation())
     await f.send('')
-    assert.match(reply(await f.send('checkout',preview)),/remove D0001/i)
+    assert.match(reply(await f.send('checkout',preview)),/^Your cart contains 1 × Curry, 1 × Rice for ₹1,200\. To keep every item, reply “preview all items”\./) // R42: names, no dish ids
     await f.send('yes')
     assert.deepEqual(f.argsFor('preview_order'),[])
     assert.equal(f.stats.placed,0)

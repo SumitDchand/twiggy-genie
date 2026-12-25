@@ -1,14 +1,19 @@
-/* R38: System / Light / Dark segmented control. Selectors carry two classes so page-level button styles
-   (for example `.page button` on the Genie page) never restyle it. */
-.group { display:inline-flex; gap:2px; padding:2px; border:1px solid var(--line-strong); border-radius:var(--radius-full);
-  background:var(--sunken); flex:none; }
-.group .option { display:grid; place-items:center; width:2rem; height:2rem; min-height:0; padding:0; margin:0;
-  border:0; border-radius:var(--radius-full); background:transparent; color:var(--muted); cursor:pointer; font:inherit;
-  box-shadow:none; transform:none; transition:background-color var(--dur) var(--ease),color var(--dur) var(--ease); }
-.group .option:hover:not([aria-pressed=true]) { background:var(--line); color:var(--ink); }
-.group .option:active:not([aria-pressed=true]) { background:var(--line-strong); transform:none; }
-.group .option[aria-pressed=true],.group .option[aria-pressed=true]:hover,.group .option[aria-pressed=true]:active {
-  background:var(--surface); color:var(--brand); box-shadow:var(--shadow-1); }
-.group .option:focus-visible { outline:var(--focus-width) solid var(--focus); outline-offset:1px; }
-.group svg { display:block; }
-@media (forced-colors:active) { .group .option[aria-pressed=true] { outline:2px solid Highlight; } }
+/* R41: the sun/moon switch. Two classes per selector so page-level button styles (for example `.page button`) never
+   restyle it. The thumb position follows <html data-theme> (set before paint), not React state. */
+.switch.switch { position:relative; display:inline-flex; align-items:center; justify-content:space-between; flex:none;
+  width:3.25rem; height:1.75rem; min-height:0; padding:0 .4rem; margin:0; border:1px solid var(--line-strong);
+  border-radius:var(--radius-full); background:var(--sunken); color:var(--muted); cursor:pointer; font:inherit; gap:0;
+  box-shadow:none; transform:none; transition:background-color var(--dur) var(--ease),border-color var(--dur) var(--ease); }
+.switch.switch:hover { background:var(--neutral-soft); border-color:var(--field-border); }
+.switch.switch:active { background:var(--neutral-soft); transform:none; }
+.switch .sun, .switch .moon { position:relative; z-index:1; display:block; transition:color var(--dur) var(--ease); }
+.switch .thumb { position:absolute; top:2px; left:2px; width:calc(1.75rem - 6px); height:calc(1.75rem - 6px);
+  border-radius:var(--radius-full); background:var(--surface); box-shadow:var(--shadow-1),0 0 0 1px var(--line);
+  transition:transform .22s var(--ease); }
+/* Light: thumb over the sun. Dark: the thumb slides over the moon. The icon under the thumb is the active one. */
+.switch .sun { color:var(--clay); }
+:root[data-theme=dark] .switch .thumb { transform:translateX(1.5rem); }
+:root[data-theme=dark] .switch .sun { color:var(--muted); }
+:root[data-theme=dark] .switch .moon { color:var(--brand); }
+.switch.switch:focus-visible { outline:var(--focus-width) solid var(--focus); outline-offset:2px; }
+@media (forced-colors:active) { .switch .thumb { background:CanvasText; } }

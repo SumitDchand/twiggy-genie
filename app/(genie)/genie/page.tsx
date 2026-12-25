@@ -1,20 +1,27 @@
 'use client'
 
 import Link from 'next/link'
-import {useEffect,useEffectEvent,useRef,useState,type FormEvent} from 'react'
+import {useEffect,useEffectEvent,useRef,useState,useSyncExternalStore,type FormEvent} from 'react'
 import type {Cart} from '../../../src/agent/contract.ts'
 import {presentation,type Availability} from '../../../src/agent/availability.ts'
-import {accountChanged,begin,checkLines,DEADLINE,empty,profileChanged,receive,request,SESSION_CHANNEL,sessionGuard,settle,WARNINGS,closingText,type Shown} from './view.ts'
+import {accountChanged,begin,checkLines,commandLabel,DEADLINE,empty,friendly,groupRows,profileChanged,receive,request,SESSION_CHANNEL,sessionGuard,settle,stepText,WARNINGS,closingText,type Shown,type TraceRow} from './view.ts'
 import {CHAT_NOTICE,panelStatus,tagNotice,type Caps} from '../allergyNotice.ts'
 import {noticeKind,type Notice} from '../session.ts'
 import type {TrackFrame} from '../../../src/agent/tracking.ts'
 import s from './genie.module.css'
 import {OTHER_STARTERS} from '../../../src/agent/starters.ts'
 import {ThemeToggle} from '../../ThemeToggle.tsx'
+import {Icon,type IconName} from '../../icons.tsx'
+import {recognitionCtor,speakable,voiceAction,VOICE_NOTE,type Recognition} from './voice.ts'
+import {groupCall,GROUP_LINK_KEY} from '../group/link.ts'
 
 const money=(n:number)=>'₹'+n.toLocaleString('en-IN')
 const reasons:Record<string,string>={ABOVE_2000:'above ₹2,000',OVER_BUDGET:'above your default budget'}
-const status={calling:'Running',ok:'Complete',refused:'Declined',unknown:'Unverified'}
+const status={calling:'In progress',ok:'Done',refused:'Declined',unknown:'Not confirmed'}
+// R41: each real MCP tool gets one outline icon. Only tools that actually ran are drawn (from the streamed trace).
+const stepIcon:Record<TraceRow['tool'],IconName>={search_restaurants:'search',get_menu:'utensils',add_to_cart:'cart',view_cart:'cart',
+  preview_order:'receipt',place_order:'clipboardCheck',track_order:'package',cancel_order:'circleX'}
+const spiceWord=(n:number)=>n<=0?'Not spicy':n<=2?'Mild':n===3?'Medium':'Spicy'
 const labels={veg:'Vegetarian',nonveg:'Non-vegetarian',egg:'Contains egg',eggetarian:'Eggetarian',jain:'Jain'}
 const tags=(values:string[])=>values.map(v=>v.replaceAll('_',' ')).join(', ')
 
@@ -48,13 +55,15 @@ function OrderTracker({id}:{id:string}) {
   const status=frame?.status
   const reached=new Set(frame?.timeline.filter(t=>t.reached).map(t=>t.status))
   const eta=clock(frame?.estimated_delivery_at??null)
-  return <article className={s.tracker} aria-label={'Live tracking for order '+id}>
-    <div className={s.line}><h2>Order {id.length>14?id.slice(0,8)+'…':id}</h2>
+  return <article className={s.tracker} aria-label="Live tracking for your order">
+    <div className={s.cardHead}><Icon name="package" size={18}/><h2>Your order</h2>
       <span className={s.badge} data-status={status??'PENDING'}>{status?stepLabel[status]??status:'Waiting'}</span></div>
     {status==='CANCELLED'?<p>This order was cancelled.</p>:<ol className={s.steps}>
       {STEPS.map(step=><li key={step} data-reached={reached.has(step)||undefined} aria-current={status===step?'step':undefined}>{stepLabel[step]}</li>)}
     </ol>}
     <small aria-live="polite">{note}{eta&&status!=='DELIVERED'&&status!=='CANCELLED'?' · Estimated arrival '+eta:''} · Simulated order</small>
+    {/* The order id is internal; it stays reachable (for "track <id>") but folded away. */}
+    <details className={s.ref}><summary>Order reference</summary><code>{id}</code></details>
   </article>
 }
 
@@ -78,7 +87,7 @@ function Restrictions({cart}:{cart:Cart}) {
     ...(chat.etaMinutes!==undefined?['within '+chat.etaMinutes+' min (estimated)']:[])]
   const tagged=tagNotice(cart)
   return <section className={s.facts} aria-label="Order restrictions">
-    <div className={s.line}><h3>Applied to suggestions</h3><Link href="/account" className={s.small}>Edit profile</Link></div>
+    <div className={s.factsHead}><h3><Icon name="shield" size={15}/> Applied to suggestions</h3><Link href="/account" className={s.small}>Edit profile</Link></div>
     <dl>
       <dt>Diet</dt><dd>{labels[saved.diet]} <small>· profile</small></dd>
       <dt>Allergens</dt><dd>{saved.allergens.length?tags(saved.allergens):'None saved'}{saved.allergens.length>0&&<small> · profile</small>}
@@ -97,12 +106,63 @@ function ClosingNote({closing}:{closing:{restaurant:string,at:string,minutes:num
   useEffect(()=>{const id=setInterval(()=>setNow(Date.now()),15_000);return ()=>clearInterval(id)},[])
   const left=closing.minutes-Math.floor((now-shownAt)/60_000)
   return <p className={s.closing} role="note" aria-live="off">
-    <span aria-hidden="true">◷</span> {closingText(closing,left)}</p>
+    <Icon name="clock" size={15}/> {closingText(closing,left)}</p>
+}
+
+// R42 (bonus X3): invite friends to add dishes to this cart from a shared link. The link is kept for this tab only.
+function Invite({busy}:{busy:boolean}) {
+  const [link,setLink]=useState(()=>typeof window==='undefined'?null:sessionStorage.getItem(GROUP_LINK_KEY))
+  const [note,setNote]=useState('')
+  const [copied,setCopied]=useState(false)
+  async function create() {
+    setNote('Creating a link…')
+    const {status,data}=await groupCall<{token:string,expiresAt:string,restaurant:string}>({action:'create'})
+    if (status!==200) {setNote(data.message??'Couldn’t create a link.');return}
+    const url=window.location.origin+'/group#'+data.token
+    sessionStorage.setItem(GROUP_LINK_KEY,url);setLink(url);setCopied(false)
+    setNote('Open until '+new Date(data.expiresAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})+'. Friends sign in, then add dishes from '+data.restaurant+'.')
+  }
+  return <div className={s.invite}>
+    <div><strong><Icon name="users" size={15}/> Group order</strong>
+      <small>Friends add dishes to this cart from a link (tap refresh to see them). You review and place the order here.</small></div>
+    {link?<div className={s.inviteLink}>
+        <input readOnly aria-label="Group order link" value={link} onFocus={e=>e.currentTarget.select()}/>
+        <button type="button" className={s.iconButton} aria-label="Copy group link" title="Copy link"
+          onClick={()=>void navigator.clipboard?.writeText(link).then(()=>setCopied(true))}><Icon name={copied?'check':'copy'} size={16}/></button>
+        <a href={link.slice(window.location.origin.length)} className={s.small}>Open</a>
+      </div>
+      :<button type="button" className={s.ghost} disabled={busy} onClick={()=>void create()}><Icon name="link" size={16}/>Invite friends</button>}
+    {link&&<button type="button" className={s.link} disabled={busy} onClick={()=>void create()}>New link</button>}
+    {note&&<p className={s.meta} role="status">{note}</p>}
+  </div>
+}
+
+// R41: a turn's tool calls as one compact activity block. While a step runs the steps are listed with a spinner;
+// once all have finished it folds into one line ("Searched restaurants · Checked your cart") that expands to the
+// technical view (MCP tool name and status). Nothing is drawn for a step that did not stream from the server.
+function Activity({steps}:{steps:TraceRow[]}) {
+  const running=steps.some(t=>t.status==='calling')
+  const problem=steps.some(t=>t.status==='refused'||t.status==='unknown')
+  const list=<ul className={s.stepList}>{steps.map((t,i)=><li key={i} data-status={t.status}>
+    <Icon name={t.status==='calling'?'loader':stepIcon[t.tool]??'sparkles'} size={15} className={t.status==='calling'?s.spin:undefined}/>
+    <span>{stepText(t)}</span><code>{t.tool}</code><span className={s.stepState}>{status[t.status]}</span></li>)}</ul>
+  if (running) return <div className={s.activity} data-running="">{list}</div>
+  const said=[...new Set(steps.map(stepText))]
+  return <details className={s.activity} data-problem={problem||undefined}>
+    <summary><Icon name={problem?'alert':'check'} size={15} className={problem?s.iconWarn:s.iconOk}/>
+      <span className={s.activityText}>{said.join(' · ')}</span>
+      <span className={s.activityCount}>{steps.length===1?'1 step':steps.length+' steps'}</span>
+      <Icon name="chevronDown" size={15} className={s.chev}/></summary>
+    {list}
+  </details>
 }
 
 export default function Genie() {
   const [shown,setShown]=useState<Shown>(empty)
   const {rows,cart}=shown
+  // R41: dish names for the bubbles of button commands ("add 1 D0801" is shown as "Add Dal Makhani").
+  const names=new Map<string,string>([...rows.flatMap(r=>r.type==='choices'?r.choices.map(c=>[c.id,c.name] as [string,string]):[]),
+    ...(cart?.items.map(i=>[i.dish_id,i.name] as [string,string])??[])])
   const [availability,setAvailability]=useState<Availability>({kind:'checking',ready:null})
   const {ready}=availability
   const view=presentation(availability)
@@ -114,12 +174,12 @@ export default function Genie() {
   // One request at a time per session epoch (CX-29). An account change or unmount aborts the request in flight,
   // and its late result or events are never displayed.
   const [guard]=useState(sessionGuard)
-  async function send(text:string) {
+  async function send(text:string,label?:string) {
     if (text && !ready?.model) return
     const turn=guard.begin()
     if (!turn) return
     setBusy(true)
-    setShown(old=>begin(old,text))
+    setShown(old=>begin(old,text,label??commandLabel(text,names)))
     setMessage('')
     if (!text) setAvailability({kind:'checking',ready:null})
     // Bounded: a stream that never ends settles as interrupted. A failed message keeps only this turn's
@@ -155,6 +215,49 @@ export default function Genie() {
     return ()=>{clearTimeout(start);guard.change()}
   },[guard])
   function submit(e:FormEvent) {e.preventDefault();if (message.trim()) void send(message.trim())}
+  // R42 (bonus X1): voice in and out. Feature-detected in the browser; nothing is shown where it is unsupported.
+  const noop=()=>()=>{}
+  const canListen=useSyncExternalStore(noop,()=>!!recognitionCtor(window),()=>false)
+  const canSpeak=useSyncExternalStore(noop,()=>'speechSynthesis' in window,()=>false)
+  const [listening,setListening]=useState(false)
+  const [aloud,setAloud]=useState(false)
+  const [voiceNote,setVoiceNote]=useState('')
+  const recognition=useRef<Recognition|null>(null)
+  const voiceTurn=useRef(false)
+  const wasBusy=useRef(false)
+  function speak(text:string) {
+    if (!canSpeak||!text) return
+    const u=new SpeechSynthesisUtterance(text);u.lang='en-IN';u.rate=1.02
+    window.speechSynthesis.cancel();window.speechSynthesis.speak(u)
+  }
+  // A reply is read when read-aloud is on, or when the message itself was spoken.
+  const speakTurn=useEffectEvent(()=>{
+    const spokenTurn=voiceTurn.current;voiceTurn.current=false
+    if (aloud||spokenTurn) speak(speakable(rows.slice(shown.from)))
+  })
+  useEffect(()=>{if (wasBusy.current&&!busy) speakTurn();wasBusy.current=busy},[busy])
+  function listen() {
+    if (recognition.current) {recognition.current.stop();return}
+    const Ctor=recognitionCtor(window)
+    if (!Ctor||busy) return
+    if (canSpeak) window.speechSynthesis.cancel()
+    const r=new Ctor();r.lang='en-IN';r.interimResults=true;r.continuous=false;r.maxAlternatives=1
+    let heard='';let failed=false
+    r.onresult=e=>{heard=Array.from(e.results,x=>x[0].transcript).join('').trim();setMessage(heard)}
+    r.onerror=e=>{failed=true;setVoiceNote(e.error==='not-allowed'||e.error==='service-not-allowed'?'Microphone access is blocked. Allow it in the browser, or type instead.':
+      e.error==='no-speech'?'I didn’t hear anything. Tap the microphone and try again.':'Voice input stopped. You can type instead.')}
+    r.onend=()=>{
+      recognition.current=null;setListening(false)
+      if (failed) return
+      const act=voiceAction(heard,previewOpen)
+      if (act==='send') {setVoiceNote('');voiceTurn.current=true;void send(heard)}
+      else if (act==='review') setVoiceNote('Check the words, then tap Send. Spoken replies never confirm or cancel an order by themselves.')
+      else setVoiceNote('I didn’t catch that. Tap the microphone and try again.')
+    }
+    recognition.current=r;setListening(true);setVoiceNote('Listening… '+VOICE_NOTE)
+    try {r.start()} catch {recognition.current=null;setListening(false);setVoiceNote('Voice input could not start. You can type instead.')}
+  }
+  useEffect(()=>()=>{recognition.current?.abort();if ('speechSynthesis' in window) window.speechSynthesis.cancel()},[])
   // R31: a fresh conversation. The server cancels any pending preview and chat-only limits; the cart and profile stay.
   function newChat() {
     if (!window.confirm('Start a new chat? Any order preview waiting for “yes” is cancelled, and restrictions you mentioned only in this chat stop applying. Your cart and saved profile stay.')) return
@@ -164,50 +267,63 @@ export default function Genie() {
   const lastPreview=rows.findLastIndex(r=>r.type==='preview')
   const previewOpen=lastPreview>=0 && !rows.slice(lastPreview+1).some(r=>r.type==='user')
   const canChat=!busy && !!ready?.model
+  const count=cart?.items.reduce((n,i)=>n+i.quantity,0)??0
   // Mark single lines only when specific items are blocked; a chat-wide or allergy pause is explained by its own card.
   const itemsBlocked=!!cart&&panelStatus(cart,{chat:!!ready?.model,checkout:!!ready?.model&&!!ready.checkout})?.label==='Blocked items'
   // R39: the server picks the first chip from what this user's city actually serves (biryani only where it exists).
   // Until it answers, or if it doesn't, the chips skip the food suggestion rather than offer one that may not exist.
   const suggestions=starters??[...OTHER_STARTERS]
   return <main className={s.page}>
-    <header><Link href="/" className={s.brand}><span aria-hidden="true">✳</span> <b className={s.name}>Twiggy Genie</b></Link>
+    <header><Link href="/" className={s.brand}><span className={s.mark} aria-hidden="true"><Icon name="sparkles" size={16}/></span> <b className={s.name}>Twiggy Genie</b></Link>
       <div className={s.end}><nav aria-label="Main"><Link href="/genie" aria-current="page">Genie</Link><Link href="/account">Delivery profile</Link></nav>
         <ThemeToggle/></div></header>
     <div className={s.workspace}>
       <section className={s.chat} aria-label="Chat with Genie">
+        {cart&&<a href="#cart" className={s.cartJump}><Icon name="cart" size={16}/> Cart{count?' · '+count+(count===1?' item':' items')+' · '+money(cart.total):' · empty'}</a>}
         <div ref={log} role="log" aria-live="polite" className={s.log}>
           {!rows.some(r=>r.type==='user') && <div className={s.intro}>
-            <p className={s.label}>{ready?.model?'Your ordering assistant':'Genie status'}</p>
+            <p className={s.label}><Icon name="sparkles" size={13}/> {ready?.model?'Your ordering assistant':'Genie status'}</p>
             <h1>{view.title}</h1>
             <p>{view.detail}</p>
-            {availability.kind==='signedOut'&&<Link href="/account">Log in or sign up</Link>}
+            {availability.kind==='checking'&&<div className={s.skeleton} aria-hidden="true"><span/><span/><span/></div>}
+            {availability.kind==='signedOut'&&<Link href="/account" className={s.cta}>Log in or sign up</Link>}
             {ready?.model&&<div className={s.chips} aria-label="Try asking">{suggestions.map(text=>
               <button type="button" key={text} disabled={!canChat} onClick={()=>void send(text)}>{text}</button>)}</div>}
           </div>}
-          {rows.map((r,i)=>{
+          {groupRows(rows).map(item=>{
+            if (item.kind==='activity') return <Activity key={item.key} steps={item.steps}/>
+            const {row:r,key:i}=item
             if (r.type==='order') return <OrderTracker key={i} id={r.order_id}/>
-            if (r.type==='trace') return <div className={s.trace} data-status={r.status} key={i}><code>{r.tool}</code><span>{status[r.status]}</span></div>
+            if (r.type==='trace') return null
             if (r.type==='choices') return <ol className={s.choices} key={i}>{r.choices.map(c=>
-              <li key={c.id}><strong>{c.name}</strong><span className={s.price}>{money(c.price)}</span>
-                <small>{c.id} · {c.restaurant} · Spice {c.spice}/5{c.eta!==null && ' · About '+c.eta+' min'}</small>
-                <small>{labels[c.veg]} · {c.allergens.length?'Tagged '+tags(c.allergens):'No allergen tags listed'}</small>
-                {ready?.model&&<button type="button" disabled={!canChat} aria-label={'Add '+c.name+' to cart'} onClick={()=>void send('add 1 '+c.id)}>Add</button>}
+              <li key={c.id} data-dish={c.id}>
+                <div className={s.dishTop}><strong>{c.name}</strong><span className={s.price+' num'}>{money(c.price)}</span></div>
+                {c.place&&<span className={s.restaurant}>{c.place}</span>}
+                <span className={s.dishMeta}>
+                  <span><span className={s.veg} data-veg={c.veg==='nonveg'?'non':c.veg==='egg'?'egg':'veg'} aria-hidden="true"/>{labels[c.veg]}</span>
+                  <span><Icon name="flame" size={13}/>{spiceWord(c.spice)} {c.spice}/5</span>
+                  {c.eta!==null&&<span><Icon name="clock" size={13}/>{c.eta} min</span>}</span>
+                <small className={s.tags}>{c.allergens.length?'Allergen tags: '+tags(c.allergens):'No allergen tags listed'}</small>
+                {ready?.model&&<button type="button" disabled={!canChat} aria-label={'Add '+c.name+' to cart'} onClick={()=>void send('add 1 '+c.id,'Add '+c.name)}>
+                  <Icon name="plus" size={15}/>Add</button>}
               </li>)}</ol>
             if (r.type==='preview') return <article className={s.summary} key={i}>
-              <h2>{r.again?'Confirm again':'Review your order'}</h2>
-              {r.summary.items.map(item=><div className={s.line} key={item.dish_id}><span>{item.quantity} × {item.name}</span><b>{money(item.line_total)}</b></div>)}
-              <div className={s.line}><strong>Total</strong><strong>{money(r.summary.total)}</strong></div>
-              <p>{r.summary.address} · About {r.summary.eta} min</p>
+              <div className={s.cardHead}><Icon name="receipt" size={18}/><h2>{r.again?'Confirm again':'Review your order'}</h2></div>
+              <ul className={s.lines}>{r.summary.items.map(item=><li key={item.dish_id}><span>{item.quantity} × {item.name}</span><b className="num">{money(item.line_total)}</b></li>)}</ul>
+              <div className={s.totalRow}><strong>Total</strong><strong className="num">{money(r.summary.total)}</strong></div>
+              <p className={s.deliver}><Icon name="mapPin" size={15}/> {r.summary.address} · about {r.summary.eta} min</p>
               {r.summary.closing && <ClosingNote closing={r.summary.closing}/>}
               {r.summary.reasons.length>0 && <p className={s.warning}>This is {r.summary.reasons.map(reason=>reasons[reason]).join(' and ')}.</p>}
-              <ul aria-label="Checks for this review">{checkLines(r.checks).map((line,j)=><li key={j}><small>{line}</small></li>)}</ul>
-              <small>Valid until {new Date(r.summary.expires).toLocaleTimeString()}</small>
+              <ul className={s.checks} aria-label="Checks for this review">{checkLines(r.checks).map((line,j)=><li key={j}>{line}</li>)}</ul>
+              <small className={s.valid}>Valid until {new Date(r.summary.expires).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</small>
               {i===lastPreview&&previewOpen&&ready?.model&&<div className={s.actions}>
-                <button type="button" disabled={!canChat} onClick={()=>void send('yes')}>{r.again?'Confirm again':'Place order'} · {money(r.summary.total)}</button>
-                <button type="button" className={s.secondary} disabled={!canChat} onClick={()=>void send('no')}>Cancel</button>
+                <button type="button" disabled={!canChat} onClick={()=>void send('yes',r.again?'Yes, confirm again':'Place order')}>{r.again?'Confirm again':'Place order'} · {money(r.summary.total)}</button>
+                <button type="button" className={s.secondary} disabled={!canChat} onClick={()=>void send('no','Cancel the review')}>Cancel</button>
               </div>}
             </article>
-            return <p key={i} className={r.type==='user'?s.user:s.reply}>{r.text}</p>
+            // data-text keeps the exact text sent or received; the bubble shows the customer-facing version (R41).
+            if (r.type==='user') return <p key={i} className={s.user} data-text={r.text}>{r.label??r.text}</p>
+            return <p key={i} className={s.reply} data-text={r.text}>{friendly(r.text)}</p>
           })}
           {/* R35: 1–3 predicted next prompts under the latest reply; a tap sends exactly that text.
               R37: while an order review waits they are Yes / No, the same consent words the card's buttons send. */}
@@ -223,52 +339,63 @@ export default function Genie() {
           </div>}
           <form onSubmit={submit}>
             <input aria-label="Message Genie" disabled={busy||!ready?.model} value={message} maxLength={1000}
-              placeholder={busy?'Checking with Twiggy…':ready?.model?'Ask for a dish, a budget or “checkout”':'Chat unavailable'} onChange={e=>setMessage(e.target.value)}/>
-            <button disabled={!message.trim()||busy||!ready?.model}>Send ↑</button>
+              placeholder={busy?'Genie is working…':ready?.model?'Ask for a dish, a budget or “checkout”':'Chat unavailable'} onChange={e=>setMessage(e.target.value)}/>
+            {canListen&&ready?.model&&<button type="button" className={s.mic} disabled={busy&&!listening} aria-pressed={listening}
+              aria-label={listening?'Stop listening':'Speak your message'} title={listening?'Stop listening':'Speak your message'} onClick={listen}>
+              <Icon name={listening?'square':'mic'} size={18}/></button>}
+            <button disabled={!message.trim()||busy||!ready?.model} className={s.send} title="Send">
+              {busy?<Icon name="loader" size={18} className={s.spin}/>:<Icon name="arrowUp" size={18}/>}<span className={s.sr}>Send</span></button>
           </form>
-          <div role="status" className={s.notice}>{view.notice}</div>
+          <div className={s.under}>
+            <div role="status" className={s.notice}>{voiceNote||view.notice}</div>
+            {canSpeak&&ready?.model&&<button type="button" className={s.aloud} aria-pressed={aloud}
+              onClick={()=>{setAloud(a=>!a);if (aloud) window.speechSynthesis.cancel()}}>
+              <Icon name={aloud?'volume':'volumeOff'} size={15}/>{aloud?'Reading replies aloud':'Read replies aloud'}</button>}
+          </div>
         </div>
       </section>
-      <aside className={s.cart} aria-label="Server cart">
-        <div className={s.line}><h2>Your cart</h2>
+      <aside className={s.cart} aria-label="Server cart" id="cart">
+        <div className={s.cartHead}><h2><Icon name="cart" size={18}/> Your cart</h2>
+          {count>0&&<span className={s.count}>{count} {count===1?'item':'items'}</span>}
           {availability.kind!=='signedOut'&&availability.kind!=='origin'&&
-            <button type="button" className={s.link} disabled={busy} onClick={()=>void send('')}>Refresh</button>}</div>
-        {!cart?<p className={s.empty}>{view.cart||'Checking your cart…'}</p>:<>
-          {!cart.items.length && <p className={s.empty}>Your cart is empty.</p>}
+            <button type="button" className={s.iconButton} disabled={busy} onClick={()=>void send('')} aria-label="Refresh cart" title="Refresh cart"><Icon name="refresh" size={16}/></button>}</div>
+        {!cart?<div className={s.empty}>{availability.kind==='checking'&&<div className={s.skeleton} aria-hidden="true"><span/><span/></div>}<p>{view.cart||'Checking your cart…'}</p></div>:<>
+          {!cart.items.length && <div className={s.empty}><Icon name="cart" size={22}/><p>Your cart is empty.</p><small>Ask Genie for a dish, then tap Add.</small></div>}
           {cart.items.map(item=><div className={s.line} key={item.dish_id}>
-            <span className={s.item}>{item.name}<small>{money(item.unit_price)} each{itemsBlocked&&cart.restrictions.blockedItems.includes(item.dish_id)&&<b className={s.flag}> · can’t be ordered</b>}</small></span>
+            <span className={s.item}>{item.name}<small className="num">{money(item.unit_price)} each{itemsBlocked&&cart.restrictions.blockedItems.includes(item.dish_id)&&<b className={s.flag}> · can’t be ordered</b>}</small></span>
             {ready?.model?<span className={s.stepper}>
               <button type="button" disabled={!canChat} aria-label={(item.quantity>1?'Decrease ':'Remove ')+item.name}
-                onClick={()=>void send(item.quantity>1?'set '+item.dish_id+' to '+(item.quantity-1):'remove '+item.dish_id)}>−</button>
+                onClick={()=>void send(item.quantity>1?'set '+item.dish_id+' to '+(item.quantity-1):'remove '+item.dish_id)}><Icon name="minus" size={14}/></button>
               <output aria-label={'Quantity of '+item.name}>{item.quantity}</output>
               <button type="button" disabled={!canChat||item.quantity>=50} aria-label={'Increase '+item.name}
-                onClick={()=>void send('set '+item.dish_id+' to '+(item.quantity+1))}>+</button>
+                onClick={()=>void send('set '+item.dish_id+' to '+(item.quantity+1))}><Icon name="plus" size={14}/></button>
             </span>:<span>× {item.quantity}</span>}
-            <strong>{money(item.line_total)}</strong></div>)}
-          <div className={s.total}><span>Total</span><b>{money(cart.total)}</b></div>
+            <strong className="num">{money(item.line_total)}</strong></div>)}
+          {cart.items.length>0&&<div className={s.total}><span>Total</span><b className="num">{money(cart.total)}</b></div>}
           <p className={cart.total>cart.budget?s.over:s.meta}>Default budget {money(cart.budget)} · {cart.total>cart.budget?money(cart.total-cart.budget)+' over':money(cart.budget-cart.total)+' left'}</p>
           {cart.restrictions.chat.cap!==null&&<p className={cart.total>cart.restrictions.chat.cap?s.over:s.meta}>
             {cart.restrictions.chat.cap<0?'Chat spending limit: no order fits':'Chat spending limit '+money(cart.restrictions.chat.cap)}</p>}
-          {ready?.model&&ready.checkout&&cart.items.length>0&&<button type="button" className={cart.blocked?s.ghost:s.primary} disabled={!canChat} onClick={()=>void send('checkout')}>Review order</button>}
+          {ready?.model&&ready.checkout&&cart.items.length>0&&<button type="button" className={cart.blocked?s.ghost:s.primary} disabled={!canChat} onClick={()=>void send('checkout')}><Icon name="receipt" size={16}/>Review order</button>}
           <Status cart={cart} caps={{chat:!!ready?.model,checkout:!!ready?.model&&!!ready.checkout}}/>
           <Restrictions cart={cart}/>
         </>}
+        {/* R41: order history as one switch with one line of explanation (was a folded block of two paragraphs). */}
+        {ready?.model&&ready.checkout&&<div className={s.memory}>
+          <div><strong><Icon name="history" size={15}/> Order history</strong>
+            <small>{ready.useHistory?'Remembers up to 5 new orders for suggestions. Turning it off clears them.':'Off. Turn on to get suggestions from your past orders.'}</small></div>
+          <button type="button" role="switch" aria-checked={!!ready.useHistory} aria-label="Order history" className={s.toggle} disabled={busy}
+            onClick={()=>void send(ready.useHistory?'stop using order history':'use order history')}><span aria-hidden="true"/></button>
+        </div>}
+        {ready?.model&&ready.checkout&&cart&&cart.items.length>0&&<Invite busy={busy}/>}
         {ready?.model&&<button type="button" className={s.ghost} disabled={busy} onClick={newChat}>Start new chat</button>}
-        {ready?.model&&ready.checkout&&<details className={s.fold} aria-label="Order suggestions">
-          <summary>Suggestions and memory <span className={s.pill} data-on={ready.useHistory||undefined}>Order history · {ready.useHistory?'On':'Off'}</span></summary>
-          <p>When order history is on, Genie remembers up to five new orders for suggestions, also in later sessions. Turning it off clears this list and keeps your orders and restrictions.</p>
-          <button type="button" className={s.link} disabled={busy} onClick={()=>void send(ready.useHistory?'stop using order history':'use order history')}>
-            {ready.useHistory?'Turn off and clear list':'Use order history'}</button>
-          <p>Likes, dislikes and spice level are remembered too.</p>
-          <button type="button" className={s.link} disabled={busy} onClick={()=>void send('reset tastes')}>Reset likes, dislikes and spice preferences</button>
-        </details>}
         {cart&&<>
           {ready?.model&&<p className={s.note}>Depending on server configuration, chat messages may be sent to an external AI model provider; don’t include personal or health details.</p>}
           <details className={s.fold}>
             <summary>More about this panel</summary>
             <p>{ready?.model&&'Refreshing clears approvals. Chat understands English and some Hinglish. '}Save restrictions in your profile. Menu tags cannot verify kitchen cross-contact.</p>
             <p>{CHAT_NOTICE.scope}</p>
-            <p>Orders are simulated. Cart from view_cart · revision {cart.version}.</p>
+            {ready?.model&&ready.checkout&&<p>Likes, dislikes and spice level are remembered too. <button type="button" className={s.link} disabled={busy} onClick={()=>void send('reset tastes')}>Reset them</button></p>}
+            <p>Orders are simulated: nothing is cooked, delivered or charged.</p>
           </details>
         </>}
       </aside>

@@ -12,7 +12,7 @@ import {readChat, type Availability, type Update} from '../../../src/agent/avail
 /** Server-backed facts behind a preview. Never a safety claim; see checkLines. */
 export type Checks = {diet:Diet, allergens:Allergen[], cap:number|null, chatOnly:boolean}
 type Preview = Extract<Event, {type:'preview'}>
-export type Row = Exclude<Event, {type:'done'|'cart'|'preview'}> | (Preview & {checks:Checks|null}) | {type:'user', text:string}
+export type Row = Exclude<Event, {type:'done'|'cart'|'preview'}> | (Preview & {checks:Checks|null}) | {type:'user', text:string, label?:string}
 export type Warning = 'uncertain'|'reloaded'|'profile'
 /** from: index of this turn's first row. turnCart: the cart streamed in this turn, if any. */
 export type Shown = {rows:Row[], cart:Cart|null, warning:Warning|null, from:number, turnCart:Cart|null}
@@ -30,9 +30,9 @@ export {SESSION_CHANNEL} from '../session.ts'
 export const DEADLINE = {message:60_000, sync:20_000}
 
 /** A user message is shown at once. A sync starts from a blank transcript and cart. */
-export function begin(s:Shown, message:string):Shown {
+export function begin(s:Shown, message:string, label?:string):Shown {
   if (!message) return {...s, rows:[], cart:null, from:0, turnCart:null}
-  const rows = [...s.rows.slice(-90), {type:'user' as const, text:message}]
+  const rows = [...s.rows.slice(-90), {type:'user' as const, text:message, ...(label && label !== message ? {label} : {})}]
   return {...s, rows, from:rows.length - 1, turnCart:null}
 }
 
@@ -160,4 +160,67 @@ export const URGENT_MINUTES = 10
 export function closingText(c:{restaurant:string,at:string}, left:number) {
   if (left<=0) return c.restaurant+'’s listed closing time, '+c.at+', has passed'
   return c.restaurant+' closes at '+c.at+' · '+(left<=URGENT_MINUTES?'only ':'')+left+(left===1?' minute':' minutes')+' left'
+}
+
+/*
+ * R41 presentation. Internal identifiers (dish D0801, restaurant R033, order UUIDs) stay in the data, the commands
+ * and the server's text; customers see names instead. These helpers only change what is drawn.
+ */
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+
+/**
+ * Genie's reply without internal ids: "Order <uuid> placed for ₹415." → "Order placed for ₹415.", "Your last order
+ * (<uuid>) from X" → "Your last order from X", "Order <uuid> from X is preparing" → "Your order from X is preparing",
+ * "Paneer Tikka (D0801)" → "Paneer Tikka". An id the user typed themselves (lower-case "order <uuid>") is left alone.
+ */
+export function friendly(text:string):string {
+  return text
+    .replace(new RegExp('\\bOrder ' + UUID + ' placed', 'g'), 'Order placed')
+    .replace(new RegExp('\\bOrder ' + UUID + '\\b', 'g'), 'Your order')
+    .replace(new RegExp(' ?\\(' + UUID + '\\)', 'g'), '')
+    .replace(/ ?\((?:D\d{4}|R\d{3})\)/g, '')
+}
+
+/** A button's command, shown as what the person meant: "add 1 D0801" → "Add Dal Makhani". */
+export function commandLabel(command:string, names:ReadonlyMap<string, string>):string|undefined {
+  const name = (id:string) => names.get(id.toUpperCase())
+  let m = /^add 1 (D\d{4})$/i.exec(command)
+  if (m && name(m[1])) return 'Add ' + name(m[1])
+  m = /^set (D\d{4}) to (\d+)$/i.exec(command)
+  if (m && name(m[1])) return name(m[1]) + ' × ' + m[2]
+  m = /^remove (D\d{4})$/i.exec(command)
+  if (m && name(m[1])) return 'Remove ' + name(m[1])
+  return ({'use order history':'Turn on order history', 'stop using order history':'Turn off order history',
+    'reset tastes':'Reset my likes and spice level', 'yes':'Yes, place the order', 'no':'No, cancel'} as Record<string, string>)[command]
+}
+
+export type TraceRow = Extract<Row, {type:'trace'}>
+export type Item = {kind:'activity', key:number, steps:TraceRow[]} | {kind:'row', key:number, row:Row}
+/** Consecutive tool steps become one activity block; every other row is drawn as it is. */
+export function groupRows(rows:readonly Row[]):Item[] {
+  const items:Item[] = []
+  rows.forEach((row, key) => {
+    const last = items.at(-1)
+    if (row.type === 'trace' && last?.kind === 'activity') last.steps.push(row)
+    else if (row.type === 'trace') items.push({kind:'activity', key, steps:[row]})
+    else items.push({kind:'row', key, row})
+  })
+  return items
+}
+
+/** Human wording for each real MCP tool, while running and when finished. Only tools that actually ran appear. */
+export const STEP_TEXT:Record<TraceRow['tool'], {running:string, done:string, refused:string}> = {
+  search_restaurants:{running:'Searching restaurants', done:'Searched restaurants', refused:'Search declined'},
+  get_menu:{running:'Opening the menu', done:'Opened the menu', refused:'Menu not available'},
+  add_to_cart:{running:'Updating your cart', done:'Updated your cart', refused:'Cart not changed'},
+  view_cart:{running:'Checking your cart', done:'Checked your cart', refused:'Cart not available'},
+  preview_order:{running:'Preparing your order review', done:'Prepared your order review', refused:'Review not prepared'},
+  place_order:{running:'Placing your order', done:'Placed your order', refused:'Order not placed'},
+  track_order:{running:'Checking order status', done:'Checked order status', refused:'Status not available'},
+  cancel_order:{running:'Cancelling the order', done:'Cancelled the order', refused:'Order not cancelled'},
+}
+export function stepText(step:TraceRow):string {
+  const t = STEP_TEXT[step.tool]
+  if (!t) return step.tool
+  return step.status === 'calling' ? t.running : step.status === 'ok' ? t.done : step.status === 'refused' ? t.refused : t.running + ': not confirmed'
 }

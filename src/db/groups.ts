@@ -1,0 +1,44 @@
+// R42 (bonus X3): PostgreSQL storage for group-order links (src/db/groups.sql). Digest-keyed; no raw tokens.
+import type {GroupRecord, GroupRepo} from '../domain/group.ts'
+import {inTransaction, type Database} from './transaction.ts'
+
+type Row = {digest:string, host:string, restaurant:string, expires:Date, closed:Date|null}
+const record = (r:Row):GroupRecord => ({digest:r.digest, hostUserId:r.host, restaurantId:r.restaurant, expiresAt:r.expires, closedAt:r.closed})
+
+export function postgresGroups(db:Database):GroupRepo {
+  return {
+    async open(g) {
+      await inTransaction(db, async tx => {
+        await tx.query('UPDATE tg_groups SET closed_at=clock_timestamp() WHERE host_user_id=$1 AND closed_at IS NULL', [g.hostUserId])
+        await tx.query('INSERT INTO tg_groups (token_digest,host_user_id,restaurant_id,expires_at) VALUES ($1,$2,$3,$4)',
+          [g.digest, g.hostUserId, g.restaurantId, g.expiresAt])
+      })
+    },
+    async get(digest) {
+      const {rows} = await db.query<Row>(`SELECT token_digest AS digest,host_user_id AS host,restaurant_id AS restaurant,
+        expires_at AS expires,closed_at AS closed FROM tg_groups WHERE token_digest=$1`, [digest])
+      return rows[0] ? record(rows[0]) : null
+    },
+    async close(host, at) {
+      await db.query('UPDATE tg_groups SET closed_at=$2 WHERE host_user_id=$1 AND closed_at IS NULL', [host, at])
+    },
+    async items(digest) {
+      const {rows} = await db.query<{userId:string, displayName:string, dishId:string, quantity:number}>(
+        `SELECT user_id AS "userId",display_name AS "displayName",dish_id AS "dishId",quantity FROM tg_group_items
+          WHERE token_digest=$1 ORDER BY dish_id,user_id`, [digest])
+      return rows
+    },
+    async change(digest, item, delta) {
+      if (delta > 0) {
+        await db.query(`INSERT INTO tg_group_items (token_digest,user_id,display_name,dish_id,quantity) VALUES ($1,$2,$3,$4,1)
+          ON CONFLICT (token_digest,user_id,dish_id) DO UPDATE SET quantity=LEAST(10,tg_group_items.quantity+1),display_name=EXCLUDED.display_name`,
+          [digest, item.userId, item.displayName, item.dishId])
+        return
+      }
+      // Decrease by one: a row at 1 is deleted (the table never holds 0).
+      const keys = [digest, item.userId, item.dishId]
+      const less = await db.query('UPDATE tg_group_items SET quantity=quantity-1 WHERE token_digest=$1 AND user_id=$2 AND dish_id=$3 AND quantity>1', keys)
+      if (!less.rowCount) await db.query('DELETE FROM tg_group_items WHERE token_digest=$1 AND user_id=$2 AND dish_id=$3', keys)
+    },
+  }
+}

@@ -2,12 +2,13 @@ import {starterChips} from './starters.ts'
 import {randomUUID} from 'node:crypto'
 import {isNewChat,newConversation,rememberRestrictions,turn} from './genie.ts'
 import type {Event,GenieModel,Tools} from './contract.ts'
+import type {WeatherSource} from './weather.ts'
 import {memoryChatStore,type ChatRow,type ChatStore} from './chatStore.ts'
 import {encodeMemory,type MemoryStore} from './memoryStore.ts'
 
 // Session key is server-derived. A new cursor is issued only at the end of each stream.
 // Never reconstruct a preview, history, owner or tool result from browser input.
-export type Session = {key:string,profileVersion:number,expires:number,open:(signal:AbortSignal)=>Promise<Tools&{close():Promise<void>}>}
+export type Session = {key:string,profileVersion:number,expires:number,city?:string,open:(signal:AbortSignal)=>Promise<Tools&{close():Promise<void>}>}
 // A turn holds a lease longer than its own 45 s abort, so an instance that dies mid-turn unlocks the session.
 const LEASE_MS=60000
 interface Options {
@@ -15,6 +16,8 @@ interface Options {
   origin:string|undefined
   accountConfigured?:boolean
   model:GenieModel|null
+  /** R42 (bonus X4): optional live weather by city; absent in tests and when TWIGGY_WEATHER=off. */
+  weather?:WeatherSource
   now?:()=>number
   /** Shared conversation storage. Defaults to process memory; production passes PostgreSQL (chatStore.ts). */
   store?:ChatStore
@@ -45,7 +48,7 @@ async function input(req:Request) {
 const remembered=(s:{tastes:Parameters<typeof encodeMemory>[0]['tastes'],useHistory:boolean,recentOrders:string[]})=>
   encodeMemory({tastes:s.tastes,useHistory:s.useHistory,recentOrders:s.recentOrders})
 
-export function createChat({session,origin,accountConfigured,model,now=Date.now,store=memoryChatStore(),memory}:Options) {
+export function createChat({session,origin,accountConfigured,model,now=Date.now,store=memoryChatStore(),memory,weather}:Options) {
   const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff',
     ...(!model?{'X-Genie-Chat':'disabled'}:{})}
   const fail=(status:number)=>new Response(null,{status,headers})
@@ -106,7 +109,9 @@ export function createChat({session,origin,accountConfigured,model,now=Date.now,
         let cursor=''
         try {
           tools=await user.open(signal)
-          await turn(state,data.message,{model,tools,emit,signal,now,profileVersion:user.profileVersion})
+          const city=user.city,source=weather
+          await turn(state,data.message,{model,tools,emit,signal,now,profileVersion:user.profileVersion,
+            ...(source&&city?{weather:()=>source(city,signal)}:{})})
           signal.throwIfAborted()
           cursor=randomUUID()
         } catch {

@@ -6,6 +6,7 @@ import {postgresChatStore} from '../../../src/agent/chatStore.ts'
 import {postgresPreferenceStore} from '../../../src/agent/memoryStore.ts'
 import {modelFromEnv} from '../../../src/server/model.server.ts'
 import {checkoutEnabled} from '../../../src/server/features.ts'
+import {openMeteo} from '../../../src/agent/weather.ts'
 
 export const runtime='nodejs'
 const origin=process.env.APP_ORIGIN || (process.env.NODE_ENV==='development'?'http://127.0.0.1:3000':undefined)
@@ -24,4 +25,6 @@ export const POST=createChat({
   // R32 (G2): likes, dislikes, spice and the order-history opt-in carry over to the account's next session.
   memory:postgresPreferenceStore(database),
   session:webSession(store,checkout),
+  // R42 (bonus X4): live weather for open suggestions (city coordinates only). TWIGGY_WEATHER=off disables it.
+  ...(process.env.TWIGGY_WEATHER==='off'?{}:{weather:openMeteo(globalThis.fetch)}),
 })

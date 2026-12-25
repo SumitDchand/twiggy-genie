@@ -3,6 +3,7 @@ import {fitsTaste,frequent,preferenceTurn,rank,tastes,updateTastes,usual as usua
 import type {OrderView} from '../domain/checkout-types.ts'
 import type {CartView,DishView,GetMenuOutput,SearchRestaurantsInput,SearchRestaurantsOutput,ToolName} from '../domain/types.ts'
 import type {Cart,Choice,Event,GenieModel,ModelInput,Proposal,Summary,Tools,WriterInput} from './contract.ts'
+import {weatherCuisine,weatherReason,type Weather} from './weather.ts'
 import {budgetChange,cartData,coverAllergens,eligible,foodOnly,limits,lines,nonnegative,normalizeLexicon,nothingToAvoid,pausesForAllergy,requestedConflict,restrict,unfamiliarWords} from './safety.ts'
 
 type Approval = {kind:'cancel',order:string}|{
@@ -77,7 +78,9 @@ export function suggestNext(state:Conversation,cart:Cart|undefined,o:{model:bool
 }
 type Options = {
   model:GenieModel|null, tools:Tools, emit:(e:Event)=>void, signal:AbortSignal,
-  now?:()=>number, profileVersion:number
+  now?:()=>number, profileVersion:number,
+  /** R42: current weather for the user's city, looked up only for messages that are not button commands. */
+  weather?:()=>Promise<Weather|null>
 }
 const validId=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(v)
 const dishId=(v:unknown):v is string=>typeof v==='string'&&/^D\d{4}$/.test(v)
@@ -165,13 +168,17 @@ const greetWords=/^(?:hi|hello|hey|hiya|namaste|good (?:morning|afternoon|evenin
 const thanksWords=/^(?:thanks|thank you|thx|ty|thanks a lot|thank you so much|(?:great|ok|okay|cool),? thanks|cool|great|awesome|perfect|nice|ok|okay|got it|alright)$/
 // R34 (bonus): a time-of-day starting point for open suggestions, from the server clock in IST (Asia/Kolkata, UTC+5:30,
 // no daylight saving). It only picks a cuisine to start from; every diet, allergen, price and time check still applies.
-export function mealFor(time:number,said?:string) {
+// R42 (bonus X4): with live weather for the delivery city, rain, cold or heat can change that starting cuisine
+// (src/agent/weather.ts). Breakfast, late night and a meal the user named keep the time-of-day choice.
+export function mealFor(time:number,said?:string,weather?:Weather|null) {
   const named=/\bbreakfast\b/.test(said??'')?'breakfast':/\blunch\b/.test(said??'')?'lunch':/\b(?:dinner|tonight)\b/.test(said??'')?'dinner':
     /\b(?:snack|evening)\b/.test(said??'')?'an evening snack':undefined
   const hour=new Date(time+330*60000).getUTCHours()
   const meal=named??(hour>=5&&hour<11?'breakfast':hour<16&&hour>=11?'lunch':hour>=16&&hour<19?'an evening snack':hour>=19&&hour<23?'dinner':'a late-night treat')
-  const cuisine={breakfast:'South Indian',lunch:'North Indian','an evening snack':'Street Food',dinner:'Biryani','a late-night treat':'Desserts'}[meal]!
-  return {meal,cuisine,named:!!named}
+  const byTime={breakfast:'South Indian',lunch:'North Indian','an evening snack':'Street Food',dinner:'Biryani','a late-night treat':'Desserts'}[meal]!
+  const byWeather=weather&&!named?weatherCuisine(weather.kind,meal):undefined
+  const because=byWeather&&byWeather!==byTime?weatherReason(weather!):undefined
+  return {meal,cuisine:because?byWeather!:byTime,named:!!named,because}
 }
 const kidWords=/\b(?:for )?(?:my |our )?(?:kids?|child|children|son|daughter|little ones?)\b/
 const FOODISH=/\b(?:biryani|dosa|paneer|pizza|burger|pasta|noodles|rice|idli|thali|roti|naan|dal|curry|sandwich|cake|ice cream|momos?|fries|soup|salad)\b/
@@ -283,6 +290,8 @@ export async function turn(state:Conversation,input:string,opts:Options) {
   // A single available menu item must not turn a request for an alternative into an add.
   const wording=message.normalize('NFKC').toLowerCase().trim().replace(/\s+/g,' ')
     .replace(/[.!?]+$/,'').replace(/^please,? /,'').replace(/,? please$/,'')
+  const command=/^(?:add \d+ d\d{4}|set d\d{4} to \d+|remove d\d{4}|yes|no|checkout|start new chat|use order history|stop using order history|reset tastes)?$/.test(wording)
+  const weather=opts.weather&&!command?await opts.weather().catch(()=>null):null
   // R34: an offered swap is used only by the very next turn; anything else withdraws it.
   const replacing=state.replace
   state.replace=undefined
@@ -371,8 +380,19 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       if (restrictions.unrecognized_allergens.length || (restrictions.allergens.length && !sameAcknowledged))
         throw new AllergyChanged()
     }
+    // R41: remember restaurant display names (checked by plainName) so cards can show a name instead of the R### id.
+    const data=r.data as {restaurants?:unknown,restaurant?:unknown}
+    if (tool==='search_restaurants'&&Array.isArray(data.restaurants)) for (const x of data.restaurants as {id?:unknown,name?:unknown}[]) remember(x)
+    if (tool==='get_menu') remember(data.restaurant as {id?:unknown,name?:unknown}|undefined)
     return r.data as T
   }
+  const places=new Map<string,string>()
+  function remember(x:{id?:unknown,name?:unknown}|undefined) {
+    const name=plainName(x?.name,'')
+    if (typeof x?.id==='string'&&name) places.set(x.id,name)
+  }
+  // Choices as drawn: each card carries the restaurant's name (place); the id stays for commands and checks.
+  const drawn=(list:Choice[])=>structuredClone(list).map(c=>places.has(c.restaurant)?{...c,place:places.get(c.restaurant)}:c)
   let saved:Cart['restrictions']['saved']|undefined
   let latestCart:Cart|undefined
   let failed=false
@@ -433,7 +453,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
     const options=[...ranked(dishes)].sort((a,b)=>Number(nameHas(b.name))-Number(nameHas(a.name)))
     state.choices=(mildFirst?[...options].sort((a,b)=>a.spice-b.spice):spicyFirst?[...options].sort((a,b)=>b.spice-a.spice):
       cheapFirst?[...options].sort((a,b)=>a.price-b.price):options).slice(0,8)
-    emit({type:'choices',choices:structuredClone(state.choices)})
+    emit({type:'choices',choices:drawn(state.choices)})
     return options.length
   }
   // R34: order replies come from the server's track_order view (simulated timeline); catalogue names are data.
@@ -528,7 +548,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       const id=state.lastOrder??state.recentOrders.at(-1)
       if (!id) return say(last
         ? (state.useHistory?'I don’t have any orders in your history yet.':'I don’t have an order from this chat, and order history is off, so I can’t recall earlier orders. Say “use order history” to remember future ones.')
-        : 'I don’t have a recent order in this chat. Send “track” followed by the order ID from your confirmation and I’ll look it up.')
+        : 'I don’t have a recent order in this chat. Say “use order history” so I can remember your orders, or send “track” with the order reference shown on its tracking card.')
       const order=await read<OrderView>('track_order',{order_id:id})
       if (order.order_id!==id) throw Error()
       return say((last?describeOrder(order):describeStatus(order))+approvalNote)
@@ -551,8 +571,9 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       return say('Review the latest cart and ask for checkout first.')
     if (/^make (?:it|that|this) (?:zero|0)[.!?]?$/i.test(message)) {
       clearChoices()
-      return say(cart.items.length===1?'To remove this dish, reply “remove '+cart.items[0].dish_id+'”.':
-        'Which dish should I remove? Reply “remove” followed by its dish ID.')
+      // R42: point to the cart's − buttons rather than asking for a dish id.
+      return say(cart.items.length===1?'To remove '+plainName(cart.items[0].name,'this dish')+', use the − button in the cart.':
+        'Which dish should I remove? Use the − button next to it in the cart.')
     }
     if (!resolvedQuery && !resumed && nothingToAvoid(message)) {
       clearChoices()
@@ -697,7 +718,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       if (match && dishes.filter(d=>d.id===top.id).length===1 && fitsTaste(state.tastes,match,available) &&
           (!raw.restaurant_id||raw.restaurant_id===top.restaurant) && cart.total+match.price<=(l.cap??Infinity)) {
         state.choices=[match]
-        emit({type:'choices',choices:structuredClone(state.choices)})
+        emit({type:'choices',choices:drawn(state.choices)})
         return say('Your usual'+where+' is '+name+', '+rupees(match.price)+': '+often+'. Tap Add, or say “add '+top.id+'”.')
       }
       const why=!dishes.length?'the restaurant isn’t taking orders right now':
@@ -776,7 +797,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       conversational&&state.choices.length&&ordinalPick.test(wording)?{tool:'add_to_cart',mode:'add',quantity:1}:
       conversational&&quantityFor&&/^(?:[1-9]|[1-4]\d|50)$/.test(wording)?{tool:'add_to_cart',mode:'add',quantity:Number(wording)}:
       suggesting?{tool:'search_restaurants',args:state.tastes.like&&!state.tastes.also?.length?{query:state.tastes.like}:
-        state.tastes.like||state.tastes.spice?{}:{cuisine:mealFor(now(),wording).cuisine}}:
+        state.tastes.like||state.tastes.spice?{}:{cuisine:mealFor(now(),wording,weather).cuisine}}:
       mildBrowse||(cheapWords.test(wording)&&!/\d/.test(wording))?{tool:'search_restaurants',args:{}}:
       forced?{tool:'search_restaurants',args:{query:forced}}:undefined
     if (paused && !local) return say(hold.includes('start new chat')?hold:hold+' You can say “remove the paneer one”, “show my cart”, “track my order” or “start new chat”.')
@@ -869,7 +890,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       if (p.cuisine) args.cuisine=p.cuisine
       // A spice wish alone browses every cuisine, ordered by menu spice level.
       if (!p.query&&!p.cuisine&&!p.spice) {
-        args.cuisine=mealFor(now(),wording).cuisine
+        args.cuisine=mealFor(now(),wording,weather).cuisine
         timed=true
       }
       p={tool:'search_restaurants',args}
@@ -923,9 +944,10 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       if (cart.items.length>1 && !reviewWords.test(message)) {
         clearChoices()
         state.reviewAll=snapshot
-        const list=cart.items.map(i=>i.quantity+' × '+i.dish_id).join(', ')
-        return say('Your cart contains '+list+' for '+rupees(cart.total)+'. If a swap stopped, remove the unwanted item by ID (for example, “remove '+
-          cart.items[0].dish_id+'”). To keep every item, reply “preview all items”.')
+        // R42: names, not dish ids (group orders make multi-item carts common). Catalogue names are checked by plainName.
+        const list=cart.items.map(i=>i.quantity+' × '+plainName(i.name,'one item')).join(', ')
+        return say('Your cart contains '+list+' for '+rupees(cart.total)+'. To keep every item, reply “preview all items”. '+
+          'To drop something first, use the − buttons in the cart.')
       }
       const preview=await read<{confirmation_id:string,expires_at:string,items:Cart['items'],total:number,
         restaurant_id:string,budget:number,delivery_address:{label:string},eta_minutes:number,
@@ -1072,17 +1094,17 @@ export async function turn(state:Conversation,input:string,opts:Options) {
         }
         if (timed&&fellBack&&state.choices.length) {
           action=p.tool
-          const t=mealFor(now(),wording)
-          return await written('I looked for '+t.cuisine+' dishes for '+t.meal+' but none fit your limits right now, so here are other options'+
+          const t=mealFor(now(),wording,weather)
+          return await written('I looked for '+t.cuisine+' dishes for '+t.meal+(t.because?' because '+t.because:'')+' but none fit your limits right now, so here are other options'+
             (l.cap!==undefined?' up to '+rupees(l.cap):'')+'.'+tagLimit+' Would you like one of these, or is there a dish or cuisine you’d prefer?',t.meal,
             'Nothing from '+t.cuisine+' for '+t.meal+' fit your limits, so these are other options.')
         }
         if (timed&&state.choices.length&&filters.cuisine) {
           action=p.tool
-          const t=mealFor(now(),wording)
-          return await written((t.named?'For '+t.meal+', ':'It’s time for '+t.meal+' (India time), so ')+'I started with '+t.cuisine+' dishes'+(l.cap!==undefined?' up to '+rupees(l.cap):'')+
+          const t=mealFor(now(),wording,weather)
+          return await written((t.named?'For '+t.meal+', ':t.because?'It’s time for '+t.meal+' and '+t.because+' right now (live weather), so ':'It’s time for '+t.meal+' (India time), so ')+'I started with '+t.cuisine+' dishes'+(l.cap!==undefined?' up to '+rupees(l.cap):'')+
             '.'+tagLimit+' Would you like one of these, or is there a dish or cuisine you’d prefer?',t.meal,
-            'I started with '+t.cuisine+' for '+t.meal+(t.named?'':' (India time)')+'.')
+            'I started with '+t.cuisine+' for '+t.meal+(t.named?'':t.because?' because '+t.because:' (India time)')+'.')
         }
         // R29: if only soft preferences (spice, rating, cuisine) emptied the results, search once more without them
         // and say so. Hard limits (price cap, delivery time, diet, allergens, query words) are never relaxed, and
@@ -1187,7 +1209,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       const fromName=plainName(from.name,source)
       if (!alternatives.length) return say('I found no milder dish at this restaurant that fits your limits, so I left '+fromName+' (spice '+from.spice_level+'/5) in your cart.')
       state.choices=alternatives
-      emit({type:'choices',choices:structuredClone(alternatives)})
+      emit({type:'choices',choices:drawn(alternatives)})
       state.replace={from:source,quantity:line.quantity,version:cart.version,options:alternatives.map(c=>c.id)}
       return say('Milder options than '+fromName+' (spice '+from.spice_level+'/5): '+
         alternatives.map((c,i)=>(i+1)+'. '+plainName(c.name,c.id)+' ('+rupees(c.price)+', spice '+c.spice+'/5)').join('; ')+

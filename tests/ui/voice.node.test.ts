@@ -1,0 +1,37 @@
+// R42 (bonus X1): voice helpers. No audio: the decisions and spoken text are pure functions.
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {recognitionCtor, speakable, spoken, voiceAction} from '../../app/(genie)/genie/voice.ts'
+import type {Row} from '../../app/(genie)/genie/view.ts'
+
+test('a spoken request is sent; a spoken consent word or anything during an order review waits for a tap', () => {
+  assert.equal(voiceAction('veg biryani under 300', false), 'send')
+  assert.equal(voiceAction('yes', false), 'review')
+  assert.equal(voiceAction('Haan', false), 'review')
+  assert.equal(voiceAction('place the order', false), 'review')
+  assert.equal(voiceAction('cancel', false), 'review')
+  assert.equal(voiceAction('make it two', true), 'review')
+  assert.equal(voiceAction('   ', false), null)
+})
+
+test('spoken text has no ids and says rupees', () => {
+  assert.equal(spoken('Added 2 × Dal Makhani (D0801). Total ₹1,250.'), 'Added 2 times Dal Makhani. Total 1250 rupees.')
+})
+
+test('speakable reads replies, the top three picks and the review total, and skips tool steps', () => {
+  const rows:Row[] = [
+    {type:'trace', tool:'search_restaurants', status:'ok'},
+    {type:'choices', choices:[1, 2, 3, 4].map(i => ({id:'D000' + i, name:'Dish ' + i, restaurant:'R001', place:'Spice Hub', price:100 * i, spice:1, veg:'veg', allergens:[], eta:30}))},
+    {type:'text', text:'Here are 4 options.'},
+  ]
+  assert.equal(speakable(rows), 'Top picks: 1, Dish 1 from Spice Hub, 100 rupees. 2, Dish 2 from Spice Hub, 200 rupees. 3, Dish 3 from Spice Hub, 300 rupees. Here are 4 options.')
+  const review:Row[] = [{type:'preview', again:false, checks:null, summary:{items:[], total:415, eta:35, address:'x', expires:'', reasons:[]}},
+    {type:'text', text:'Reply yes to place this order, or no to stop.'}]
+  assert.equal(speakable(review), 'Your order review: total 415 rupees, about 35 minutes. To place it, tap Place order, or tap Cancel.')
+})
+
+test('speech recognition is feature-detected (standard or webkit-prefixed)', () => {
+  class R {}
+  assert.equal(recognitionCtor({}), undefined)
+  assert.equal(recognitionCtor({webkitSpeechRecognition:R}), R)
+})

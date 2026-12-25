@@ -1,6 +1,7 @@
 'use client'
 
 import {useEffect,useState,type FormEvent} from 'react'
+import {RETURN_KEY,returnPath} from '../group/link.ts'
 import Link from 'next/link'
 import {useRouter} from 'next/navigation'
 import {CITIES} from '../../../src/domain/types.ts'
@@ -74,7 +75,9 @@ export default function Account() {
       else {
         // R40: after signing up or logging in, ordering is the next step, so go straight to Genie.
         setDraft({username:'',password:''});setSaved(data);setMode('update');setMessage('You’re signed in. Opening Genie…')
-        router.push('/genie')
+        // R42: a friend who opened a group link before logging in goes back to it (exact link shape only).
+        const back=returnPath(sessionStorage.getItem(RETURN_KEY));sessionStorage.removeItem(RETURN_KEY)
+        router.push(back??'/genie')
       }
     } catch {setMessage(messages.UNAVAILABLE)}
     finally {setBusy(false)}
