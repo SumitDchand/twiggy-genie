@@ -5,7 +5,7 @@
 //   --ack-allergen-tags (R32): each synthetic user with allergies is created with the tag-based ordering
 //   acknowledgement, as if they had ticked it. Report such runs separately from the default (paused) policy.
 //   --provider (R35): drive the controller with a real AI planner (and optional layer-3 writer) instead of the rule
-//   planner. The key is read from GROQ_API_KEY (or XAI_API_KEY) in this process's environment and never printed or
+//   planner. The key is read from GROQ_API_KEY in this process's environment and never printed or
 //   written. Calls are paced per model (free-tier limits are per model), a short 429 is retried once, and a long
 //   429 (the daily limit) stops the run instead of silently falling back.
 //   --phrases (R35): run the everyday-language set below (one fresh synthetic user and one turn each) instead of the
@@ -48,8 +48,8 @@ let stats:{proposal:string|null, aiCalled:boolean, fallback:boolean, writer:Turn
   {proposal:null, aiCalled:false, fallback:false, writer:'none', choices:0}
 
 const provider = a.provider
-if (provider && provider !== 'groq' && provider !== 'xai') { console.error('Only --provider groq or xai.'); process.exit(2) }
-const apiKey = provider === 'groq' ? process.env.GROQ_API_KEY : provider === 'xai' ? process.env.XAI_API_KEY : undefined
+if (provider && provider !== 'groq') { console.error('Only --provider groq.'); process.exit(2) }
+const apiKey = provider === 'groq' ? process.env.GROQ_API_KEY : undefined
 if (provider && (!apiKey || !a.model)) { console.error('--provider needs --model and the provider key in the environment.'); process.exit(2) }
 const effort = a.effort as Effort | undefined
 const gaps:Record<string, number> = {}
@@ -86,9 +86,9 @@ const paced = (async (url:string | URL | Request, init?:RequestInit) => {
 // ms is the provider round trip only (pacing waits excluded).
 const record = (u:Usage) => calls.push({...u, ms:Math.max(0, u.ms - (heldFor.get(u.model) ?? 0)), intent:current.intent, turn:current.turn})
 function aiModel():GenieModel {
-  const base = createOpenAICompatibleModel({provider:provider as 'groq' | 'xai', model:a.model!, apiKey:apiKey!, fetch:paced, timeoutMs:30000,
+  const base = createOpenAICompatibleModel({provider:'groq', model:a.model!, apiKey:apiKey!, fetch:paced, timeoutMs:30000,
     reasoningEffort:effort, onUsage:record})
-  const writer = a.writer ? createOpenAICompatibleWriter({provider:provider as 'groq' | 'xai', model:a.writer, apiKey:apiKey!, fetch:paced,
+  const writer = a.writer ? createOpenAICompatibleWriter({provider:'groq', model:a.writer, apiKey:apiKey!, fetch:paced,
     timeoutMs:30000, reasoningEffort:effort, onUsage:record}) : undefined
   return {
     conversational:true,

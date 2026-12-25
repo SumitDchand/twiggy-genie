@@ -30,7 +30,7 @@ Status words: *built* (code and tests exist), *verified locally* (passed on a lo
 | Advantages | Disadvantages |
 |---|---|
 | Safety rules can't be talked around | More code to write: every action needs a validator |
-| Every model (Groq, Gemini, xAI, the rule planner) obeys the same rules | The AI can't do anything the list doesn't allow, even something sensible |
+| Every model (Groq, Gemini, the rule planner) obeys the same rules | The AI can't do anything the list doesn't allow, even something sensible |
 | Behaviour is testable without a model | Some replies feel more scripted than a free chatbot's |
 
 **Trade-off accepted.** Less freedom for the AI in exchange for predictable, testable ordering.
@@ -429,11 +429,269 @@ The account flow check (h1) was updated for the redirects, and all earlier brows
 
 ---
 
+## D-13 · A calmer, more premium Genie screen that never shows internal ids (R41)
+
+**Request.** The owner shared a redesign brief written with ChatGPT ("Porcelain & Pine") and asked Claude to apply it where it was right.
+
+**What we kept from the brief.**
+- **No internal ids on screen.** Dish codes (D0801), restaurant codes (R033) and order UUIDs are gone from cards, chat bubbles and the tracker. This is presentation only: the backend, MCP tools and commands still use the ids.
+- **One theme switch** (sun/moon, `role="switch"`). It follows the device until you flip it, saves the choice, and the first frame is already the right theme.
+- **Readable activity.** A turn's tool calls fold into one line ("Searched restaurants · Checked your cart · 3 steps") that opens to the technical view (MCP tool names and statuses). Only tools that really ran are shown.
+- **Image-free dish cards** (the dataset has no photos): name, price, restaurant name, veg mark, spice, delivery time, allergen tags and Add.
+- **A decluttered cart:**
+  - item count;
+  - a refresh icon;
+  - an empty state;
+  - order history as one on/off switch;
+  - the long notes folded away.
+- **New colour tokens** (porcelain light, graphite dark, pine green, clay accent) and **outline icons**.
+
+**What we changed from the brief, and why.**
+| Brief said | We did | Why |
+|---|---|---|
+| Lucide icons, Geist font | Inline SVG icons with Lucide's path data (ISC licence credited); system font stack | `package.json` is frozen: no new packages, and no font download at build time |
+| Muted text #647068 | #5c685f | More contrast margin on the porcelain background |
+| Hide all ids | Server text keeps the ids; the page shows a cleaned copy (`friendly()`), and `data-text` keeps the original | No backend change; tests and screen logic still see exactly what the server said |
+| — | Order id kept under a folded "Order reference" on the tracker | You can still track by id, without it being in your face |
+| Hide safety notes | Allergy and tag notices stay visible | Safety text is never hidden to look cleaner |
+| Order history on the profile page | A switch in the cart panel for now | The profile page would need backend changes |
+
+**A bug the redesign found.** Dish cards were showing the restaurant **code** as if it were the name, because the card's `restaurant` field holds the id. The controller now attaches the restaurant's display name (`place`), checked by the same plain-name rule as everywhere else.
+
+| Advantages | Disadvantages |
+|---|---|
+| Customers see names, never codes | The ids still exist in server text; a new server message with an id would need a new `friendly()` rule |
+| Activity is readable and still technical on demand | Collapsed by default, so a reviewer must open it to see tool names |
+| One switch is simpler than three buttons | There is no "back to device setting" control (clear site data to reset) |
+| No new packages | Icons are hand-maintained |
+
+**Where.**
+- `app/global.css` (tokens), `app/icons.tsx`, `app/ThemeToggle.tsx` and `app/theme.module.css`;
+- `app/(genie)/genie/page.tsx`, `genie.module.css` and `view.ts` (`friendly`, `commandLabel`, `groupRows`, `stepText`);
+- `src/agent/genie.ts` (the restaurant name on cards).
+
+**Status.** Verified locally:
+- tsc 0 and ESLint 0;
+- the new R41 browser suite passes 49/49:
+  - no ids visible;
+  - activity folds;
+  - the switch works and persists with no flash;
+  - contrast in both themes;
+  - 1440/1280/768/390/375 px with no sideways scroll;
+  - no console errors;
+- all earlier browser suites pass, with their selectors updated for the new markup.
+
+Not pushed.
+
+---
+
+## D-14 · The brief's bonus features: voice, group orders, weather (R42)
+
+**Request.** "Start working for bonus part. Everything the project mentioned … voice ordering, speech in and out, group orders from a shared link … and suggesting by time of the day or weather." The brief scores bonuses only when they work on the live link.
+
+### Voice (speech in and out)
+**Decision.** A microphone button in the message box and a "Read replies aloud" switch, using the browser's own Web Speech API (no package, no key). Speech is recognised as Indian English (`en-IN`), which also catches some Hinglish. A reply to a spoken message is read aloud automatically; typed messages are read only when the switch is on. The spoken version leaves out ids, says "rupees" and reads the top three picks.
+
+**Safety rule.** A spoken message never gives consent by itself. While an order review is waiting, or when the words are only "yes", "haan", "cancel" and similar, the words go into the box and you tap Send. A misheard word can never place or cancel an order.
+
+| Advantages | Disadvantages |
+|---|---|
+| No dependency, works in Chrome, Edge and Safari | Firefox has no speech recognition (the mic is simply not shown) |
+| Consent stays a deliberate tap | Fully hands-free ordering is not possible, by design |
+| Clear privacy note | In Chrome, audio goes to Google to be transcribed (we say so when listening starts) |
+
+**Turned down.** A paid speech-to-text API (needs a key, costs money, and sends audio to our server), and auto-sending a spoken "yes" (unsafe).
+
+### Group orders from a shared link
+**Decision.** In the Genie cart, **Invite friends** creates a link for the restaurant already in the cart. Signed-in friends open it, see that menu, type their name and add dishes. Those dishes go into **the host's own cart** through the normal `add_to_cart` code, so the host's diet, allergens, open-restaurant and one-restaurant rules apply. Each friend's own diet and allergies are checked as well. Only the host can order, in Genie, through the usual review and "yes". The budget, ₹2,000 and chat-limit rules all still apply (the browser test saw the host's "under ₹300" limit refuse a cart a friend had grown).
+
+**Security.**
+- The link token is 256 random bits in the URL `#fragment`, which browsers never send to a server or in a Referer header.
+- Only its SHA-256 digest is stored.
+- Requests must be same-origin JSON from a signed-in user.
+- Links last 3 hours (R43: the host picks 30 min to 3 hours, and placing the order closes the link; see D-15), with one open link per host, at most 8 friends and at most 10 portions per friend.
+- The restaurant's description (untrusted text) is never sent to the group page.
+
+| Advantages | Disadvantages |
+|---|---|
+| Reuses every existing cart rule: no second code path to keep safe | Friends must have an account (sign-up takes a minute) |
+| The host stays in control of payment, address and consent | Single restaurant per group (the cart rule) |
+| A database leak can't rebuild working links | A lost link can't be shown again; the host makes a new one |
+| Friends see each other's dishes within about 8 seconds | Genie's cart updates when the host taps refresh (R43: Genie now shows friends' adds and an "Update cart" button within ~10 s) |
+
+**Turned down.** Guest friends without accounts (their allergies couldn't be checked) and a separate shared cart (it would need its own copy of every safety rule).
+
+**Needs before going live.** The new tables in `src/db/groups.sql` must be applied to the production database (owner action, like `chat.sql`). Until then `/api/group` answers 503 and the rest of the app is unaffected.
+
+### Weather-aware suggestions
+**Decision.** For an open request such as "what should I eat?", the server checks the current weather for the delivery city through Open-Meteo (free, no key). Only the city's public centre coordinates are sent. Rain leads with Street Food. Cold (≤16 °C) leads with North Indian. Heat (≥34 °C) leads with Healthy, or Desserts for an evening snack. Breakfast, late night and a meal you name keep the time-of-day choice. The reply says why ("it's raining in Mumbai right now (live weather)"). Weather only picks where to start: every diet, allergen, price and time check still applies.
+
+| Advantages | Disadvantages |
+|---|---|
+| Free, no key, no user data sent | Depends on an outside service (fails quietly to time of day after 1.5 s; failures cached 5 minutes) |
+| Looked up only for messages that aren't button commands, and cached 20 minutes per city | Six fixed city centres, not the user's exact location |
+| Easy to switch off (`TWIGGY_WEATHER=off`) | Weather-to-cuisine rules are our own judgement, with no data behind them |
+
+**Where.**
+- Voice: `app/(genie)/genie/voice.ts` and `page.tsx`;
+- groups: `src/domain/group.ts`, `src/db/groups.ts`, `src/db/groups.sql`, `src/server/groupRoute.ts`, `app/api/group/route.ts`, `app/(genie)/group/*`, and the invite box in `page.tsx`;
+- weather: `src/agent/weather.ts`, `mealFor()` in `src/agent/genie.ts`, `src/agent/chat.ts` and `app/api/chat/route.ts`.
+
+**Also fixed.** The "your cart has several items" check and "make it zero" asked you to type dish **ids**. They now name the dishes and point to the cart's − buttons.
+
+**Status.** Verified locally:
+- new unit tests: voice 4, weather 4 plus one turn-level test, group service and route 6, group storage on PostgreSQL 1;
+- an R42 browser suite passes 33/33, with a scripted stand-in for the speech service, since headless Chrome has no microphone;
+- one real weather lookup for Bengaluru worked.
+
+Pushed in `8ff2bf7` (25 Dec). The owner applied `groups.sql` to production; R43 confirmed the tables exist and ran a live end-to-end test (D-15).
+
+---
+
+## D-15 · How group ordering works, and what we borrowed from Swiggy, Zomato, Uber Eats and DoorDash (R43)
+
+**Request.** "Check it if it is working … make sure to handle this part properly about the group … mention the design detail, how it is going to work as per the project. And if it is already working like in any product, use that framework or design, but not necessarily same to same copy it … optimize it as per our project requirement."
+
+### How it works, step by step
+1. **Host starts.** Asha (the host) has at least one dish in her Genie cart. Under **Group order** she picks how long the link stays open (30 min, 1 hour, 2 hours or 3 hours; default 1 hour) and taps **Invite friends**. The server makes a random link for the restaurant already in her cart.
+2. **Host shares.** She taps **Share** (the phone's share sheet, so WhatsApp works) or **Copy**. The Invite box shows "Open until 7:30 PM".
+3. **Friend opens the link.** Ravi opens it. If he is signed out, the page explains the invite and sends him to log in or sign up, then brings him back to the same link.
+4. **Friend adds dishes.** Ravi sees that restaurant's menu with prices, diet, spice and allergen tags (never the restaurant's free-text description). He types his name once and taps **Add**. Each add goes into **Asha's own cart** through the same `add_to_cart` code Genie uses, so her diet, allergens, open-restaurant and one-restaurant rules apply. **Ravi's own** saved diet and allergies are checked too. A dish that conflicts is marked, for example "Lists peanut (on your profile)", and the server refuses it even if the page is bypassed. Ravi can remove portions he added. He can't remove anyone else's.
+5. **Host watches.** Every 10 s, while her tab is visible, Asha's Invite box lists "Ravi added Rava Upma" and how many friends joined. If friends changed the cart, an **Update cart** button refreshes Genie's cart.
+6. **Host orders.** Asha says "checkout" in Genie and gets the normal review. That means "preview all items" when there are several dishes, the ₹2,000 and budget checks, any chat spending limit, a second "yes" when over budget, and then "yes". Only the host can place the order, and only in Genie.
+7. **Link closes.** Placing the order closes the link at once. Friends' pages then say "the host placed the order, closed the link, or it timed out", and any further add gets **410 Closed**. The link also closes when its time runs out, when the host taps **Close link**, or when the host makes a new one.
+
+### What the big apps do, and what we did
+| | Uber Eats | DoorDash | Swiggy / Zomato (2024) | **Twiggy Genie** |
+|---|---|---|---|---|
+| Start | Host picks restaurant, shares link | Host shares link | Link or QR code | Host shares link from Genie's cart |
+| Who can join | Guests without an account when the host pays | Guests without an account | Swiggy app users | **Signed-in users only** |
+| Deadline | Order-by time; auto-checkout in some regions | Cutoff locks the cart; optional auto-checkout | Host checks out | **Host picks 30 min to 3 h**; no auto-checkout |
+| Restaurants | One | One | One | One (the cart rule) |
+| Who pays | Host, or each person (business accounts) | Host pays all or split | Host | Host (orders are simulated) |
+| Size limit | Spending limit per person (business) | — | Up to 40 people | 8 friends, 10 portions each |
+| Live view | Host sees everyone's items | Host sees everyone's items | Real-time cart sync | Friends see the cart every 8 s; host sees "X added Y" every 10 s |
+| Changing a link | — | Can't edit: cancel and make a new one | — | Same: "New link" closes the old one |
+
+**Borrowed.**
+- A shared link the host sends however they like (all four apps). We added the Web Share API, which opens WhatsApp on phones.
+- An order-by time the host chooses (Uber Eats, DoorDash).
+- One restaurant per group (all four).
+- The host checks out and pays (all four).
+- "Can't edit a link, make a new one" (DoorDash). It keeps tokens simple.
+- The creator sees who added what (all four). Friends' names appear as "Added by Ravi".
+
+**Changed for our project, and why.**
+- **Friends must sign in.** The others allow guests, but the brief's core rule is the allergy boundary. A guest has no saved allergies, so we couldn't check that a dish they add suits them. Cost: a one-minute sign-up for each friend.
+- **No auto-checkout at the deadline.** Uber Eats and DoorDash can place the order automatically. Ours never places an order without the host's review and "yes", which is the brief's consent rule. When time runs out, the link just closes and the cart stays.
+- **Closing on order.** In R42 the link stayed open after the host ordered, so friends could have kept adding dishes to the host's next, empty cart. Now the order closes it, both in the database and in the host's tab.
+- **Polling, not push.** Swiggy's engineering write-up names syncing "on time and together" as the hard part (an 18-person bug bash crashed their first version). We poll every 8 to 10 s, only while the tab is visible. Every write is a compare-and-set on the cart version and is retried once if two people add at the same moment. A race that keeps failing returns 409 "try again", and nothing is recorded for that friend. This works on serverless Vercel with no extra service. Cost: up to 10 s of delay.
+- **Small limits.** 8 friends and 10 portions each, against Swiggy's 40 people. Ours is a demo on a free database. The limit stops one link from flooding a cart.
+
+**Deferred (each needs a schema change).** A per-person spending limit (Uber Eats business), a friend's "I'm done adding" status, reminders before the deadline, splitting the bill, and push updates over SSE.
+
+| Advantages | Disadvantages |
+|---|---|
+| Every safety rule is the existing one, not a copy | Friends need accounts |
+| The order is always the host's deliberate "yes" | No auto-checkout, so a forgetful host leaves the order unplaced |
+| The link can't outlive the order | Updates can lag up to 10 s |
+| No database change for any R43 improvement | No per-person budget or "done" status yet |
+
+**Where.**
+- Duration: `GROUP_MINUTES` and `create(me, minutes)` in `src/domain/group.ts`; `body.minutes` in `src/server/groupRoute.ts`.
+- Auto-close: `orderPlaced` in `src/agent/chat.ts`, wired in `app/api/chat/route.ts`.
+- Host feed, Share and Update cart: `Invite` in `app/(genie)/genie/page.tsx`, with helpers in `app/(genie)/group/link.ts`.
+- Countdown: `app/(genie)/group/page.tsx`.
+- Race fix: a cart conflict is now `CONFLICT` (409), not "not allowed" (422).
+
+**Verified.**
+- Before the changes: the live site has the tables, and a live end-to-end test with the two judge logins passed 12/12. Covered: host link, friend add, peanut dish refused with 422, host sees the dish, friend removes, close, then 410.
+- After the changes, locally: new unit tests (duration, route, cart race, link helpers, order closes link). Browser suite R43 44/44 covers choosing 30 min, the feed appearing within 10 s without a reload, Update cart, the order closing the link, and the closed page. All earlier suites still pass.
+- The changes are not live until pushed.
+
+**Sources.**
+- Uber: [group ordering for business](https://www.uber.com/au/en/business/solutions/eats/group-ordering/), [business meal group orders](https://www.uber.com/blog/business-meal-group-orders).
+- DoorDash: [guide to group orders](https://help.doordash.com/en-us/business/article/guide-to-group-orders), [group orders FAQ](https://help.doordash.com/en-us/business/article/group-orders-faq), [group order auto-checkout](https://help.doordash.com/en-us/business/article/group-order-auto-checkout).
+- Swiggy: [how Swiggy built group ordering](https://blog.swiggy.com/2024/08/31/heres-how-swiggy-built-the-group-ordering-feature/).
+- News: [YourStory on Zomato and Swiggy group ordering](https://yourstory.com/2024/08/zomato-swiggy-unveil-group-ordering-feature), [NewsBytes on how Swiggy's feature works](https://www.newsbytesapp.com/news/science/how-swiggy-s-group-ordering-feature-works/story).
+
+## D-16 · The AI writes the next-step chips and predicts your next message (R44)
+
+**Request.** "I want AI to handle the suggestion part… if I'm asking show me the order, or I'm in a bad mood, and it is suggesting surprise me and something mild, it feels like the assistant is not understanding." Plus: "predict what the user's next move is… like in Claude, the text is already written in the input… I just press Tab", "with less tokens", and three levels: plenty of quota → full history; low → the last 5 messages; none → hard-coded chips that fit any case and don't repeat.
+
+### How it works
+1. **Genie answers first.** The planner, the controller and every safety check run exactly as before. Chips never change what happened in the turn.
+2. **Then one small AI call writes the chips.** Code sends a short JSON summary of the situation, and the AI replies `{"next":["…","…","…"]}`. `next[0]` is its prediction of your next message. The AI writes the words itself; there is no fixed list. For example, "I'm in a bad mood" can get "Something comforting · Kuch meetha bhi".
+3. **The prediction appears greyed in the empty message box**, with a small **Tab** key. Tab (or →) puts it in the box, where you can edit or send it. The same text is the first chip, highlighted with a sparkle, for phones that have no Tab key.
+4. **Code checks every chip** (`chipText` in `src/agent/suggest.ts`):
+   - 3–40 characters and at most 7 words;
+   - no consent words (yes, no, haan, confirm, place, pay, cancel);
+   - no dish, restaurant or order ids and no links;
+   - no allergen, "-free", "safe", health, diet, offer or discount wording.
+
+   The page checks the frame again. A tapped chip is sent as if you typed it, so the diet, allergy, budget and consent rules still apply.
+
+### What the AI sees, by quota level
+The level is read from Groq's rate-limit headers on each reply (`tierFor`).
+
+| Level | When | What the AI gets | Approx. input tokens |
+|---|---|---|---|
+| **Full** | ≥20% of the day's requests and ≥2,000 tokens of the minute left | your message and what Genie did; the last 6 planner turns; dishes shown (with restaurant); cart lines and total; whether "Show more" has more; meal time; weather; the tastes you told Genie; number of past orders (only if Order history is on); whether you have an order to track | ~430 |
+| **Lean** | quota is low | your message; the last 4 earlier messages (5 with yours); dishes shown; cart | ~360 |
+| **Off** | under 5% of the day's requests, under 800 tokens of the minute, or a 429 in the last minute | nothing: no call | 0 |
+
+Token figures are estimates (characters ÷ 4, prompt included, from `r44/size.ts`). They have not been measured on Groq. The answer adds about 30–60 tokens, plus gpt-oss's short hidden reasoning at "low" effort.
+
+**Never sent at any level:** diet, allergens, address, name or account ids. Dish and order ids in your message are replaced with "a dish" or "an order". This is the same data rule as the planner (R16).
+
+### Code chips (AI off, fails, or skipped)
+- **Skipped on purpose:** while an order review waits (exactly **Yes / No**), while Genie asks how many portions (**1 / 2**), during any allergy pause or safety question, after a failed turn, and on the page-open sync. Code is the only judge of consent.
+- **Context-aware without AI:**
+  - with dishes shown: "Add the first one" and "Show more";
+  - with items in the cart: "Checkout";
+  - asking about the order: "Where is my order?" leads;
+  - a low mood ("bad mood", "tired", "mood off", "udaas"…): "Something sweet" leads;
+  - 2 or more opted-in past orders: "My usual".
+- **Not repetitive:** with nothing else to go on, the general pair rotates through Surprise me, Something mild, Something sweet, Something spicy, Healthy options and Chinese food. It moves with each turn and the hour.
+- **Always works:** a test checks that every general chip finds dishes for a vegetarian user in all 6 cities, using the built-in rule planner with no AI.
+
+### Trade-offs
+| Advantages | Disadvantages |
+|---|---|
+| Chips follow your mood and what just happened, in your words (Hinglish too) | One more AI request per turn (about the size of a planner call) |
+| A wrong or unsafe chip can't break the turn; code replaces it | Adds up to 2.5 s before the turn finishes when the AI is slow (then code chips) |
+| Planner first: chips stop before the last of the quota is used | Predictions can be wrong; you still choose |
+| Tab and → feel like autocomplete; screen readers hear the prediction | Tab in the empty box is taken over once while a prediction shows (Shift+Tab is not) |
+| Works with no AI at all (rotating, context-aware code chips) | Personal memory across sessions is tastes and past orders, not old chat transcripts (privacy) |
+
+**Turned down.**
+- *AI picks from a fixed list* (R35). It picked nothing in 7 tries and caused 2 failed replies.
+- *Chips inside the planner's tool call.* An invalid chip could fail the whole action.
+- *Sending old chat transcripts across sessions.* Privacy, and more tokens.
+- *Auto-sending the prediction.* Consent must stay deliberate.
+
+**Settings.**
+- `GENIE_AI_CHIPS`: on by default for Groq; `off` means code chips only.
+- `GENIE_SUGGEST_MODEL` (optional): a smaller, faster model for chips. Leaving it unset uses `GENIE_MODEL`. An invalid value only turns AI chips off; the chat keeps working.
+- Gemini always uses code chips, because it reports no quota headers.
+
+**Where.**
+- `src/agent/suggest.ts`: filter, merge, levels and rotation.
+- `createOpenAICompatibleSuggester` and `SUGGEST_PROMPT` in `src/agent/openai.server.ts`.
+- `suggestInput()`, `nextOptions()` and the end of `turn()` in `src/agent/genie.ts`.
+- `guess` in `src/agent/chat.ts` and `src/agent/availability.ts`.
+- The message box and highlighted chip in `app/(genie)/genie/page.tsx`.
+
+**Verified locally.**
+- Unit tests: 8 (filter, merge, levels, rotation, reply parsing, adapter with scripted Groq replies including 429, page frame check).
+- Chat-level tests: 13 (AI chips and prediction, full and lean inputs with no diet, allergen or ids, off, failure, Yes/No kept by code, mood chips, rotation, all general chips in 6 cities).
+- Browser R44: 11/11. A real reply is given AI chips through the browser's network hook; checks cover the greyed prediction, Tab, →, Shift+Tab, the screen-reader text, 390 px and an unsafe prediction being refused.
+- No live Groq call was made (shared quota). Real chip quality is unmeasured until it runs on the live site.
+
 ## What we chose not to build (and why)
 
 | Feature | Why not (yet) |
 |---|---|
-| Voice, group orders, weather (brief bonuses) | Time; the mandatory items came first |
 | Add-on suggestions | No pairing data; risk of pushy upsell (D-09) |
 | Closing note in the cart panel | Built at checkout first; the cart panel is a follow-up (D-07) |
 | AI-picked chips by default | Measured worse than code (D-04) |
@@ -444,7 +702,7 @@ The account flow check (h1) was updated for the redirects, and all earlier brows
 ## Open decisions (waiting for the owner)
 
 1. ~~**Push R36 + R37**~~ Done: R36–R39 pushed to `main` on 25 Dec, with the owner's approval.
-2. **A full UI pass.** R36 fixed interaction states and contrast only. A full pass would cover:
+2. ~~**A full UI pass.**~~ Done in R41 (D-13). R36 had fixed interaction states and contrast only. A full pass would cover:
    - layout and spacing;
    - a typography scale;
    - dish card density;

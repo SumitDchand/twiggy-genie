@@ -1,4 +1,5 @@
-// Node-only adapter for OpenAI-compatible chat-completions APIs: xAI Grok and Groq.
+// Node-only adapter for Groq's OpenAI-compatible chat-completions API. (R45: the xAI Grok entry was removed; the
+// owner uses only Gemini and Groq.)
 // Same contract as gemini.server.ts: the model may return exactly one action from the closed set, every
 // argument is schema-checked, restaurant prose never leaves the server, and placement is never an action.
 // No environment lookup, implicit fetch or SDK; the operator supplies model, key and fetch.
@@ -11,7 +12,6 @@ import {tierFor,type GenieSuggester,type SuggestInput} from './suggest.ts'
 if (typeof window!=='undefined'||!versions.node) throw Error('Server runtime required')
 
 export const OPENAI_COMPATIBLE={
-  xai:{url:'https://api.x.ai/v1/chat/completions',model:/^grok-[A-Za-z0-9][A-Za-z0-9._-]{0,78}$/},
   groq:{url:'https://api.groq.com/openai/v1/chat/completions',model:/^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/},
 } as const
 export type CompatibleProvider=keyof typeof OPENAI_COMPATIBLE

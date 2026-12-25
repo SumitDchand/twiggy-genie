@@ -1,4 +1,4 @@
-// xAI (Grok) and Groq adapters with a fake network function. No real request, key or provider.
+// Groq adapter (OpenAI-compatible) with a fake network function. R45: xAI Grok was removed (now 'unsupported'). No real request, key or provider.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {modelFromEnv} from '../../src/server/model.server.ts'
@@ -25,7 +25,6 @@ function env(values:Record<string, string>) {
 }
 
 for (const [provider, keyName, url, model] of [
-  ['xai', 'XAI_API_KEY', 'https://api.x.ai/v1/chat/completions', 'grok-test-fast'],
   ['groq', 'GROQ_API_KEY', 'https://api.groq.com/openai/v1/chat/completions', 'llama-test/versatile'],
 ] as const) {
   test(provider + ': one request, key only in the header, only its own key read, one validated action out', async () => {
@@ -63,23 +62,25 @@ test('malformed, extra or unsafe provider output is refused as unavailable', asy
   ]
   for (const [payload, init] of bad) {
     const {send} = network(payload, init)
-    const r = modelFromEnv({GENIE_MODEL_PROVIDER:'xai', GENIE_MODEL:'grok-test', XAI_API_KEY:marker}, send)
+    const r = modelFromEnv({GENIE_MODEL_PROVIDER:'groq', GENIE_MODEL:'llama-test/versatile', GROQ_API_KEY:marker}, send)
     await assert.rejects(r.model!.decide(input, new AbortController().signal), /^Error: Model request unavailable$/, JSON.stringify(payload).slice(0, 120))
   }
 })
 
-test('xai and groq settings fail closed: wrong model family, bad timeout, missing key', () => {
+test('groq settings fail closed: bad model id, bad timeout, missing key; xai is no longer a provider', () => {
   const never = (() => { throw Error('no request expected') }) as unknown as typeof fetch
   for (const values of [
-    {GENIE_MODEL_PROVIDER:'xai', GENIE_MODEL:'gpt-4', XAI_API_KEY:marker},
-    {GENIE_MODEL_PROVIDER:'xai', XAI_API_KEY:marker},
-    {GENIE_MODEL_PROVIDER:'xai', GENIE_MODEL:'grok-test', GENIE_MODEL_TIMEOUT_MS:'40000', XAI_API_KEY:marker},
+    {GENIE_MODEL_PROVIDER:'groq', GROQ_API_KEY:marker},
+    {GENIE_MODEL_PROVIDER:'groq', GENIE_MODEL:'llama-x', GENIE_MODEL_TIMEOUT_MS:'40000', GROQ_API_KEY:marker},
     {GENIE_MODEL_PROVIDER:'groq', GENIE_MODEL:'bad model', GROQ_API_KEY:marker},
-    {GENIE_MODEL_PROVIDER:'xai', GENIE_MODEL:'grok-test', GEMINI_API_KEY:marker},
+    {GENIE_MODEL_PROVIDER:'groq', GENIE_MODEL:'llama-x', GEMINI_API_KEY:marker},
     {GENIE_MODEL_PROVIDER:'groq', GENIE_MODEL:'llama-x', XAI_API_KEY:marker},
   ]) assert.deepEqual(modelFromEnv(values, never), {status:'invalid', model:null}, JSON.stringify(values))
-  assert.equal(modelFromEnv({GENIE_MODEL_PROVIDER:'xai', GENIE_MODEL:'grok-test', GENIE_MODEL_TIMEOUT_MS:'25000', XAI_API_KEY:marker}, never).status, 'configured')
+  assert.equal(modelFromEnv({GENIE_MODEL_PROVIDER:'groq', GENIE_MODEL:'llama-x', GENIE_MODEL_TIMEOUT_MS:'25000', GROQ_API_KEY:marker}, never).status, 'configured')
   assert.equal(modelFromEnv({GENIE_MODEL_PROVIDER:'Grok', GENIE_MODEL:'grok-test', XAI_API_KEY:marker}, never).status, 'unsupported')
+  const {e, reads} = env({GENIE_MODEL_PROVIDER:'xai', GENIE_MODEL:'grok-test', XAI_API_KEY:marker})
+  assert.deepEqual(modelFromEnv(e, never), {status:'unsupported', model:null})
+  assert.deepEqual(reads, [], 'R45: an xAI key is never read')
 })
 
 // R35: gpt-oss reasoning settings, the measurement hook, the fallback planner and the layer-3 writer.
@@ -117,9 +118,9 @@ test('a rate limit is recorded and fails closed; a throwing hook never breaks th
   assert.deepEqual(await n.decide(input, new AbortController().signal), {tool:'view_cart'})
 })
 
-test('non-gpt-oss and xai models get no reasoning fields', async () => {
+test('non-gpt-oss models get no reasoning fields', async () => {
   const {createOpenAICompatibleModel} = await import('../../src/agent/openai.server.ts')
-  for (const [provider, model] of [['groq', 'llama-test/versatile'], ['xai', 'grok-test-fast']] as const) {
+  for (const [provider, model] of [['groq', 'llama-test/versatile']] as const) {
     const {send, seen} = network(reply([call('view_cart', {})]))
     await createOpenAICompatibleModel({provider, model, apiKey:marker, fetch:send}).decide(input, new AbortController().signal)
     assert.equal(Object.hasOwn(seen[0].body, 'reasoning_effort'), false)

@@ -185,7 +185,7 @@ All of §5 is implemented. The numbers come from [quality-scorecard.md](quality-
 | Part | Where | Status |
 |---|---|---|
 | Fast paths (5.1) | `turn()` in `src/agent/genie.ts` | Done. 85 of 97 intent turns skipped the AI |
-| Layer 1: 13 closed actions, including `reply`, `suggest`, `last_order` and `usual` (5.2) | `src/agent/gemini.server.ts` (schemas, prompt, context), `src/agent/openai.server.ts` (Groq/xAI) | Done. 27/27 everyday phrases on Groq |
+| Layer 1: 13 closed actions, including `reply`, `suggest`, `last_order` and `usual` (5.2) | `src/agent/gemini.server.ts` (schemas, prompt, context), `src/agent/openai.server.ts` (Groq) | Done. 27/27 everyday phrases on Groq |
 | Layer 2: unchanged controller rules (5.3) | `src/agent/genie.ts`, `src/domain/` | Done. Code also owns limits: AI price, time and city fields are dropped |
 | Layer 3: writer plus fact check (5.4) | `createOpenAICompatibleWriter`, `checkedWriting` | Done. 23/23 writer replies passed; code appends the limits line |
 | Fallbacks (5.5) | `model.fallback` (rule planner), template replies | Done. 0 fallbacks in the final runs; 2 of 27 phrases fell back in the first run, before the null-enum fix |
@@ -210,4 +210,4 @@ Each fix has a regression test.
 - production build: OK;
 - headless browser: 63 R34 checks plus 10 chip checks.
 
-**Not verified:** pass^k over repeated AI trials; Gemini and xAI; any paid plan.
+**Not verified:** pass^k over repeated AI trials; Gemini; any paid plan. (The xAI adapter was removed in R45.)

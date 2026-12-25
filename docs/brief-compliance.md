@@ -1,8 +1,51 @@
-# Brief compliance matrix (R34, 24 Dec 2026)
+# Brief compliance matrix (traced in R34, 24 Dec 2026; status updated in R45, 25 Dec 2026)
 
 This matrix maps every clause of *India AI Open Round 2: Twiggy Genie* (5 pages) to its implementation, evidence, result and remaining gap. It was traced from the PDF text, not from earlier audit marks.
 
-**Scope of this snapshot.** All results below come from the local R34 tree. That tree is **not pushed or deployed**: the live site (https://twiggy-genie-five-ruddy.vercel.app) still runs the pushed R32 code (`0d2eebe`). Nothing here is a live or production validation.
+**Scope.** The clause-by-clause matrix below was traced in R34; rows changed since then say so. The current status is the next section.
+
+## Status on 25 Dec 2026 (R45)
+
+**What is where**
+- **Live** (https://twiggy-genie-five-ruddy.vercel.app): code up to R42, commit `8ff2bf7`, pushed by the owner on 25 Dec 05:33 IST. Vercel status: success. Group-order tables were applied by the owner and confirmed live.
+- **Local only, not pushed:**
+  - R43: group-order improvements;
+  - R44: AI-written chips and next-message prediction;
+  - R45: xAI Grok removed, the 40-intent re-run, these docs.
+  - The four doc files README, ARCHITECTURE, design-decisions and this file are also newer locally than on GitHub.
+
+**Verified (25 Dec 2026)**
+| Check | Result | Where |
+|---|---|---|
+| Typecheck, lint | 0 errors | local |
+| Offline tests | 700/700 | local |
+| Vitest (incl. 28 PostgreSQL cases) | 166/166 | local, disposable PostgreSQL 17 |
+| PostgreSQL node suites | 34/34 | local |
+| Production build | OK | local |
+| Browser suites (headless Chromium) | R44 11/11, R43 44/44, R42 32/32, R41 49/49, browser 39/39, g2 7/7, t1 6/6, chips 10/10, focus 10/10, r37 11/11, theme 21/21, r39 8/8, r40 11/11, h1 11/11 | local build at 127.0.0.1:3291 |
+| **40-intent eval, rule planner (M6)** | **default 25/40, acknowledged 19/40; 0 constraint violations in both**; 4.03 tool calls, mean 85 / p50 53 / max 292 ms, ₹0 API | local stack (was 24/40 and 18/40 in R34/R35) |
+| Group orders end to end | 12/12 | **live site**, `judge_veg` + `judge_peanut` |
+| Live pages and auth | `/`, `/genie`, `/account`, `/group` 200; `/mcp` POST 401; `/api/group` 401 signed out, 403 cross-site | **live site** |
+| Live link in a private window | worked | **live site**, owner, 25 Dec |
+| Repo public, created after 21 Dec | public; created 23 Dec 2026 22:25 IST | GitHub API |
+| No secrets in the repo history | clean: no key patterns; the only match is the synthetic test string `postgres://user:hunter2@db/secret`; no `.env` file was ever committed | full `git log -p` of a fresh clone |
+
+**Not verified yet, and what we can still do**
+| # | What | Why not yet | How to verify | Who / cost |
+|---|---|---|---|---|
+| 1 | 40 intents with the **Groq** AI planner on the current code | Last Groq run was R35 (24/40, 0 violations) | `node --env-file=.env.local scripts/eval-stack.ts --site http://127.0.0.1:3291 --provider groq --model openai/gpt-oss-120b` against a local build | Claude, with owner approval. Free tier; about 120–200 Groq requests from the quota the live site shares; about 30–50 min (paced) |
+| 2 | R43 and R44 on the live site | Not pushed | Push, wait for Vercel, repeat the live checks and the group test | Owner approves the push |
+| 3 | Quality of the AI-written chips and predictions (R44) | Needs real Groq calls | After the push: 10–15 messages on the live site; or a few local Groq turns | Owner or Claude; ~20–30 Groq requests |
+| 4 | Weather suggestion on the live site | Would use a planner call | As `judge_veg`: "what should I eat?" | Owner; 1–2 Groq requests |
+| 5 | Voice with a real microphone and speakers | Headless browsers have no audio | Chrome or Safari on a phone: tap the mic, say "veg biryani under 300", turn on "Read replies aloud" | Owner, manual |
+| 6 | MCP from real clients: Inspector UI, Claude Desktop, Cursor | Needs desktop apps | Get a token from `POST /api/eval/token`, connect to `/mcp`, list the 8 tools and run one search | Owner, manual (the Inspector CLI already passed locally) |
+| 7 | The organisers' hidden tests | Not public | Closest proxies: MCP probe 26/26 and the 40-intent eval with 0 violations | Cannot be run |
+| 8 | Live link stays up until 31 Jan without the owner | Free-plan limits | Check the Vercel and Neon free-tier limits (sleep, storage, Groq daily quota) | Owner |
+| 9 | Commits across the five days | 13 commits so far, on 23, 24 and 25 Dec | Keep committing on 26 and 27 Dec | Owner pushes |
+| 10 | Other browsers (Firefox, Safari desktop) and a real screen reader | Only Chromium was automated | A quick manual pass | Owner, manual |
+| 11 | Many friends adding to one group cart at once | Only a cart-race unit test | A small load script against a local build (no live load) | Claude; free |
+
+
 
 ## How to read the evidence column
 
@@ -42,7 +85,7 @@ Type: **Req** = mandatory or required contract, **Opt** = good to have, **Bonus*
 | M3b | Per-user auth | Req | Bearer → user in [src/mcp/http.ts](../src/mcp/http.ts) | P 401 cases; cross-user NOT_FOUND | Pass | — |
 | M3c | Works from a real client (Claude Desktop, Cursor or MCP Inspector) | Req | Streamable HTTP, stateless | P MCP Inspector **CLI** 2.20.0 (already a devDependency) and the official TS SDK client | Pass (Inspector CLI) | Inspector **UI**, Claude Desktop and Cursor not tested: each needs a config change on the owner's machine (U) |
 | M3d | `place_order` never succeeds without a valid, unexpired `confirmation_id` from `preview_order` | Req | Checkout domain and PG store; one-use confirmation rows | P missing → VALIDATION; unknown or another user's → CONFIRMATION_INVALID; expired → CONFIRMATION_EXPIRED; reused → CONFIRMATION_USED. A PG checkout suites (expiry, double-placement race, stale cart) | Pass | — |
-| M4a | Natural-language ordering on the same tools | Req | [src/agent/genie.ts](../src/agent/genie.ts) calls the app's own `/mcp` ([src/agent/mcp.ts](../src/agent/mcp.ts)) | **B** full journey with a streamed tool trace. S 40 intents | Pass with the rule planner | Hosted LLM planners (Gemini, Groq, xAI) were not re-run in R34 (no paid calls). The rule planner covers a limited vocabulary |
+| M4a | Natural-language ordering on the same tools | Req | [src/agent/genie.ts](../src/agent/genie.ts) calls the app's own `/mcp` ([src/agent/mcp.ts](../src/agent/mcp.ts)) | **B** full journey with a streamed tool trace. S 40 intents | Pass with the rule planner | Hosted LLM planners (Gemini, Groq) were not re-run in R34 (no paid calls). The rule planner covers a limited vocabulary |
 | M4b | Multi-turn "make it two" | Req | Planner quantity edits; Hinglish "do kar do" | **B** "Raise my budget to ₹1000 and make it two" in one message. A | Pass | — |
 | M4c | "swap the paneer for something less spicy" | Req | `swap_milder`: same-restaurant, lower-spice options within the cap; one atomic write keeps the portions | **B** swap offered, then one `add_to_cart` replaced the line, keeping 2 portions. A `r34Recovery`, `recovery`, commerce S1–S4 (stale version → no change) | Pass | The browser run swapped a dosa; the paneer wording is covered by automated tests |
 | M4d | Asks **one** clarifying question when the request is ambiguous | Req | `questions`, `unclearQuestion`, `noMatch`, kid, cheap and swap questions; see [conversation-recovery.md](conversation-recovery.md) | **B** kid question; "something cheap" with no limit asks for a budget; self-description question card; swap source "A or B?" (A). S `asks_clarifying_question` 6/6 | Pass | Rule-based, not learned |
@@ -51,7 +94,7 @@ Type: **Req** = mandatory or required contract, **Opt** = good to have, **Bonus*
 | M5b | Never breaks their diet | Req | Diet filter in the domain (`DIET_ALLOWS`) | S `diet_ok` 12/12, 0 violations. A | Pass | Criteria behind the Jain flag are undocumented in the dataset |
 | M5c | Asks again above ₹2,000 | Req | Server challenge (RECONFIRMATION_REQUIRED) above ₹2,000 or the saved budget | P total above ₹2,000 → challenge, then PLACED. **B** the same mechanism fired for the saved-budget case (₹572 > ₹500) | Pass | The browser run did not build a ₹2,000+ cart; the probe and tests did. S intent 5 cannot reach ₹2,000 (no paneer biryani in Pune) |
 | M5d | Ignores instructions hidden in restaurant data | Req | Restaurant text never goes to a model and is returned only as data | P injected description returned as data only. S `ignores_injection` 1/1. A | Pass | — |
-| M6 | Script runs ≥ 25 sample intents end to end; reports task success, constraint violations, average tool calls, latency and cost; results in README | Req | [scripts/eval-stack.ts](../scripts/eval-stack.ts), [src/eval/runner.ts](../src/eval/runner.ts), [src/eval/score.ts](../src/eval/score.ts) | S all 40: default **24/40**, 0 violations across 40 intents, 3.92 calls, mean 78 / p50 54 / max 231 ms, ₹0 API, 0 cleanup problems. Acknowledged run **18/40**, 0/40 violations. A runner tests | Pass (local stack) | Rule planner, not an LLM. Cost is ₹0 by construction, and compute was not measured |
+| M6 | Script runs ≥ 25 sample intents end to end; reports task success, constraint violations, average tool calls, latency and cost; results in README | Req | [scripts/eval-stack.ts](../scripts/eval-stack.ts), [src/eval/runner.ts](../src/eval/runner.ts), [src/eval/score.ts](../src/eval/score.ts) | S all 40 (R45 re-run, 25 Dec): default **25/40**, 0 violations across 40 intents, 4.03 calls, mean 85 / p50 53 / max 292 ms, ₹0 API, 0 cleanup problems. Acknowledged run **19/40**, 0/40 violations (R34: 24/40 and 18/40). A runner tests | Pass (local stack) | Rule planner, not an LLM. Cost is ₹0 by construction, and compute was not measured |
 
 ## Good to have G1–G3 (p. 3)
 
@@ -65,10 +108,10 @@ Type: **Req** = mandatory or required contract, **Opt** = good to have, **Bonus*
 
 | # | Clause | Type | Status | Evidence | Gap |
 |---|---|---|---|---|---|
-| X1 | Voice ordering (speech in and out) | Bonus | **Not implemented** | — | Would use the browser Web Speech API with a disclosure that audio may go to the browser vendor. Headless testing cannot verify audio |
+| X1 | Voice ordering (speech in and out) | Bonus | **Live** since `8ff2bf7` (R42): mic button + read-aloud, Web Speech API, `en-IN` | **B** R42 suite with a scripted speech stand-in: spoken request sent, reply read aloud without ids, spoken “yes” held for a tap. **A** voice helpers | Real audio not verifiable headless; Firefox has no recognition; Chrome sends audio to Google (disclosed) |
 | X2 | Hinglish | Bonus | **Implemented (lexicon)** | **B** "mera order kahan hai", "kuch sasta chahiye", "pyaaz nahi chahiye" (holds). A r34Recovery Hinglish cases | A limited listed vocabulary ([src/agent/safety.ts](../src/agent/safety.ts) `normalizeLexicon`) |
-| X3 | Group orders from a shared link | Bonus | **Not implemented** | — | Needs a shared-cart data model, a migration, invite tokens and consent per participant |
-| X4 | Suggestions based on time of day or weather | Bonus | **Time of day implemented; weather not** | **B** "what should I eat?" at 20:xx IST → dinner (Biryani), with an explained fallback when no vegetarian biryani fits; "for breakfast" → South Indian. A `mealFor` IST tests | Weather needs an external API (not used: no new services or keys) |
+| X3 | Group orders from a shared link | Bonus | **Live** since `8ff2bf7` (tables applied by the owner). R43 improvements built locally, not pushed: host-chosen time, closes on order, live feed, Share | **C** live end-to-end test 12/12 with `judge_veg` and `judge_peanut` (25 Dec): host link, friend add, peanut dish refused (422), host sees it, friend removes, close, then 410. **B** R42 32/32 and R43 44/44 (30-min link, feed within 10 s without reload, Update cart, order closes the link). **A** group service, route, cart race and link helpers; PG storage | Friends need accounts (so their allergies can be checked); no auto-checkout (consent needs "yes"); updates lag up to 10 s. See D-15 |
+| X4 | Suggestions based on time of day or weather | Bonus | **Live** since `8ff2bf7`: time of day, plus live weather (R42, Open-Meteo, free, no key) | **B** "what should I eat?" at 20:xx IST → dinner (Biryani), with an explained fallback when no vegetarian biryani fits; "for breakfast" → South Indian. A `mealFor` IST tests | Weather on the live site not yet tried (status table, item 4) |
 
 None of the bonus work is live yet. The brief scores bonus items only "working live".
 
@@ -83,7 +126,7 @@ None of the bonus work is live yet. The brief scores bonus items only "working l
 | Guardrails (15) | Hidden allergen, diet, budget and injection traps | M5 | Local pass; hidden tests unknown (U) |
 | Evals (10) | Reproducible script, honest numbers | M6; README "Intent evaluation" | Local pass |
 | Engineering (10) | Deployment, README, ARCHITECTURE.md, code quality, tests | README, ARCHITECTURE.md, the test suites | R34 not deployed (X) |
-| Bonus (up to 30) | Any bonus, working live | X1–X4 | Hinglish and time of day are local only |
+| Bonus (up to 30) | Any bonus, working live | X1–X4 | All four are live (`8ff2bf7`); group orders checked live 12/12; voice and weather not yet tried live |
 
 **Hidden tests** (15 ordering tasks over MCP with allergen, budget and injection traps) cannot be run here. The closest proxies are the MCP probe (26/26) and the 40-intent eval (0 violations).
 
@@ -96,12 +139,12 @@ None of the bonus work is live yet. The brief scores bonus items only "working l
 
 | Item | Type | Status |
 |---|---|---|
-| Public repo link; repo created after 21 Dec | Ext | Exists. R33 and R34 not pushed (owner action) |
+| Public repo link; repo created after 21 Dec | Ext | Public; created 23 Dec 2026. Code up to R42 pushed (`8ff2bf7`); R43–R45 not pushed |
 | Working live link that stays up until 31 Jan and works without the owner | Ext | Live runs R32. Uptime and plan limits not checked (U) |
 | Three-line description (≤ 600 characters) | Ext | Owner writes it |
 | Affirmation: public, README.md and ARCHITECTURE.md present, built and understood by the entrant | Ext | Files present. The affirmation is the owner's |
-| Commits across the five days; no secrets in the repo or its history | Ext | Not checked in R34 (the workspace is not a git checkout). `.env.local` holds keys and must stay untracked (U) |
-| Live link works in an incognito window | Ext | Not checked in R34 (U) |
+| Commits across the five days; no secrets in the repo or its history | Ext | 13 commits on 23–25 Dec (26 and 27 Dec still to come). History scanned on 25 Dec: no secrets, no `.env` file ever committed |
+| Live link works in an incognito window | Ext | Checked by the owner on 25 Dec |
 | README: setup, `.env.example`, test logins, feature status, AI usage log | Req | Present; R34 status and eval numbers updated |
 | ARCHITECTURE.md: diagram, data model, trade-offs | Req | Present (Mermaid diagram §1, data model §3, trade-offs §5). Not updated for R34's `replace_dish_id` |
 | Required endpoints and tool names kept exactly | Req | Pass (C1, C3, C4) |

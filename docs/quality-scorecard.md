@@ -64,7 +64,7 @@ The idea was that the AI picks the 2 suggested next-prompt chips when quota is p
 
 With low reasoning effort, `gpt-oss-120b` leaves the optional field empty. Asking more firmly made some tool calls invalid, which hurts Q4 and Q5. So:
 - **Code always picks the chips.** That costs no model call and is tested offline and in the browser.
-- **The AI path stays available** with `GENIE_AI_CHIPS=on` (Groq or xAI only). It runs only while the provider's rate-limit headers show at least 20% of daily requests and 2,000 tokens left.
+- **The AI path stays available** with `GENIE_AI_CHIPS=on` (Groq only; R44 replaced it with the chip writer, D-16). It runs only while the provider's rate-limit headers show at least 20% of daily requests and 2,000 tokens left.
 - **Code filters every AI pick.** Picks must come from the closed list, fit the current state (no "Checkout" with an empty cart), and never appear during an approval, pause or safety question.
 
 Tests: `tests/agent/r35Conversational.node.test.ts` (hybrid chips) and `tests/agent/openai.node.test.ts` (schema, quota gate, off by default).
@@ -73,7 +73,7 @@ Tests: `tests/agent/r35Conversational.node.test.ts` (hybrid chips) and `tests/ag
 
 - **pass^k (reliability over repeated trials, from τ-bench).** Every set ran once. The free tier allows 100 planner requests a day per model, and those are shared with the live site. Treat the AI rows as single samples. The rule planner is deterministic, so its rows repeat exactly.
 - **The live site with R35.** No measurement here comes from production.
-- **Other models and plans:** Groq Developer (paid), Gemini and xAI Grok.
+- **Other models and plans:** Groq Developer (paid) and Gemini. (The xAI Grok adapter was removed in R45.)
 - **Ingredient accuracy.** Menu allergen tags are incomplete. Nothing here is an allergy or ingredient guarantee.
 - **Real users.** Everything above uses synthetic profiles and our own phrase set.
 

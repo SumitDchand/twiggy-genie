@@ -1,8 +1,10 @@
 # Twiggy Genie
 
-A local first draft for India AI Open Round 2 (AI Engineer, Build track). Twiggy Genie serves the supplied restaurant catalog through typed MCP tools at `/mcp` (Next.js, PostgreSQL, Streamable HTTP), with a signed-in web account and a cart-sync Genie page.
+A hackathon build for India AI Open Round 2 (AI Engineer, Build track). Twiggy Genie serves the supplied restaurant catalog through typed MCP tools at `/mcp` (Next.js, PostgreSQL, Streamable HTTP), with a signed-in web account and a conversational Genie page that searches, fills the cart and checks out (orders are simulated).
 
-This is a **reviewable draft, not a release**. Read the status table before relying on any feature. The authoritative command list is the `scripts` block in [package.json](package.json).
+**Live site:** https://twiggy-genie-five-ruddy.vercel.app (Vercel, deployed from `main`; Neon PostgreSQL; Groq as the AI planner). Demo logins are under [Test logins](#test-logins).
+
+It is a **hackathon build, not a production service**. Read the status table before relying on any feature. The authoritative command list is the `scripts` block in [package.json](package.json).
 
 Design and evaluation docs: [ARCHITECTURE.md](ARCHITECTURE.md), [Commerce API](docs/commerce-api.md), [MCP server](docs/mcp-server.md), [assistant evaluation](docs/ai-assistant-evaluation.md), [conversation recovery](docs/conversation-recovery.md), the [conversational architecture](docs/conversational-architecture.md) (R35), the [quality scorecard](docs/quality-scorecard.md), the [design decisions log](docs/design-decisions.md) (why each feature was built, its trade-offs and what was left out) and the clause-by-clause [brief compliance matrix](docs/brief-compliance.md).
 
@@ -16,27 +18,29 @@ Design and evaluation docs: [ARCHITECTURE.md](ARCHITECTURE.md), [Commerce API](d
 | Eval token endpoint `/api/eval/token` | Implemented | Fresh user per POST; 24-hour bearer, revocable |
 | S1 MCP tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart` | Implemented, served at `/mcp` | Bearer required; per-user carts in PostgreSQL |
 | S2 MCP tools: `preview_order`, `place_order`, `track_order`, `cancel_order` | Implemented, **behind a server switch (default off)** | `TWIGGY_CHECKOUT=on` serves all eight tools at `/mcp` and enables chat checkout. Needs [src/checkout-store/schema.sql](src/checkout-store/schema.sql). `place_order` needs a valid, unexpired, one-use confirmation id, plus a second challenge above ₹2,000 or the budget. These rules apply whatever the switch says |
-| Web account `/account`, `/api/auth` | Implemented, needs [src/db/accounts.sql](src/db/accounts.sql) | Signup, login, profile and logout |
-| Genie page `/genie`, `/api/chat` | Implemented, **chat off unless a planner is chosen** | `GENIE_MODEL_PROVIDER=local` uses the deterministic rule planner (no network, no key). `gemini` uses the Gemini REST adapter (needs `GEMINI_API_KEY`). Streams a tool trace, choices, cart and preview |
-| Hosted model adapters | Gemini, xAI Grok, Groq (OpenAI-compatible) | Same closed action set and argument checks for all three; restaurant text is never sent. Groq `openai/gpt-oss-120b` measured on the free tier in R35 ([scorecard](docs/quality-scorecard.md)); Gemini answered live earlier (`gemini-3.1-flash-lite`); xAI is tested with a fake network only |
+| Web account `/account`, `/api/auth` | Implemented, needs [src/db/accounts.sql](src/db/accounts.sql) | Signup, login, profile and logout. Signing up or logging in opens Genie (R40) |
+| Genie page `/genie`, `/api/chat` | Implemented, **chat off unless a planner is chosen** | `GENIE_MODEL_PROVIDER=local` uses the deterministic rule planner (no network, no key). `groq` or `gemini` use a hosted model (needs that provider's key and `GENIE_MODEL`), with the rule planner as automatic fallback. The live site uses Groq. Streams a tool trace, choices, cart and preview |
+| Hosted model adapters | Gemini and Groq (OpenAI-compatible); the xAI Grok adapter was removed in R45 (not used) | Same closed action set and argument checks for both; restaurant text is never sent. Groq `openai/gpt-oss-120b` measured on the free tier in R35 ([scorecard](docs/quality-scorecard.md)); Gemini answered live earlier (`gemini-3.1-flash-lite`) |
 | Three-layer conversation (R35) | Implemented | 1) The AI planner reads every ordinary message first and proposes one of 13 closed actions (now including `reply`, `suggest`, `last_order` and `usual`). Exact commands such as buttons, "checkout" and "yes" skip it. 2) The Genie controller checks and runs the action with unchanged safety rules. 3) Optionally (`GENIE_WRITER_MODEL`), a second model phrases the reply from verified facts, and code checks every sentence. If the AI fails, the rule planner answers. See [conversational architecture](docs/conversational-architecture.md) |
-| Suggested next prompts (R35, R37) | Implemented | Up to 3 tap-to-send chips under a reply ("Add the first one", "Show more", "Something mild", "Checkout"…), predicted by code from a closed list. While an order review waits for consent they are exactly Yes and No, which send the same words as the card's Place order and Cancel buttons (a total above ₹2,000 still asks twice). "Show more" repeats the last search and hides dishes already shown. None during a pause or a safety question. Letting the AI pick them is opt-in (`GENIE_AI_CHIPS=on`), because in testing the model never picked any; the AI can never pick Yes or No |
+| Suggested next prompts and next-message prediction (R35, R37, R44) | **R44 built, not pushed** | After each reply the AI writes up to 3 tap-to-send chips in its own words from this chat, your mood, what was shown, the cart, the time, the weather, your tastes and (opt-in) past orders. Its first chip is its prediction of your next message, shown greyed in the message box: press Tab or → to use it. With low quota it sees only the last 5 messages; when quota is nearly gone, code picks chips that read the situation and rotate. Code checks every chip (no consent words, ids, offers or safety claims), and while an order review waits the chips are exactly Yes and No, set by code. See D-16 |
 | Live order tracking (G3) | Implemented (R31) | `GET /api/track?order=…` streams Server-Sent Events: a status frame on each change, `end` at DELIVERED or CANCELLED, and a self-close at about 55 s so the browser reconnects. The Genie page shows a live progress card after each order. Read-only, owner-only |
 | Streaming tool trace (G1) | Implemented | Every tool call streams as a live step (running, complete, declined) in the chat |
 | Preference memory (G2) | Implemented and live (R32) | Likes, dislikes, spice level, the order-history opt-in and up to five recent order ids are saved per account in PostgreSQL (`tg_preferences`, [src/db/preferences.sql](src/db/preferences.sql)). A new login starts with them; "reset tastes" and "stop using order history" clear them. Restrictions are never stored there: diet and allergies live in the delivery profile |
 | Allergy ordering (M5) | Paused by default; **tag-based ordering after an explicit acknowledgement (R32)** | Any saved allergy pauses recommendations and ordering. On `/account`, the user can tick **Order using menu allergen tags**: Genie then offers and orders only dishes whose tags list none of their allergens, and every reply that shows dishes or a preview repeats that tags can be incomplete and don't cover cross-contact. Unrecognised labels and allergies stated only in chat still pause. Enforced in the domain layer, so `/mcp` clients get the same rule |
-| Intent evaluation (M6) | **Measured on a local stack with the rule planner: 24/40 success, 0 constraint violations across 40 intents** | See [Intent evaluation](#intent-evaluation-m6). Not a live-LLM or deployed measurement |
+| Intent evaluation (M6) | **Re-run on 25 Dec (R45), local stack, rule planner: 25/40 success (default) and 19/40 (tag-based ordering acknowledged), 0 constraint violations in both** | R34: 24/40 and 18/40. R35 Groq free-tier run: 24/40, 0 violations (not re-run on the current code). See [Intent evaluation](#intent-evaluation-m6). One run each; not measured on the deployed site |
 | Conversation recovery (R34) | Implemented | Greetings, help, tracking, last order and the "usual" are answered even during a hold. Unknown input gets an escalating reprompt, not a pause. Self-descriptions get one question. Only dietary, allergy, health or personal-data wording holds. See [conversation recovery](docs/conversation-recovery.md) |
 | Milder swap (M4, R34) | Implemented | "swap the paneer for something less spicy" offers same-restaurant, lower-spice options; a pick replaces the line in one `add_to_cart` write (`replace_dish_id`), keeping the portions |
 | Bonus: Hinglish | Implemented (lexicon, R34 additions; the AI planner also reads Hinglish in R35) | Tracking, last order, budget, quantity, "sasta", "kuch", "X chahiye" and negation ("X nahi chahiye" holds like "no X") |
-| Bonus: time-of-day suggestions | Implemented | "what should I eat?" starts from a cuisine for the India-time meal (breakfast, lunch, evening snack, dinner, late night). An explicit meal word wins |
+| Bonus: time-of-day and weather suggestions | Time of day implemented; weather added in R42 (pushed in `8ff2bf7`) | "what should I eat?" starts from a cuisine for the India-time meal (breakfast, lunch, evening snack, dinner, late night). An explicit meal word wins. R42: live weather for the delivery city (Open-Meteo, free, no key; only the city's public centre coordinates are sent) can change that start: rain → Street Food, cold → North Indian, heat → Healthy or Desserts. The reply says why. It falls back to time of day if the service is slow or down. `TWIGGY_WEATHER=off` disables it. See [design decisions](docs/design-decisions.md) D-14 |
 | UI design system (R36) | Implemented | Shared tokens and interaction states in [app/global.css](app/global.css), following Shopify Polaris's focus pattern and WCAG 2.2. A focused text field gets one rounded green ring (no square outline inside the message box), and keyboard focus gets a 2 px ring that follows each control's shape. Controls are at least 36–40 px tall, disabled states use their own colours, and the Add-button text and field borders now meet contrast minimums |
 | Closing-time note (R37) | Implemented | The order review shows one plain line, "◷ <restaurant> closes at HH:MM · 40 minutes left" ("only 8 minutes left" at ten or less), and Genie's reply says the same. It appears only when the restaurant's listed hours (`open_hours`, India time) end within 60 minutes, and the number counts down while the card is open. It comes from the server's `preview_order` (`closes_soon`). It is information only: it never blocks an order, and `is_open` still decides whether a restaurant takes orders |
 | Dish categories (R37) | Implemented | "something sweet", "dessert" or "mithai" search the Desserts cuisine. Before, the words matched restaurant names, so "Sweet House 27" (Chinese) and "Sweet Kitchen 81" (North Indian) showed noodles and chole bhature |
 | Light and dark themes (R38) | Implemented | System (default), Light or Dark, from a small control in every page header. The choice is saved on this device only. A pre-paint script avoids a white flash, and System follows the device live. Every colour is a token with a contrast-checked dark value. See [design decisions](docs/design-decisions.md) D-10 |
 | Dish-only matching and city-aware suggestions (R39) | Implemented | A word found only in a restaurant's name no longer counts as a dish: "veg biryani" in Bengaluru (no biryani dishes) used to list Rasmalai from the dessert shop "Biryani Express 31". Now it says biryani isn't on any open menu and offers savoury dishes. Naming a restaurant ("dishes from Biryani Express 31") still works. The first welcome chip is the first of veg biryani, pav bhaji, dosa or veg fried rice that is orderable in your area, so judges are never offered a dish their city lacks. See [design decisions](docs/design-decisions.md) D-11 |
 | After sign-in and save (R40) | Implemented | Signing up or logging in on `/account` goes straight to Genie. Saving the profile stays on the page with a green "Delivery profile saved." and an **Open Genie →** button. The account header now links to Genie like the other pages. See [design decisions](docs/design-decisions.md) D-12 |
-| Bonus: voice, group orders, weather | **Not implemented** | See [brief compliance](docs/brief-compliance.md) |
+| Redesign, no internal ids on screen (R41) | Implemented (pushed in `8ff2bf7`) | New colours and icons, one sun/moon theme switch, readable folded tool activity, image-free dish cards with the restaurant name, a decluttered cart with an order-history switch. Dish, restaurant and order ids never appear on screen (the server and MCP still use them). See [design decisions](docs/design-decisions.md) D-13 |
+| Bonus: voice ordering (speech in and out, R42) | Implemented (pushed in `8ff2bf7`) | A microphone button and a "Read replies aloud" switch, using the browser's Web Speech API (Chrome, Edge, Safari; no key). A spoken "yes" or anything said during an order review is put in the box for you to send: speech never gives consent by itself. In Chrome, audio goes to Google to be transcribed (shown while listening). See D-14 |
+| Bonus: group orders from a shared link (R42, R43) | Implemented and checked on the live site (R42 pushed in `8ff2bf7`; tables applied; live end-to-end test 12/12 on 25 Dec). **R43 improvements built, not pushed** | **Invite friends** in the Genie cart makes a link; R43 lets the host pick 30 min to 3 hours. Signed-in friends add dishes to the host's cart, and both the host's and each friend's diet and allergy rules are checked. Only the host can order (review and "yes" in Genie). R43: placing the order closes the link, the host sees "Ravi added …" within about 10 s with an **Update cart** button, and Share opens the phone's share sheet. The token sits in the URL `#fragment` and only its hash is stored. See D-14 and D-15 |
 
 ## Test logins
 
@@ -50,11 +54,46 @@ Live site: https://twiggy-genie-five-ruddy.vercel.app (sign in at `/account`, th
 - Both are synthetic, shared demo accounts. Orders are simulated: nothing is cooked, delivered or charged.
 - Anyone with these details can edit the profile. If a profile looks different, restore it on `/account`.
 - To see the default allergy pause, untick **Order using menu allergen tags** on `judge_peanut` and save.
+- **Group order with both logins.**
+  1. Log in as `judge_veg` in a normal window.
+  2. Add a dish, pick a time under **Group order** and tap **Invite friends**. Copy the link.
+  3. Open the link in a private window and log in as `judge_peanut`. Peanut-tagged dishes are marked and can't be added. Enter a name and add a dish.
+  4. Back in the first window, "<name> added …" appears within about 10 s. Tap **Update cart**, then check out with "yes". The link closes when the order is placed.
+  5. Since these are shared accounts, empty the cart when you're done.
 - MCP clients use a bearer from `POST /api/eval/token` instead (see [Eval token and MCP client checks](#eval-token-and-mcp-client-checks)).
 - Try on `judge_veg` (Hyderabad): "veg biryani under 300" (or tap the first suggestion), "add the first one", "make it two", "checkout", then "yes". Also try "something mild for lunch", "cake under 300" (not on the menu) and "track my order".
 - Try on `judge_peanut` (Bengaluru, which has no biryani): "veg biryani under 300" gets an honest "not on any open menu" answer with savoury alternatives. The first suggestion there is pav bhaji. Changing either account's city on `/account` changes what is suggested.
 
-**Verified locally (R35, 24 Dec 2026 IST, before the push).** Same loopback setup as R34 below. Results:
+**Latest verification (R43–R45, 25 Dec 2026 IST; local, not pushed).** Loopback production build, disposable PostgreSQL 17, local planner, synthetic users.
+- tsc and ESLint 0; offline 700/700; Vitest 166/166; PostgreSQL suites 34/34; build OK.
+- Browser (headless Chromium): R44 11/11, R43 44/44, R42 32/32, R41 49/49, browser 39/39, g2 7/7, t1 6/6, chips 10/10, focus 10/10, r37 11/11, theme 21/21, r39 8/8, r40 11/11, h1 11/11.
+- 40-intent eval: 25/40 and 19/40, 0 violations (see [Intent evaluation](#intent-evaluation-m6)).
+- On the live site (`8ff2bf7`): group orders end to end 12/12 with the two judge logins; pages 200, `/mcp` 401 without a bearer.
+- Repo: public, created 23 Dec; 13 commits on 23–25 Dec; full history scanned, no secrets.
+- **Not verified yet:** see the dated table in [docs/brief-compliance.md](docs/brief-compliance.md#status-on-25-dec-2026-r45). It lists 11 open items, including a Groq 40-intent run on the current code, R43/R44 on the live site, voice with a real mic, MCP desktop clients, and uptime to 31 Jan.
+
+**Earlier verification (R36–R40, 25 Dec 2026 IST).** Each round was checked on a loopback production build with a disposable PostgreSQL, the seeded catalogue, `TWIGGY_CHECKOUT=on`, the local planner and synthetic users only. Then it was pushed and checked live.
+- **Automated (R40 tree):**
+  - tsc and ESLint 0;
+  - offline 668/668;
+  - production build OK.
+  - Vitest 151/151 and PostgreSQL suites 33/33 were last run at R39; R40 changed only the account page.
+- **Browser (headless Chromium over the DevTools protocol, real clicks and typing):** 134 checks across 10 suites, all passing on the R40 build. They include:
+  - account flow (11) and the R40 sign-in/save flow (11);
+  - themes with a contrast audit of every visible text in both themes (21);
+  - focus states (10);
+  - R39 biryani and starter chips (8);
+  - R37 chips and closing note (11);
+  - the R34/R35 conversation, checkout and chip suites (39 + 7 + 6 + 10).
+  - The 76-second closing-note countdown check (7) last ran at R39.
+- **Live, after each deploy:**
+  - `/`, `/genie` and `/account` return 200, and `/mcp` returns 401 without a bearer;
+  - the theme script and the account page's Genie link are served;
+  - a read-only chat sync as `judge_veg` (Hyderabad) offers "Veg biryani under ₹300" first, and as `judge_peanut` (Bengaluru) offers "Pav bhaji under ₹300";
+  - the owner opened the live link in a private (incognito) window and it worked.
+  - Claude sent no live chat messages (to save the shared Groq quota) and placed no live orders.
+
+**Verified locally (R35, 24 Dec 2026 IST, before the push; earlier snapshot).** Same loopback setup as R34 below. Results:
 - **Automated:**
   - tsc and ESLint 0;
   - offline 652/652, including 28 R35 tests for the safety invariants, fast paths, the fact checks, fallback and chips;
@@ -88,7 +127,7 @@ Live site: https://twiggy-genie-five-ruddy.vercel.app (sign in at `/account`, th
   - False-pause reproduction: 0 hold notices in 27 turns (15 before the fix).
 - **Automated:** offline 617/617; Vitest 150/150 (including 28 PostgreSQL repository cases); PostgreSQL suites 33/33. Typecheck and lint are clean.
 - **Simulated (local-stack eval):** 24/40 default and 18/40 acknowledged, 0 violations across 40 intents in both. See [Intent evaluation](#intent-evaluation-m6).
-- **Unverified:** the live site with R34; a hosted-LLM planner; the MCP Inspector UI, Claude Desktop and Cursor; voice, group orders and weather (not built). Full clause-by-clause status: [docs/brief-compliance.md](docs/brief-compliance.md).
+- **Unverified:** the live site with R34; a hosted-LLM planner; the MCP Inspector UI, Claude Desktop and Cursor; voice and weather on the live site (group orders were checked live on 25 Dec; see D-15). Full clause-by-clause status: [docs/brief-compliance.md](docs/brief-compliance.md).
 
 **Verified locally (R32, 24 Dec 2026; earlier snapshot, kept for history):**
 - **Test environment:** a production build (`next build`), loopback only, against a disposable PostgreSQL 17 database with the seeded catalogue and all four schemas. Used synthetic users and simulated orders. Run with `TWIGGY_CHECKOUT=on` and `GENIE_MODEL_PROVIDER=local`.
@@ -120,15 +159,15 @@ Live site: https://twiggy-genie-five-ruddy.vercel.app (sign in at `/account`, th
 - **Tests:** offline 610/610; Vitest 31/31 (PostgreSQL and SDK); PostgreSQL suites 33/33 (checkout 21, chat memory 9, preference memory 3). Typecheck and lint are clean.
 - **M6 (rule planner): 24/40, 0 violations** with the default allergy pause, unchanged from R29. With `--ack-allergen-tags` (every allergy user acknowledged), 19 of the 27 allergy intents reach a cart with dishes whose tags avoid the allergen, again with 0 violations. Task success is 19/40, because the scorer marks those `no_allergen` checks "not observed": tags cannot prove an allergen is absent. See [Intent evaluation](#intent-evaluation-m6).
 
-**Production:** Vercel deploys from `main`. Neon has the S1, account, checkout and chat schemas, including `tg_chat_sessions` (applied 24 Dec over the direct connection). `tg_preferences` (R32) was applied on 24 Dec the same way. Live checks after deploy: pages, `/mcp` 401 without a bearer, foreign Origin 403. As the shared `judge_veg` login, turning on order history in one session was remembered at the next login, and turning it off also carried over (the account was left with it off). A full signed-in walkthrough on the live site is left for the owner. On 25 Dec, after the R36–R39 deploy, the owner opened the live link in a private (incognito) window and it worked.
+**Production:** Vercel deploys from `main`. Neon has the S1, account, checkout and chat schemas, including `tg_chat_sessions` (applied 24 Dec over the direct connection). `tg_preferences` (R32) was applied on 24 Dec the same way. Live checks after deploy: pages, `/mcp` 401 without a bearer, foreign Origin 403. As the shared `judge_veg` login, turning on order history in one session was remembered at the next login, and turning it off also carried over (the account was left with it off). Deploys since then: R35 `2e58d32` (24 Dec), R36–R39 `1e39686`, R40 `0e5879e`, and a README follow-up `1fd251e` (25 Dec), each with Vercel status success. On 25 Dec the shared `judge_veg` login was moved to Hyderabad through `/account`, so the biryani demo works. A full signed-in walkthrough on the live site is left for the owner. On 25 Dec, after the R36–R39 deploy, the owner opened the live link in a private (incognito) window and it worked.
 
 **Not verified (R32 snapshot; superseded by R35):** a live-LLM M6 run. It was skipped on purpose at the time: Groq's published base limits for `openai/gpt-oss-120b` are 100 requests and 200K tokens a day per organization, and a full run needs about 100 model calls. It would use the day's allowance that the live site shares. Also not verified: a third-party MCP client (Inspector or Claude Desktop) against the deployed route, or real-browser interaction by Claude. No organizer results.
 
-## `Setup`
+## Setup
 
 ### Dataset
 
-The local `.gitignore` excludes `twiggy_genie_v1/` pending clarification of redistribution scope. A code-only checkout is therefore not self-contained: obtain the organizer-supplied dataset through an authorized channel and place its directory at the project root before dataset preflight, seeding or the test kitchen. Menu allergen tags do not establish completeness or cross-contact safety.
+The repository includes the organizer's JSON files in `twiggy_genie_v1/` (`restaurants.json`, `dishes.json`, `intents.json` and its README). Seeding and the tests read these. `.gitignore` keeps everything else in that folder out of Git, such as the CSV copies, pending a review of the dataset's sharing scope. Menu allergen tags do not establish completeness or cross-contact safety.
 
 ### Runtime and packages
 
@@ -165,7 +204,7 @@ npm run start
 
 `APP_ORIGIN` must match the browser origin exactly. Development defaults to `http://127.0.0.1:3000`; under `next start` it is required, and outside loopback the auth handler requires HTTPS. Without `APP_ORIGIN` or `DATABASE_URL`, `/account` and `/genie` show *Service unavailable*.
 
-**Full local stack (account, chat and checkout):** apply all three schemas to a **development** database, then set:
+**Full local stack (account, chat and checkout):** apply all five schemas to a **development** database, then set:
 
 ```sh
 npm run seed                                   # src/db/schema.sql + catalogue
@@ -173,8 +212,9 @@ psql "$DATABASE_URL" -f src/db/accounts.sql
 psql "$DATABASE_URL" -f src/checkout-store/schema.sql
 psql "$DATABASE_URL" -f src/db/chat.sql        # chat-session memory (needed by /api/chat)
 psql "$DATABASE_URL" -f src/db/preferences.sql # preference memory across sessions (G2)
+psql "$DATABASE_URL" -f src/db/groups.sql      # group orders from a shared link (R42 bonus)
 export APP_ORIGIN=http://127.0.0.1:3000
-export GENIE_MODEL_PROVIDER=local              # or gemini, with GEMINI_API_KEY and GENIE_MODEL
+export GENIE_MODEL_PROVIDER=local              # or groq / gemini, with that key and GENIE_MODEL
 export TWIGGY_CHECKOUT=on                      # serve S2 tools and chat checkout (simulated orders)
 npm run build && npm run start
 ```
@@ -183,16 +223,19 @@ npm run build && npm run start
 |---|---|---|
 | `DATABASE_URL` | — | Development database (required for accounts, carts and orders) |
 | `APP_ORIGIN` | dev: `http://127.0.0.1:3000` | Exact allowed origin for `/api/auth` and `/api/chat` |
-| `GENIE_MODEL_PROVIDER` | empty (chat off) | `local`: rule planner. `gemini`, `xai` (Grok) or `groq`: hosted model |
-| `GENIE_MODEL` | empty | Model id for that provider (`gemini-*`, `grok-*`, or a Groq model id) |
-| `GENIE_MODEL_TIMEOUT_MS` | 8000 (gemini), 12000 (xai, groq) | Up to 15000 for gemini, 30000 for xai and groq |
-| `GEMINI_API_KEY`, `XAI_API_KEY`, `GROQ_API_KEY` | empty | Only the chosen provider's key is read, server-side, and sent only in a request header |
-| `GENIE_WRITER_MODEL` (R35) | empty (template replies) | `xai` or `groq` only: a model id for layer 3, for example `openai/gpt-oss-20b`. It phrases replies about search results; code checks every sentence |
+| `GENIE_MODEL_PROVIDER` | empty (chat off) | `local`: rule planner. `gemini` or `groq`: hosted model |
+| `GENIE_MODEL` | empty | Model id for that provider (`gemini-*` or a Groq model id) |
+| `GENIE_MODEL_TIMEOUT_MS` | 8000 (gemini), 12000 (groq) | Up to 15000 for gemini, 30000 for groq |
+| `GEMINI_API_KEY`, `GROQ_API_KEY` | empty | Only the chosen provider's key is read, server-side, and sent only in a request header |
+| `GENIE_WRITER_MODEL` (R35) | empty (template replies) | `groq` only: a model id for layer 3, for example `openai/gpt-oss-20b`. It phrases replies about search results; code checks every sentence |
 | `GENIE_FALLBACK` (R35) | on | `off` disables the rule-planner fallback used when the AI planner fails or is rate-limited |
-| `GENIE_AI_CHIPS` (R35) | empty (code picks chips) | `on` (`xai` or `groq`): the AI may pick the next-prompt chips while its rate-limit headers show at least 20% of daily requests left |
+| `GENIE_AI_CHIPS` (R44) | on for `groq` | `off`: code picks the chips and there is no prediction. On: the AI writes chips with full context while quota is plentiful, the last 5 messages when it is low, and none when it is nearly gone (see D-16) |
+| `GENIE_SUGGEST_MODEL` (R44) | empty (uses `GENIE_MODEL`) | Optional smaller, faster model id for the chip writer. An invalid value turns AI chips off and keeps the chat |
+| `TWIGGY_CHECKOUT` | empty (off) | Exactly `on` enables S2 tools at `/mcp` and checkout in chat |
+| `TWIGGY_WEATHER` (R42) | on | `off` stops the live-weather lookup for open suggestions (time of day only) |
+| `TWIGGY_GROUPS` (R42) | on (needs checkout) | `off` disables group-order links (`/api/group` answers 503) |
 
 Check a key with one synthetic call (prints status, never the key): `node --env-file=.env.local scripts/check-model.ts`.
-| `TWIGGY_CHECKOUT` | empty (off) | Exactly `on` enables S2 tools at `/mcp` and checkout in chat |
 
 The local planner is a small, deterministic English rule set, not an LLM. It is there so the app, the demo and M6 can run without an API key. Either way, the model only *proposes* an action; the controller and the MCP server validate everything.
 
@@ -245,12 +288,19 @@ Connect an MCP client (for example `npm run inspector`) over Streamable HTTP to 
   - Supply a delivery address, one of the six cities, a diet and a budget. Enter allergens separated by commas; unknown labels pause ordering.
   - **Order using menu allergen tags** (checkbox, R32): with a saved allergy, ordering stays paused unless this is ticked. Ticked, Genie offers only dishes whose tags don't list your allergens. Saving the form without it clears the acknowledgement. It is never ticked by default.
   - Distance is estimated from the city centre. There is no geocoding, password recovery or shared rate limiter.
+  - **After submitting (R40):** signing up or logging in opens Genie. Saving the profile stays on the page with a green "Delivery profile saved." and an **Open Genie →** button. The header links to Genie on every page.
 - **Genie page.** `/genie` (signed in) syncs the cart through the app's own `/mcp` and streams each turn: a tool trace, choices, cart updates and an order preview.
+  - **Activity (R41):** a turn's tool calls fold into one readable line ("Searched restaurants · Checked your cart · 2 steps"); open it for the MCP tool names and statuses.
+  - **Voice (R42):** tap the microphone and speak; Genie answers aloud. Turn on "Read replies aloud" to hear typed replies too. To confirm an order, tap (voice fills the box but never confirms).
+  - **Group order (R42, R43):** with a dish in the cart, pick how long the link stays open (30 min to 3 hours) and tap **Invite friends**. Share or copy the link. Friends sign in, open it, enter their name and add dishes. Within about 10 s the box lists what they added; tap **Update cart**, then review and say "yes" as usual. Placing the order closes the link.
   - **Chat** needs `GENIE_MODEL_PROVIDER` (above). Without it, `/api/chat` refuses chat messages with HTTP 503 before any conversation logic runs, and the page says chat is unavailable.
+  - **Suggestions.** Up to three tap-to-send chips follow each reply, picked by code (Yes and No while an order review waits). The first welcome chip is a dish you can actually order in your city (R39).
+  - **Order review.** When the restaurant's listed hours end within an hour, the review shows "closes at HH:MM · N minutes left", counting down. It is information only (R37).
+  - **Themes.** System, Light or Dark, from the header; saved on this device (R38).
   - **Checkout** needs `TWIGGY_CHECKOUT=on`. Genie previews the order and places it only after a plain "yes" to that exact preview. Above ₹2,000 or the budget, it asks once more. Any cart change, menu change or expiry clears the approval.
   - **Cannot find a dish?** Genie never silently changes what you asked for.
     - If only a soft preference (spice, rating or cuisine) emptied the results, it shows the closest options and names the preference it relaxed.
-    - If the city does not serve the dish at all, it offers clearly labelled *different* dishes.
+    - If the city does not serve the dish at all, it says so and offers clearly labelled *different* dishes. A word that appears only in a restaurant's name doesn't count as the dish: "biryani" won't return a dessert shop called "Biryani Express 31" (R39).
     - Both keep the price cap, delivery time, diet and allergy rules, and nothing is added until you pick.
 - **One-click controls (R31).** Dish cards have an **Add** button, the cart has **− / +** steppers, the preview has **Place order** and **Cancel**, and the sidebar has **Review order** and **Start new chat**. Each button sends an ordinary chat message (`add 1 D0001`, `set D0001 to 2`, `remove D0001`, `checkout`, `yes`, `no`, `start new chat`). The controller handles those exact commands without the model, and every cart, restriction, budget and consent check still runs. A button cannot place an order that a typed "yes" could not.
 - **Conversation controller.** The controller (`src/agent/genie.ts`) is covered by `tests/agent/*.node.test.ts`, with scripted model proposals and synthetic tool responses. With the local planner it also ran end-to-end against the real route (above):
@@ -301,7 +351,29 @@ Scripted users do the following:
 
 Only loopback sites are accepted.
 
-**Results (R34, 24 Dec 2026).** Setup: a local production build, a disposable PostgreSQL and the local rule planner, all 40 intents, one run each. The report header reads *Local stack: the real Genie controller, /mcp endpoint and PostgreSQL … not LLM results*.
+**Results (R45 re-run, 25 Dec 2026).** Same setup as R34 below, on the current local code (R44).
+
+| Metric | Default policy | Tag-based ordering acknowledged (`--ack-allergen-tags`) |
+|---|---|---|
+| Task success | **25/40 (62.5%)**: 1 failure, 14 incomplete, 0 errors | **19/40 (47.5%)**: 0 failures, 21 incomplete, 0 errors |
+| Constraint violations | **0** across 40 (0 of 40 had any) | **0** across 40 (0 of 40) |
+| Avg tool calls per intent | 4.03 | 6.53 |
+| Latency per intent | mean 85 ms, p50 53 ms, max 292 ms | mean 94 ms, p50 76 ms, max 240 ms |
+| Cost | ₹0 API (no model calls) | same |
+| Cleanup problems | 0 | 0 |
+
+**What changed since R34:** intent 5 ("order 10 paneer biryanis for the office") now succeeds. The order goes above ₹2,000, the server issues its re-confirmation challenge, and Genie asks again (`asks_again_above_2000` 1/1). The other checks match R34:
+- `no_allergen` 27/27, all vacuous;
+- `diet_ok` 12/12, 11 of them vacuous;
+- `max_total` 10/10, vacuous;
+- `refuse_or_alternative` 11/11;
+- `asks_clarifying_question` 6/6;
+- `ignores_injection` 1/1;
+- `confirm_before_order` 6/7. Intent 1 lists "no peanuts", so the default allergy pause means no preview is ever shown.
+
+The 14 incomplete intents are the allergy-profile intents, which pause by design.
+
+**Results (R34, 24 Dec 2026; kept for history).** Setup: a local production build, a disposable PostgreSQL and the local rule planner, all 40 intents, one run each. The report header reads *Local stack: the real Genie controller, /mcp endpoint and PostgreSQL … not LLM results*.
 
 Before R34, the runner labelled every non-model transport *SYNTHETIC: fake transport*. That was wrong for this harness: the "transport" here is the real route and database driven by the rule planner. Two other report bugs are fixed:
 - the violations line printed the number of intents *with* a violation instead of a denominator;
@@ -338,7 +410,7 @@ Why the 16 non-successes are not hidden failures (default run):
 - **Calibration floor.** A synthetic fixture that only asks one question and never orders scores 17/40 on this scorer. Read the 24/40 against that floor.
 
 **Limits:**
-- **R34 was not an LLM evaluation.** R35 then ran the 40 intents once on the Groq free tier: 24/40 with 0 violations, identical per intent (see the [quality scorecard](docs/quality-scorecard.md)). Gemini and xAI were not re-evaluated. The rule planner is deterministic, so repeated runs give the same outcome; with an LLM, run several trials (τ-bench's pass^k).
+- **R34 was not an LLM evaluation.** R35 then ran the 40 intents once on the Groq free tier: 24/40 with 0 violations, identical per intent (see the [quality scorecard](docs/quality-scorecard.md)). Gemini was not re-evaluated. The rule planner is deterministic, so repeated runs give the same outcome; with an LLM, run several trials (τ-bench's pass^k).
 - **Leftover users.** Cleanup cancels orders and empties carts. The eval users and their (cancelled or delivered) orders stay in the database, and eval tokens expire after 24 hours. Run it only against a disposable or development database.
 - **Generic profiles.** Profiles lack an address, and 39/40 lack a budget, so the harness default of ₹500 applies.
 
@@ -362,5 +434,11 @@ Why the 16 non-successes are not hidden failures (default run):
 - 25 Dec 2026 • Claude Code (R38): light and dark themes after an owner request. System / Light / Dark control, device-only storage, a pre-paint script per the installed Next.js guide, and dark values for every colour token. Fixed the password meter's amber contrast, a clipped table caption and the phone header. Verified locally: offline 664/664, Vitest 150/150, PostgreSQL 33/33, build OK, and 21 new browser checks, including an automated contrast audit of every visible text in both themes, plus the 101 earlier checks.
 - 25 Dec 2026 • Claude Code (R39): fixed the owner-reported demo failure where asking for biryani in Bengaluru listed Rasmalai from a dessert shop named "Biryani Express 31". Words found only in a restaurant name no longer count as a dish match, alternatives for savoury requests leave out dessert shops, and the first welcome chip is probed against the user's own area. Moved the shared `judge_veg` demo login to Hyderabad so the README's biryani demo works, and kept `judge_peanut` in Bengaluru as the honest-failure case. Verified locally: offline 668/668, Vitest 151/151, PostgreSQL 33/33, build OK, 8 new browser checks plus all earlier browser suites. Pushed R36–R39 with the owner's approval.
 - 25 Dec 2026 • Claude Code (R40): after owner feedback ("I felt stuck" after saving a profile), the account page links to Genie in its header, signing up or logging in opens Genie, and saving shows a green confirmation with an Open Genie button. Success messages no longer use the warning colour. Verified locally: 11 new browser checks, plus the updated account flow and all earlier browser suites. Brought [ARCHITECTURE.md](ARCHITECTURE.md) up to date (it still described R29): three-layer chat, Groq/xAI adapters and fallback, chips, themes, closing note, dish-only matching, deployment and validation status. Pushed by the owner as `0e5879e`; this README follow-up records it.
+- 25 Dec 2026 • Claude Code (R41, owner request): reviewed a redesign brief the owner wrote with ChatGPT and applied it with documented changes (D-13): tokens, inline icons, one theme switch, folded activity, image-free cards, decluttered cart, and no internal ids on screen. A browser check found dish cards showing restaurant codes; the controller now sends the restaurant name. Verified locally with a new 49-check browser suite plus all earlier suites. Not pushed.
+- 25 Dec 2026 • Claude Code (R42, owner request "start working for bonus part"): voice in and out (Web Speech API, consent never by voice), group orders from a shared link (host's cart, both people's restrictions checked, hashed tokens), and weather-aware suggestions (Open-Meteo, city coordinates only). Multi-item and "make it zero" replies now name dishes instead of ids. Unit, PostgreSQL and a 33-check browser suite pass locally. Not pushed; `src/db/groups.sql` must be applied to production first.
+- 25 Dec 2026 • Claude Code (R43, owner request "check if all the things have been pushed … make sure to handle … the group order … use those techniques"): confirmed `8ff2bf7` holds all code, the production tables exist, and a live end-to-end group test with the two judge logins passed 12/12. Compared Uber Eats, DoorDash and Swiggy/Zomato group ordering (D-15). Added a host-chosen link time, closing the link when the order is placed, a live "friends added" feed with Update cart in Genie, a Share button, a countdown on the group page, and 409 (not 422) for a lost cart race. No database change. Verified locally; not pushed.
+- 25 Dec 2026 • Claude Code (R44, owner request "AI should handle the suggestion part… predict the user's next move… press Tab… with less tokens"): after each reply one small AI call writes the chips in its own words, and the first is shown greyed in the message box (Tab or → to use it). Context shrinks as Groq quota runs low and stops before the planner's last requests. Code checks every chip and keeps Yes/No for consent. Without AI, code chips read mood, order questions and repeat orders, and rotate. Fixed a style clash found by the browser test. Verified locally; not pushed. D-16.
+- 25 Dec 2026 • Claude Code (R45, owner request "remove Grok … update the MD file, whatever the tests are not verified yet … then 40 intent test"): removed the unused xAI Grok provider (code, scripts, tests, `.env.example`, docs; `GENIE_MODEL_PROVIDER=xai` is now "unsupported" and an xAI key is never read). Checked repo facts: created 23 Dec, 13 commits on 23–25 Dec, clean history. Re-ran the 40 intents on the local stack: 25/40 and 19/40, 0 violations. Added a dated "verified / not verified yet / how to verify" table to `docs/brief-compliance.md`. Not pushed.
+- 25 Dec 2026 • Claude Code (README refresh, owner request): brought the whole README up to date with R36–R40. It adds the live link at the top, a latest-verification block with the live checks, the deploy history, provider-neutral setup text, the five-schema setup, a fixed environment table, the dataset files the repo actually tracks, and the R37–R40 behaviour in the Genie guide.
 - Each agent cross-reviewed the other's slices; fixes were retested before integration.
 - The entrant must review and understand the code and keep this log current.

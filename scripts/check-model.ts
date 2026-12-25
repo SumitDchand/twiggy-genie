@@ -4,7 +4,7 @@
 import {modelFromEnv} from '../src/server/model.server.ts'
 
 const provider = process.env.GENIE_MODEL_PROVIDER?.trim() || '(empty: chat off)'
-const keyName = {gemini:'GEMINI_API_KEY', xai:'XAI_API_KEY', groq:'GROQ_API_KEY'}[provider]
+const keyName = {gemini:'GEMINI_API_KEY', groq:'GROQ_API_KEY'}[provider]
 console.log('provider:', provider, '| model:', process.env.GENIE_MODEL?.trim() || '(empty)',
   keyName ? '| ' + keyName + ': ' + (process.env[keyName] ? 'set' : 'MISSING') : '')
 const r = modelFromEnv(process.env, globalThis.fetch)
