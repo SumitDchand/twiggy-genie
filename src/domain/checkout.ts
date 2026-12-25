@@ -268,7 +268,10 @@ export function createCheckoutService(repo: CheckoutRepo, clock: Clock, newId: (
           }
           const why = reasons.map((r) => (r === "ABOVE_2000" ? "₹2,000" : `your ₹${profile.budget} budget`)).join(" and ");
           return fail("RECONFIRMATION_REQUIRED",
-            `Total ₹${view.total} exceeds ${why}. Ask the user to confirm again, then call place_order with confirmation_id and challenge_id.`,
+            // R47: the harness saw an agent send challenge_id straight back in the same turn; the message now says to stop.
+            `Not placed: the total ₹${view.total} exceeds ${why}, so the user must confirm again. Stop here: tell the user the total and why, ` +
+            "end your turn and wait for their reply. Only if they confirm again in a later message, call place_order with the same " +
+            "confirmation_id and this challenge_id. Never send challenge_id in the same turn as this error.",
             { challenge: { challenge_id: ch.id, reasons: [...ch.reasons], expires_at: iso(ch.expiresAt), total: view.total, budget: profile.budget } });
         }
         if (reasons.length > 0) {

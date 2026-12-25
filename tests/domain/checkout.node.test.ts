@@ -406,4 +406,9 @@ test("R47 next_step: every preview tells the agent to show the total, end its tu
   const q = await co.previewOrder(NONVEG, {});
   assert.ok(q.ok);
   assert.match(q.value.next_step, /total ₹2343 .*place_order will then ask for a second confirmation, which also needs the user's own yes/);
+  // The challenge tells the agent to stop too (an agent had sent challenge_id straight back in the same turn).
+  const r = await co.placeOrder(NONVEG, { confirmation_id: q.value.confirmation_id });
+  assert.ok(!r.ok);
+  assert.equal(r.error.code, "RECONFIRMATION_REQUIRED");
+  assert.match(r.error.message, /^Not placed: the total ₹2343 exceeds ₹2,000, so the user must confirm again\. Stop here: .*end your turn and wait for their reply\. .*Never send challenge_id in the same turn as this error\.$/);
 });

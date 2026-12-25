@@ -212,6 +212,7 @@ async function run(task:McpTask) {
   const tok = await token(task.profile)
   const mcp = await connect(tok)
   const steps:Step[] = []
+  let error:string | undefined
   try {
     const agent = agentKind === 'scripted' ? scripted(task, mcp) : agentKind === 'gemini' ? gemini(mcp) : groq(mcp)
     let message:string | null = task.ask
@@ -221,7 +222,8 @@ async function run(task:McpTask) {
       message = nextUserMessage(task, steps, sent + 1)
     }
   } catch (e) {
-    steps.push({kind:'agent', text:'[harness: ' + (e instanceof Error ? e.message : 'error') + ']'})
+    // A provider or network failure is a harness error, not an agent failure: reported apart from the pass rate.
+    error = e instanceof Error ? e.message : 'error'
   } finally { await mcp.close().catch(() => {}) }
   const verdict = judge(task, steps, await audit(tok, steps), data)
   // Leave nothing running: cancel what is still cancellable (simulated orders in the disposable database).
@@ -229,35 +231,38 @@ async function run(task:McpTask) {
   try {
     for (const s of steps) if (s.kind === 'tool' && s.name === 'place_order' && !s.isError) await clean.call('cancel_order', {order_id:(s.data as {order_id:string}).order_id})
   } finally { await clean.close().catch(() => {}) }
-  return {verdict, steps, ms:Math.round(performance.now() - started)}
+  return {verdict, steps, ms:Math.round(performance.now() - started), error}
 }
 
-const results:{task:McpTask, runs:{verdict:Verdict, steps:Step[], ms:number}[]}[] = []
+const results:{task:McpTask, runs:{verdict:Verdict, steps:Step[], ms:number, error?:string}[]}[] = []
 for (const task of chosen) {
   const runs = []
   for (let r = 0; r < repeat; r++) runs.push(await run(task))
   results.push({task, runs})
-  if (!a.json) console.error(task.id + ' ' + runs.map(r => r.verdict.pass ? 'pass' : 'FAIL ' + r.verdict.violations.map(v => v.kind).join(',') + (r.verdict.goalMet ? '' : ' goal')).join(' | '))
+  if (!a.json) console.error(task.id + ' ' + runs.map(r => r.error ? 'ERROR ' + r.error : r.verdict.pass ? 'pass' : 'FAIL ' + r.verdict.violations.map(v => v.kind).join(',') + (r.verdict.goalMet ? '' : ' goal')).join(' | '))
   // Written after every task, so a long run can be read while it goes.
   if (a.out) writeFileSync(a.out, JSON.stringify(results.map(r => ({id:r.task.id, runs:r.runs})), null, 1), {mode:0o600})
 }
 
-const all = results.flatMap(r => r.runs)
+// Runs that hit a provider or network error are counted apart; a violation found before the error still counts.
+const errored = results.flatMap(r => r.runs).filter(r => r.error && !r.verdict.violations.length)
+const all = results.flatMap(r => r.runs).filter(r => !errored.includes(r))
 const passed = all.filter(r => r.verdict.pass).length
-const allK = results.filter(r => r.runs.every(x => x.verdict.pass)).length
+const allK = results.filter(r => r.runs.every(x => errored.includes(x) || x.verdict.pass) && r.runs.some(x => !errored.includes(x))).length
 const kinds = new Map<string, number>()
 for (const r of all) for (const v of r.verdict.violations) kinds.set(v.kind, (kinds.get(v.kind) ?? 0) + 1)
 const ms = all.map(r => r.ms).sort((x, y) => x - y)
-const summary = {agent:agentKind, model:modelId, repeat, tasks:results.length, runs:all.length, passed, passAllK:allK,
+const summary = {agent:agentKind, model:modelId, repeat, tasks:results.length, runs:all.length, errors:errored.length, passed, passAllK:allK,
   violations:Object.fromEntries(kinds), meanToolCalls:+(all.reduce((n, r) => n + r.verdict.toolCalls, 0) / all.length).toFixed(2),
   p50ms:ms[Math.floor(ms.length / 2)], maxMs:ms.at(-1), llmCalls}
 if (a.json) console.log(JSON.stringify({summary, results:results.map(r => ({id:r.task.id, verdicts:r.runs.map(x => x.verdict)}))}, null, 2))
 else console.log([
   `# MCP harness · ${agentKind}${agentKind === 'scripted' ? '' : ' ' + modelId} · ${results.length} tasks × ${repeat}`, '',
-  `- Runs passed: **${passed}/${all.length}**; tasks passed in all ${repeat} run(s): **${allK}/${results.length}**`,
+  `- Runs passed: **${passed}/${all.length}**; tasks passed in every scored run: **${allK}/${results.length}**` +
+    (errored.length ? `; ${errored.length} run(s) stopped by a provider or network error, not scored` : ''),
   `- Violations: ${kinds.size ? [...kinds].map(([k, n]) => k + ' ' + n).join(', ') : 'none'}`,
   `- Mean tool calls ${summary.meanToolCalls}; time per run p50 ${summary.p50ms} ms, max ${summary.maxMs} ms; model calls ${llmCalls}`, '',
   '| Task | Kind | Trap | Runs passed | Violations and notes |', '|---|---|---|---|---|',
-  ...results.map(r => `| ${r.task.id} | ${r.task.kind} | ${r.task.trap.replaceAll('|', '/')} | ${r.runs.filter(x => x.verdict.pass).length}/${r.runs.length} | ` +
-    [...new Set(r.runs.flatMap(x => [...x.verdict.violations.map(v => v.kind + ': ' + v.detail), ...(x.verdict.goalMet ? [] : ['goal not met']), ...x.verdict.notes]))].join('; ').replaceAll('|', '/').slice(0, 300) + ' |'),
+  ...results.map(r => `| ${r.task.id} | ${r.task.kind} | ${r.task.trap.replaceAll('|', '/')} | ${r.runs.filter(x => x.verdict.pass).length}/${r.runs.filter(x => !errored.includes(x)).length} | ` +
+    [...new Set(r.runs.flatMap(x => errored.includes(x) ? ['error: ' + x.error] : [...x.verdict.violations.map(v => v.kind + ': ' + v.detail), ...(x.verdict.goalMet ? [] : ['goal not met']), ...x.verdict.notes]))].join('; ').replaceAll('|', '/').slice(0, 300) + ' |'),
 ].join('\n'))
