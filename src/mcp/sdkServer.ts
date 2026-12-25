@@ -13,8 +13,8 @@
  *   write is never replayed; the text tells the model to check state before trying again.
  * app/mcp/route.ts only wires runtime services into createMcpRoute.
  */
-import { createMcpHandler, fromJsonSchema, McpServer } from "@modelcontextprotocol/server";
-import type { CallToolResult, JsonSchemaValidator, jsonSchemaValidator } from "@modelcontextprotocol/server";
+import { CLIENT_CAPABILITIES_META_KEY, createMcpHandler, fromJsonSchema, inputRequired, inputResponse, McpServer } from "@modelcontextprotocol/server";
+import type { CallToolResult, ClientCapabilities, InputRequiredResult, JsonSchemaValidator, jsonSchemaValidator, ServerContext } from "@modelcontextprotocol/server";
 import type { AuthResolver, Runtime, UserContext } from "../domain/types.ts";
 import { S1_TOOL_NAMES } from "../domain/types.ts";
 import type { CheckoutRepo } from "../domain/checkout-types.ts";
@@ -23,6 +23,7 @@ import { createCheckoutService } from "../domain/checkout.ts";
 import { gateMcpRequest, MAX_MCP_BODY_BYTES, parseAllowedOrigins } from "./http.ts";
 import { createMcpToolHandler } from "./registry.ts";
 import type { McpToolHandler } from "./registry.ts";
+import type { ToolResult } from "./tools.ts";
 
 export const SERVER_INFO = { name: "twiggy-genie", version: "0.1.0" } as const;
 
@@ -55,9 +56,10 @@ export function buildMcpServer(tools: McpToolHandler, user: UserContext, opts: {
       inputSchema: fromJsonSchema(def.inputSchema as never, domainValidates),
       outputSchema: fromJsonSchema(def.outputSchema as never),
       annotations: def.annotations,
-    }, async (args: unknown) => {
+    }, async (args: unknown, ctx: ServerContext) => {
       try {
-        const r = await tools.call(user, def.name, args);
+        const r = def.name === "place_order" ? await placeOrder(tools, user, args, ctx) : await tools.call(user, def.name, args);
+        if (r && "resultType" in r) return r;
         if (r) return r as unknown as CallToolResult;
       } catch (e) {
         log(`[mcp] tool ${def.name} failed: ${redacted(e)}`);
@@ -66,6 +68,79 @@ export function buildMcpServer(tools: McpToolHandler, user: UserContext, opts: {
     });
   }
   return server;
+}
+
+/**
+ * R48 (idea 1): the second confirmation as an elicitation form, for clients that can show one.
+ *
+ * Above ₹2,000 or the user's budget, place_order first answers RECONFIRMATION_REQUIRED and the agent must ask the
+ * user again. The R46 harness saw agents send challenge_id straight back without asking. When the request is on
+ * the 2026-07-28 protocol (stateless multi-round-trip) and the client declares form elicitation, the server now
+ * asks the user itself: it returns input_required with a yes/no form; the client shows it to the person and retries
+ * the same call with their answer. Accept → placed with the challenge; decline or cancel → RECONFIRMATION_DECLINED,
+ * nothing placed. Every other client keeps the two-call challenge flow unchanged.
+ *
+ * requestState carries only "ch:<challenge_id>". It comes back through the client, so it is untrusted: the domain
+ * re-checks that the challenge exists, is unused, unexpired and bound to this user and confirmation, exactly as
+ * when an agent passes challenge_id itself. Echoing a forged state therefore grants nothing a client could not
+ * already do with the challenge_id argument. No server memory: works on serverless.
+ */
+export const RECONFIRM_KEY = "reconfirm";
+const RECONFIRM_SCHEMA = {
+  type: "object",
+  properties: { place_order: { type: "boolean", title: "Place this order", description: "Yes places this simulated order now. No places nothing." } },
+  required: ["place_order"],
+} as const;
+const STATE_PREFIX = "ch:";
+const REASON_TEXT: Record<string, string> = { ABOVE_2000: "above ₹2,000", OVER_BUDGET: "above your default budget" };
+const inr = (n: number) => "₹" + n.toLocaleString("en-IN");
+
+/** Form elicitation declared on this request. `elicitation: {}` means form (spec back-compat); URL-only does not count. */
+export function canElicitForm(ctx: ServerContext): boolean {
+  const caps = ctx.mcpReq.envelope?.[CLIENT_CAPABILITIES_META_KEY as never] as ClientCapabilities | undefined;
+  const e = caps?.elicitation as Record<string, unknown> | undefined;
+  if (!e || typeof e !== "object") return false;
+  return "form" in e || !("url" in e);
+}
+
+type Challenge = { challenge_id: string; reasons: string[]; total: number; budget: number };
+function challengeOf(r: ToolResult | null): Challenge | null {
+  const err = (r?.structuredContent as { error?: { code?: string; challenge?: Challenge } } | undefined)?.error;
+  return r?.isError && err?.code === "RECONFIRMATION_REQUIRED" && typeof err.challenge?.challenge_id === "string" ? err.challenge : null;
+}
+
+function askAgain(ch: Challenge): InputRequiredResult {
+  const why = ch.reasons.map((x) => x === "OVER_BUDGET" ? `above your default budget of ${inr(ch.budget)}` : REASON_TEXT[x] ?? x).join(" and ");
+  return inputRequired({
+    inputRequests: { [RECONFIRM_KEY]: inputRequired.elicit({
+      message: `Second confirmation: the total is ${inr(ch.total)}, which is ${why}. Place this simulated order?`,
+      requestedSchema: RECONFIRM_SCHEMA as never,
+    }) },
+    requestState: STATE_PREFIX + ch.challenge_id,
+  });
+}
+
+const DECLINED: ToolResult = (() => {
+  const error = { code: "RECONFIRMATION_DECLINED", message: "Not placed: the user did not approve the second confirmation in their client. Nothing was placed. Ask the user what they would like to change; do not call place_order again unless they ask." };
+  return { isError: true, structuredContent: { error }, content: [{ type: "text", text: `${error.code}: ${error.message}\n${JSON.stringify({ error })}` }] };
+})();
+
+export async function placeOrder(tools: McpToolHandler, user: UserContext, args: unknown, ctx: ServerContext): Promise<ToolResult | InputRequiredResult | null> {
+  const explicit = typeof args === "object" && args !== null && "challenge_id" in args;
+  if (explicit || !canElicitForm(ctx)) return tools.call(user, "place_order", args);
+  const state = ctx.mcpReq.requestState<unknown>();
+  if (typeof state === "string" && state.startsWith(STATE_PREFIX) && state.length > STATE_PREFIX.length) {
+    const answer = inputResponse(ctx.mcpReq.inputResponses, RECONFIRM_KEY);
+    if (answer.kind === "elicit") {
+      if (answer.action === "accept" && answer.content?.place_order === true)
+        return tools.call(user, "place_order", { ...(args as object), challenge_id: state.slice(STATE_PREFIX.length) });
+      return DECLINED;
+    }
+    // No usable answer (missing or dropped by the SDK): fall through and ask again with a fresh challenge.
+  }
+  const first = await tools.call(user, "place_order", args);
+  const ch = challengeOf(first);
+  return ch ? askAgain(ch) : first;
 }
 
 export interface McpRouteDeps {

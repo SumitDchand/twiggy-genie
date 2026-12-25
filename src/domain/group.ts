@@ -12,12 +12,15 @@
  * Tokens are random 256-bit values; only their SHA-256 digest is stored.
  */
 import {createHash, randomBytes} from 'node:crypto'
+import {setTimeout as sleep} from 'node:timers/promises'
 import {dietAllows} from './eligibility.ts'
 import {ALLERGEN_WORD, nameSuggests} from './nameHints.ts'
 import type {CommerceService} from './commerce.ts'
 import type {CartView, Dish, DishView, UserContext} from './types.ts'
 
 export const GROUP_LIMITS = {HOURS: 3, FRIENDS: 8, PORTIONS: 10} as const
+/** R48: version-race retries for a friend's removal (each re-reads the cart). */
+const REMOVE_RETRIES = 4
 /** R43: the host picks how long friends can add (an "order by" time, as in Uber Eats and DoorDash). */
 export const GROUP_MINUTES = [30, 60, 120, 180] as const
 
@@ -150,12 +153,18 @@ export function createGroupService(repo: GroupRepo, commerce: CommerceService, n
     const items = await repo.items(g.digest)
     const own = items.find(i => i.userId === me.userId && i.dishId === dishId)
     if (!own) return fail('NOT_YOURS', 'You can remove only dishes you added.')
-    const cart = await commerce.viewCart(host(g), {})
-    if (!cart.ok) return fail('CART', 'The cart couldn’t be read. Try again.')
-    const line = cart.value.items.find(i => i.dish_id === dishId)
-    if (line) {
+    // R48 (idea 4): the decrement is a compare-and-set on the cart version, so two friends removing at the same
+    // moment used to send one of them a 409. Like add (commerce retries), the server now re-reads and retries a
+    // version race a few times; each try re-reads the latest quantity, so no removal is ever applied twice.
+    for (let attempt = 0; ; attempt++) {
+      const cart = await commerce.viewCart(host(g), {})
+      if (!cart.ok) return fail('CART', 'The cart couldn’t be read. Try again.')
+      const line = cart.value.items.find(i => i.dish_id === dishId)
+      if (!line) break
       const set = await commerce.addToCart(host(g), {dish_id: own.dishId, quantity: line.quantity - 1, mode: 'set', expected_version: cart.value.version})
-      if (!set.ok) return fail('CONFLICT', 'The cart changed at the same moment. Try again.')
+      if (set.ok) break
+      if (set.error.code !== 'CART_CONFLICT' || attempt >= REMOVE_RETRIES) return fail('CONFLICT', 'The cart changed at the same moment. Try again.')
+      await sleep(5 + Math.floor(Math.random() * 20 * (attempt + 1)))
     }
     await repo.change(g.digest, own, -1)
     return view(token, me)

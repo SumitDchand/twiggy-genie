@@ -211,3 +211,25 @@ test('a friend’s add that loses a cart race is retried; one that keeps losing 
   const cart = await w.commerce.viewCart(w.host)
   assert.equal(cart.ok && cart.value.items[0]!.quantity, 2)
 })
+
+test('R48: a friend’s removal that loses a cart race is retried and applied once; one that keeps losing changes nothing', async () => {
+  const w = world()
+  assert.ok((await w.commerce.addToCart(w.host, {dish_id:vegPlain.id, quantity:1, mode:'add'})).ok)
+  const made = await w.service.create(w.host)
+  const token = made.ok ? made.value.token : ''
+  for (let i = 0; i < 2; i++) assert.ok((await w.service.add(token, w.friend, vegPlain.id, 'Asha')).ok)
+  const qty = async () => { const c = await w.commerce.viewCart(w.host); return c.ok ? c.value.items[0]?.quantity ?? 0 : -1 }
+  assert.equal(await qty(), 3)
+  w.faults.casFailures = 2
+  const raced = await w.service.remove(token, w.friend, vegPlain.id)
+  assert.equal(w.faults.casFailures, 0, 'both forced races were hit')
+  assert.ok(raced.ok, 'retried instead of a 409')
+  assert.equal(await qty(), 2, 'removed exactly one portion')
+  assert.deepEqual((await w.groups.items(digestOf(token))).map(i => i.quantity), [1])
+  w.faults.casFailures = 50
+  const lost = await w.service.remove(token, w.friend, vegPlain.id)
+  w.faults.casFailures = 0
+  assert.equal(!lost.ok && lost.error, 'CONFLICT')
+  assert.equal(await qty(), 2, 'a removal that never wins changes nothing')
+  assert.deepEqual((await w.groups.items(digestOf(token))).map(i => i.quantity), [1])
+})
