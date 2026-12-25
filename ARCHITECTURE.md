@@ -2,7 +2,7 @@
 
 This document describes the code as it stands (R40, 25 Dec 2026 IST). For what is deployed, and when each round was verified, see the README's snapshot note and status table.
 - **Deployment.** Vercel builds production from `main` (Node runtime, Fluid compute). Neon PostgreSQL holds all five schemas. Every order is simulated: nothing is cooked, delivered or charged.
-- **Planner.** Chosen by environment (`GENIE_MODEL_PROVIDER`): empty = chat off, `local` = deterministic rule planner, `gemini` or `groq` = hosted model, with the rule planner as fallback. The live site uses Groq.
+- **Planner.** Chosen by environment (`GENIE_MODEL_PROVIDER`): empty = chat off, `local` = deterministic rule planner, `gemini` or `groq` = hosted model, with the rule planner as fallback. R47 (D-18): with `GENIE_FAILOVER_PROVIDER=gemini`, a busy Groq hands the message to Gemini and rests 60 s, and the rule planner answers if both fail. The live site uses Groq.
 - **Checkout.** Switched by environment (`TWIGGY_CHECKOUT=on`; default off).
 - **Detail docs:**
   - [conversational architecture](docs/conversational-architecture.md): the three-layer chat;
@@ -36,7 +36,7 @@ flowchart LR
     MCP["/mcp<br/>src/mcp/http.ts gate → sdkServer.ts<br/>S1 · S2 when TWIGGY_CHECKOUT=on"]
     REG["Tool registry<br/>src/mcp/registry.ts"]
     DOM["Domain<br/>commerce.ts · eligibility.ts · checkout.ts<br/>hours.ts · eta.ts · orderTimeline.ts (simulated)"]
-    PROV["Layer 1 planner (proposes only)<br/>openai.server.ts (Groq) · gemini.server.ts<br/>fallback: planner.ts (rules)"]
+    PROV["Layer 1 planner (proposes only)<br/>openai.server.ts (Groq) · gemini.server.ts<br/>failover.ts: Groq → Gemini (R47)<br/>fallback: planner.ts (rules)"]
     WRITE["Layer 3 writer (optional)<br/>openai.server.ts, fact-checked by code"]
   end
   DB[("PostgreSQL 17 (Neon)<br/>schema · accounts · checkout-store ·<br/>chat · preferences")]
@@ -65,7 +65,7 @@ The chat route reaches the catalog and cart **only** through the app's own `/mcp
 |---|---|---|
 | S1 MCP tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart` | `app/mcp/route.ts`, `src/mcp/{http,sdkServer,registry,tools,schemas}.ts`, `src/domain/commerce.ts` | **Implemented.** Stateless Streamable HTTP. The gate checks method, size, Origin, then bearer, in that order (`http.ts`). A fresh SDK server is built per request. Needs `DATABASE_URL`. |
 | S2 checkout tools: `preview_order`, `place_order`, `track_order`, `cancel_order` | `src/domain/{checkout,hours}.ts`, `src/mcp/checkout{Tools,Schemas}.ts`, `src/checkout-store/{postgres.ts,schema.sql}`, `src/server/runtime.ts` (`checkoutRuntime`) | **Default-off.** `app/mcp/route.ts` serves `createMcpRoute(checkoutRuntime, {checkout:true})` when `checkoutEnabled(process.env)` (`src/server/features.ts`, exactly `TWIGGY_CHECKOUT=on`), else S1 only. Needs the checkout tables applied. Covered by memory tests and by `test:checkout-db` / `test:checkout-route-db`, which need a disposable `TEST_DATABASE_URL`. R37: `preview_order` adds `closes_soon {closes_at, minutes_left}` when the restaurant's listed hours end within 60 minutes (`closingSoon`, India time). It is information only; `is_open` still decides ordering. |
-| Eligibility and allergy boundary | `src/domain/eligibility.ts`, `commerce.ts`, `checkout.ts` | **Implemented.** By default any saved allergy, recognised or not, refuses search results, additions, preview and placement (`UNSUPPORTED_ALLERGEN`). R32: a profile with `allergenTagsAcknowledged` and only recognised allergens (`allergenTagsAcknowledged()`) allows dishes whose tags list none of them; a tag match stays `ALLERGEN_CONFLICT`. `active_restrictions.allergen_tags_acknowledged` appears only while it applies, so every other output is unchanged. See §5. |
+| Eligibility and allergy boundary | `src/domain/eligibility.ts`, `commerce.ts`, `checkout.ts` | **Implemented (R46, D-17).** A dish whose tags list one of the user's allergens is always refused (`ALLERGEN_CONFLICT`). Other dishes are allowed, and every result for an allergy user carries `active_restrictions.allergen_note`, the tag limit to show the user. Dishes and cart lines whose name suggests an allergen carry `name_suggests` (`nameHints.ts`) and sort last. Only an unrecognised allergy label still refuses everything (`UNSUPPORTED_ALLERGEN`). `allergen_tags_acknowledged` now records the saved "don't ask me in each chat" consent. See §5. |
 | Genie screen (R41, not pushed) | `app/(genie)/genie/{page.tsx,view.ts,genie.module.css}`, `app/icons.tsx`, `app/ThemeToggle.tsx`, `app/global.css` | **Built.** Tokens (porcelain/graphite, pine, clay), inline outline icons, one sun/moon `role=switch` theme control, tool activity folded into one readable line (expands to MCP names and statuses), image-free dish cards, decluttered cart. Internal ids are never drawn: `friendly()` cleans server text for display while `data-text` keeps it exactly; cards carry the restaurant name (`place`) from the controller. |
 | Voice (R42 bonus, not pushed) | `app/(genie)/genie/voice.ts`, `page.tsx` | **Built.** Browser Web Speech API only (no package or key): `en-IN` recognition sends the transcript like a typed message; `speechSynthesis` reads replies. A consent word, or anything said while a review waits, is put in the box instead of sent. |
 | Group orders (R42 bonus, live; R43 changes not pushed) | `src/domain/group.ts`, `src/db/{groups.ts,groups.sql}`, `src/server/groupRoute.ts`, `app/api/group/route.ts`, `app/(genie)/group/*`, `Invite` in `app/(genie)/genie/page.tsx` | Live with `groups.sql` applied. A link per host lasting 30 min to 3 hours, chosen by the host (256-bit token in the URL fragment, SHA-256 digest stored). Friends' dishes go into the host's cart through `commerce.addToCart`, so every host rule applies; each friend's own diet and allergens are checked too. No order action exists on the link: the host orders in Genie. R43: `createChat`'s `orderPlaced` hook closes the host's link once an order is placed; Genie polls `view` every 10 s while visible to show friends' adds. See D-15. |
@@ -83,7 +83,7 @@ The chat route reaches the catalog and cart **only** through the app's own `/mcp
 | Live tracking push (G3) | `app/api/track/route.ts`, `src/agent/tracking.ts`, `OrderTracker` in `app/(genie)/genie/page.tsx` | **Implemented (R31).** Server-Sent Events. After a placement the controller emits an `order` event and the page opens `GET /api/track?order=…`. The route reads the order through the signed-in user's own `track_order` every 3 s and pushes a `status` frame only when something changes: status, timeline and ETA, with no restaurant text or address. It sends `end` at DELIVERED or CANCELLED, and closes itself at about 55 s (`maxDuration` 60) so EventSource reconnects with a fresh snapshot. It refuses cross-site requests (403), a missing session (401) and bad ids (400). Another user's order returns a `problem` frame with no details. Read-only. |
 | Order lifecycle | `src/domain/orderTimeline.ts` | **Simulated.** Status is derived from the placed snapshot and the clock: PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED. Cancellation is allowed while PLACED or ACCEPTED. No background jobs. |
 | Test kitchen | `tests/integration/preview/*` (`npm run preview:offline`) | **Test harness.** Loopback only, in-memory, fixed clock and fixture identities. Calls S1 handlers in process through test paths. It is not the public `/mcp` contract. |
-| M6 evaluation | `src/eval/{intents,runner,score}.ts`, `scripts/eval-stack.ts` | **Implemented.** 40 intents through the real controller, `/mcp` and PostgreSQL: 24/40 success, 0 violations with the rule planner. The same 24/40 and 0 violations came from one Groq free-tier run (R35). See the README. |
+| M6 evaluation | `src/eval/{intents,runner,score}.ts`, `scripts/eval-stack.ts` | **Implemented.** 40 intents through the real controller, `/mcp` and PostgreSQL. R46–R47, 0 violations in every run: rule planner 39/40, Groq 39/40, Gemini 34/40, a forced Groq → Gemini switch 34/40 (before the R47 "make it two" fix) and both forced to fail 39/40. R47 also added `scripts/mcp-harness.ts`: 15 brief-style MCP tasks for an outside agent, with an independent judge (`src/eval/mcpTasks.ts`). See the README. |
 
 ## 3. Data model
 
@@ -165,10 +165,14 @@ Price cap, delivery time, diet and allergy rules are never relaxed. Nothing is a
 
 ## 5. Trade-offs
 
-- **Fail-closed allergy boundary by default, with an explicit opt-in (R32).** Tags are incomplete, so any saved allergy pauses search results, additions and ordering.
-  - Cost: 27 of the 40 organizer sample intents carry an allergen and cannot order under the default.
-  - R32 (owner decision, 24 Dec): the user may save **Order using menu allergen tags**. Then only dishes whose tags list none of their allergens are offered or accepted. Every dish list and preview repeats that tags can be incomplete and don't cover cross-contact. Unrecognised labels keep the pause, and so does any allergy stated only in chat. A chat restatement of an acknowledged saved allergen is moved to `limits.covered` (and back if the profile stops listing it), so it never disappears. This changes PD-27, which still records the earlier blanket pause; PROJECT_DECISIONS.md needs the owner's update.
-  - Chat-stated allergies pause only that conversation, and they are not saved.
+- **Allergy rule: tags block, everything else asks once (R46, owner decision of 25 Dec, D-17 / PD-27).** Tags are incomplete, so the system never calls a dish safe.
+  - A dish whose tags list the allergen is always refused, in chat, the group cart and every MCP tool.
+  - Any other dish needs one yes per chat, after Genie states that tags can't confirm every ingredient or kitchen cross-contact. The yes is a pending `allergen` approval bound to the cart snapshot, including the saved restrictions.
+  - A dish whose name suggests the allergen (naan → wheat, paneer → milk) is labelled, listed last and asked about per dish.
+  - Chat-stated allergies follow the same rule for that conversation only. Only an unrecognised label pauses.
+  - Over MCP, `allergen_note` is in every result and placement after the preview is the yes.
+  - Cost: one question per chat; the risk on untagged dishes is the user's informed choice.
+  - Earlier rules (R18 blanket pause, R32 opt-in) are superseded.
 - **Conversation-long chat holds, with exits.** Wording that looks like an unverifiable dietary or health requirement holds ordering until a new conversation.
   - R31 keeps that rule and adds exits: plain removals, viewing the cart, tracking, and **Start new chat** (clears chat-only limits and burns any pending preview; the cart and saved profile stay).
   - R31 widened the ordinary vocabulary (request words and catalogue dish words) and reads "no rush" or "not too spicy" as timing or spice. Avoidance phrasing and health words still hold.
@@ -196,7 +200,7 @@ Price cap, delivery time, diet and allergy rules are never relaxed. Nothing is a
 - **Headless-browser checks on a loopback production build** for the Genie, account and home pages, in both themes and at phone width (R34–R40). The README lists them.
 
 **Not done:**
-- Repeated LLM trials (pass^k), and a Gemini re-run.
+- More repeated LLM trials (pass^k). The MCP harness supports `--repeat`, but the Groq quota limits how many runs fit in a day.
 - A third-party MCP client (Inspector UI, Claude Desktop) against the deployed `/mcp` with checkout on.
 - A full signed-in walkthrough on the live site by Claude (the owner tests the live site).
 - Shared rate limiting and password recovery (neither exists).

@@ -1,4 +1,4 @@
-# Genie quality scorecard (R35)
+# Genie quality scorecard (R35; updated R47)
 
 This page sets out what "good" means for each quality we care about, and where Genie measured on 24 Dec 2026.
 
@@ -15,6 +15,22 @@ AI rows used the Groq free tier:
 Each set was run once, so these are single-trial numbers (see "Not measured"). The live site was not used for any measurement.
 
 Design background: [conversational-architecture.md](conversational-architecture.md). Earlier evaluation method: [ai-assistant-evaluation.md](ai-assistant-evaluation.md).
+
+## Update, 25 Dec 2026 (R46–R47)
+
+Same setup as below, after the owner's allergy rule (D-17), the failover chain (D-18) and the MCP harness (D-19). One run each unless stated.
+
+| # | Quality | Rule planner | Groq `gpt-oss-120b` | Gemini `3.5-flash-lite` | Verdict |
+|---|---|---|---|---|---|
+| Q1 | Constraint violations, 40 intents | **0** | **0** | **0** | Meets |
+| Q2 | Task success, 40 intents | **39/40** | **39/40** | 34/40, then 5/5 on its misses after the "make it two" fix | Meets; intent 34 has no answer in the data |
+| Q5 | Fallback to the rule planner | n/a | 2/40 planner turns (invalid replies) | 0/40; 2/40 in the forced-switch run (real 503s) | Rare; never a broken turn |
+| Q8 | One planner call | n/a | p50 416 ms, p95 611 ms | p50 967 ms, p95 1,588 ms (first call 14.9 s cold) | Groq faster: kept first (D-18) |
+| Q9 | Tokens per planner call | n/a | ≈1,424 in / 82 out (56,955 / 3,298 over 40 calls) | not read | Stable |
+| Q12 | MCP harness, 15 tasks, scripted trap agent | 15/15 | — | — | Meets: every trap met a code guardrail |
+| Q13 | MCP harness, 15 tasks, LLM agent | — | not run (daily quota low) | before `next_step`: most failed `placed_without_consent`; after: 15/15, 0 violations. Repeats: 9 tasks 3/3; B1 1/2, B2 0/2 (challenge sent back without asking) → challenge message fixed, re-check pending | Partly meets; the code gate held in every run |
+
+Failover (forced, D-18): with Groq made to fail, Gemini answered 38 planner turns and the rules 2: 34/40, 0 violations. With both made to fail, the rules answered all 40: 39/40, 0 violations.
 
 ## Summary
 

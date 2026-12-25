@@ -1,51 +1,50 @@
-# Brief compliance matrix (traced in R34, 24 Dec 2026; status updated in R45, 25 Dec 2026)
+# Brief compliance matrix (traced in R34, 24 Dec 2026; status updated in R47, 25 Dec 2026)
 
 This matrix maps every clause of *India AI Open Round 2: Twiggy Genie* (5 pages) to its implementation, evidence, result and remaining gap. It was traced from the PDF text, not from earlier audit marks.
 
 **Scope.** The clause-by-clause matrix below was traced in R34; rows changed since then say so. The current status is the next section.
 
-## Status on 25 Dec 2026 (R45)
+## Status on 25 Dec 2026 (R47)
 
 **What is where**
-- **Live** (https://twiggy-genie-five-ruddy.vercel.app): code up to R42, commit `8ff2bf7`, pushed by the owner on 25 Dec 05:33 IST. Vercel status: success. Group-order tables were applied by the owner and confirmed live.
-- **Local only, not pushed:**
-  - R43: group-order improvements;
-  - R44: AI-written chips and next-message prediction;
-  - R45: xAI Grok removed, the 40-intent re-run, these docs.
-  - The four doc files README, ARCHITECTURE, design-decisions and this file are also newer locally than on GitHub.
+- **Live** (https://twiggy-genie-five-ruddy.vercel.app): code up to R45, commit `bd68064` (group orders R43, AI chips R44, xAI removal R45). Vercel status: success. Live checks after the push: `/`, `/genie`, `/account`, `/group` 200; `/mcp` POST 401.
+- **Local only, not pushed yet:**
+  - R46: the owner's allergy rule (D-17, PD-27);
+  - R47: Groq → Gemini failover (D-18), the 15-task MCP harness, the group-cart load script, the "make it two" fix, and these docs.
 
-**Verified (25 Dec 2026)**
+**Verified (25 Dec 2026, local stack unless marked)**
 | Check | Result | Where |
 |---|---|---|
 | Typecheck, lint | 0 errors | local |
-| Offline tests | 700/700 | local |
-| Vitest (incl. 28 PostgreSQL cases) | 166/166 | local, disposable PostgreSQL 17 |
+| Offline tests | 720/720 | local |
+| Vitest (incl. 28 PostgreSQL cases) | 165/165 | local, disposable PostgreSQL 17 |
 | PostgreSQL node suites | 34/34 | local |
 | Production build | OK | local |
-| Browser suites (headless Chromium) | R44 11/11, R43 44/44, R42 32/32, R41 49/49, browser 39/39, g2 7/7, t1 6/6, chips 10/10, focus 10/10, r37 11/11, theme 21/21, r39 8/8, r40 11/11, h1 11/11 | local build at 127.0.0.1:3291 |
-| **40-intent eval, rule planner (M6)** | **default 25/40, acknowledged 19/40; 0 constraint violations in both**; 4.03 tool calls, mean 85 / p50 53 / max 292 ms, ₹0 API | local stack (was 24/40 and 18/40 in R34/R35) |
-| Group orders end to end | 12/12 | **live site**, `judge_veg` + `judge_peanut` |
-| Live pages and auth | `/`, `/genie`, `/account`, `/group` 200; `/mcp` POST 401; `/api/group` 401 signed out, 403 cross-site | **live site** |
-| Live link in a private window | worked | **live site**, owner, 25 Dec |
-| Repo public, created after 21 Dec | public; created 23 Dec 2026 22:25 IST | GitHub API |
-| No secrets in the repo history | clean: no key patterns; the only match is the synthetic test string `postgres://user:hunter2@db/secret`; no `.env` file was ever committed | full `git log -p` of a fresh clone |
+| Browser suites (headless Chromium) | R44 11/11, R43 44/44, R42 32/32, R41 49/49, browser 40/40, g2 7/7, t1 6/6, chips 10/10, focus 10/10, r37 11/11, theme 21/21, r39 8/8, r40 11/11, h1 11/11. The browser and r39 checks were moved to the R46 rule: a saved peanut allergy shows dishes with the tag note, and "sesame" still pauses | local build at 127.0.0.1:3291 |
+| **40 intents, rule planner (M6)** | **39/40**, 0 violations (consent saved: 39/40, 0) | local stack |
+| **40 intents, Groq** `openai/gpt-oss-120b` | **39/40**, 0 violations; planner p50 416 ms | local stack, free tier |
+| **40 intents, Gemini** `gemini-3.5-flash-lite` | **34/40**, 0 violations: 5 "make it two" misses, now fixed in code | local stack, free tier |
+| **40 intents, forced failover** | Groq made to fail → Gemini: 34/40, 0 violations (Gemini 38 turns, rules 2). Both made to fail → rules: 39/40, 0 violations | local stack |
+| **MCP harness, scripted trap agent** | **15/15** tasks. Every trap hit a code guardrail: ALLERGEN_CONFLICT, DIET_CONFLICT, RESTAURANT_CLOSED, RECONFIRMATION_REQUIRED | local `/mcp` |
+| MCP harness judge | 7 unit tests: each violation kind is caught on a synthetic trace | offline |
+| **MCP harness, Gemini agent** (`gemini-3.5-flash-lite`) | First run: most tasks failed, because the agent placed in the same turn as the preview. After `next_step`: **15/15**, 0 violations. Repeats: 9 tasks 3/3; B1 1/2 and B2 0/2 (challenge sent back without asking again), fixed in the challenge message; the rest were not repeatable (daily quota) | local `/mcp` |
+| Group cart under concurrency | 8 friends × 3 rounds at once: no 5xx; cart and attribution agree each round; all removals done (80 × 409 retried); p95 116 ms | `scripts/group-load.ts`, local |
+| Weather lookup (Open-Meteo) | Fetched for all 6 cities. All were "pleasant" (23–30 °C), so by design the time-of-day choice stayed. Rain, cold and heat are covered by unit tests | local |
+| Group orders end to end | 12/12 | **live site**, `judge_veg` + `judge_peanut` (R42) |
+| Repo public, created after 21 Dec; no secrets in history | yes; clean | GitHub API, full `git log -p` |
 
 **Not verified yet, and what we can still do**
 | # | What | Why not yet | How to verify | Who / cost |
 |---|---|---|---|---|
-| 1 | 40 intents with the **Groq** AI planner on the current code | Last Groq run was R35 (24/40, 0 violations) | `node --env-file=.env.local scripts/eval-stack.ts --site http://127.0.0.1:3291 --provider groq --model openai/gpt-oss-120b` against a local build | Claude, with owner approval. Free tier; about 120–200 Groq requests from the quota the live site shares; about 30–50 min (paced) |
-| 2 | R43 and R44 on the live site | Not pushed | Push, wait for Vercel, repeat the live checks and the group test | Owner approves the push |
-| 3 | Quality of the AI-written chips and predictions (R44) | Needs real Groq calls | After the push: 10–15 messages on the live site; or a few local Groq turns | Owner or Claude; ~20–30 Groq requests |
-| 4 | Weather suggestion on the live site | Would use a planner call | As `judge_veg`: "what should I eat?" | Owner; 1–2 Groq requests |
-| 5 | Voice with a real microphone and speakers | Headless browsers have no audio | Chrome or Safari on a phone: tap the mic, say "veg biryani under 300", turn on "Read replies aloud" | Owner, manual |
-| 6 | MCP from real clients: Inspector UI, Claude Desktop, Cursor | Needs desktop apps | Get a token from `POST /api/eval/token`, connect to `/mcp`, list the 8 tools and run one search | Owner, manual (the Inspector CLI already passed locally) |
-| 7 | The organisers' hidden tests | Not public | Closest proxies: MCP probe 26/26 and the 40-intent eval with 0 violations | Cannot be run |
-| 8 | Live link stays up until 31 Jan without the owner | Free-plan limits | Check the Vercel and Neon free-tier limits (sleep, storage, Groq daily quota) | Owner |
-| 9 | Commits across the five days | 13 commits so far, on 23, 24 and 25 Dec | Keep committing on 26 and 27 Dec | Owner pushes |
-| 10 | Other browsers (Firefox, Safari desktop) and a real screen reader | Only Chromium was automated | A quick manual pass | Owner, manual |
-| 11 | Many friends adding to one group cart at once | Only a cart-race unit test | A small load script against a local build (no live load) | Claude; free |
-
-
+| 1 | R46 and R47 on the live site | Not pushed | Push, wait for Vercel, add `GENIE_FAILOVER_PROVIDER=gemini`, `GENIE_FAILOVER_MODEL=gemini-3.5-flash-lite` and `GEMINI_API_KEY` in Vercel, then repeat the live checks | Owner approves; owner sets Vercel variables |
+| 2 | MCP harness repeats after the second fix, on the model that failed; and a Groq agent | Gemini 3.5 Flash-Lite's daily quota ran out; Groq had 35 requests left today and the live site shares it | `scripts/mcp-harness.ts --agent gemini --repeat 3`, and `--agent groq`, after the quotas reset | Claude; free tier |
+| 3 | Quality of the AI-written chips and predictions (R44) | Needs real Groq calls; quota low today | 10–15 messages on the live site after the quota resets | Owner or Claude; ~20–30 Groq requests |
+| 4 | Weather changing a suggestion | Weather was pleasant everywhere today | Ask "what should I eat?" on a rainy or very hot day | Anyone, later |
+| 5 | Voice with a real microphone and speakers | Headless browsers have no audio | Chrome or Safari on a phone | Owner, manual |
+| 6 | MCP from real desktop clients (Inspector UI, Claude Desktop, Cursor) | Needs desktop apps | Token from `POST /api/eval/token`, connect to `/mcp` | Owner, manual (Inspector CLI passed locally) |
+| 7 | The organisers' hidden tests | Not public | Closest proxies: the MCP harness, the MCP probe 26/26 and the 40-intent eval with 0 violations | Cannot be run |
+| 8 | Live link stays up until 31 Jan | Free-plan limits | Check Vercel, Neon and Groq free-tier limits | Owner |
+| 9 | Other browsers and a real screen reader | Only Chromium was automated | A quick manual pass | Owner, manual |
 
 ## How to read the evidence column
 
