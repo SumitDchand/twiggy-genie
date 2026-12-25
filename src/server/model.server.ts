@@ -13,11 +13,13 @@
 //   GENIE_WRITER_MODEL    xai or groq only: a model id for layer 3, which phrases chat replies about search and
 //                         suggestion results from verified facts (code checks every reply). Unset = template replies.
 //   GENIE_FALLBACK        "off" disables the rule-based fallback planner used when the AI planner fails or times out.
-//   GENIE_AI_CHIPS        "on" (xai or groq only) lets the AI planner pick the suggested next-prompt chips while its
-//                         rate-limit headers show plenty of quota; code filters every pick. Unset = code picks chips.
+//   GENIE_AI_CHIPS        R44: on by default for xai and groq: after each reply the AI writes the next-step chips and
+//                         predicts the next message, with less context as quota runs low and code chips when it is
+//                         nearly gone (src/agent/suggest.ts). "off" = code picks chips. (Gemini: always code.)
+//   GENIE_SUGGEST_MODEL   R44, optional: a different (smaller, faster) model id for the chip writer. Unset = GENIE_MODEL.
 import {configureProvider, type ProviderResult} from '../agent/provider.server.ts'
 import {createLocalPlanner} from '../agent/planner.ts'
-import {createOpenAICompatibleWriter, OPENAI_COMPATIBLE, type CompatibleProvider} from '../agent/openai.server.ts'
+import {createOpenAICompatibleSuggester, createOpenAICompatibleWriter, OPENAI_COMPATIBLE, type CompatibleProvider} from '../agent/openai.server.ts'
 
 export type ModelEnv = Readonly<Record<string, string | undefined>>
 
@@ -39,7 +41,12 @@ export function modelFromEnv(env:ModelEnv, send:typeof globalThis.fetch):Provide
   if (result.status !== 'configured' || !key) return result
   const model = result.model
   if (env.GENIE_FALLBACK?.trim() !== 'off') model.fallback = createLocalPlanner()
-  if (env.GENIE_AI_CHIPS?.trim() === 'on' && provider !== 'gemini') model.aiChips = true
+  if (env.GENIE_AI_CHIPS?.trim() !== 'off' && provider !== 'gemini' && Object.hasOwn(OPENAI_COMPATIBLE, provider)) {
+    try {
+      model.suggester = createOpenAICompatibleSuggester({provider:provider as CompatibleProvider,
+        model:env.GENIE_SUGGEST_MODEL?.trim() || (env.GENIE_MODEL?.trim() ?? ''), apiKey:key, fetch:send})
+    } catch { /* an invalid chip model leaves chips to code; the chat itself is unaffected */ }
+  }
   const writer = env.GENIE_WRITER_MODEL?.trim()
   if (writer) {
     if (provider === 'gemini' || !Object.hasOwn(OPENAI_COMPATIBLE, provider)) return {status:'invalid', model:null}

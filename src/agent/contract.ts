@@ -1,5 +1,6 @@
 // Provider-neutral conversation and UI contract. No bearer, raw tool output or checkout IDs cross it.
 import type {Allergen,Diet,SearchRestaurantsInput,ToolName,VegType} from '../domain/types.ts'
+import type {GenieSuggester} from './suggest.ts'
 
 export type Line = {dish_id:string,name:string,quantity:number,unit_price:number,line_total:number}
 export type Cart = {
@@ -29,10 +30,14 @@ export type Event =
   // R35: next?: 0–3 suggested next prompts (R37: up to 3, for "Show more") (tap to send), chosen by code from NEXT_PROMPTS. R37: while an approval is
   // pending they are exactly "Yes" and "No", which send the same plain words a typed reply would.
   // R39: starters? (only on the read-only sync): the intro chips, with a first food chip that exists in the user's city.
-  | {type:'done',cursor:string,model:boolean,checkout:boolean,useHistory:boolean,next?:string[],starters?:string[]}
+  // R44: next may also hold chips the AI wrote (checked by suggest.ts chipText); guess (only then) is next[0], the
+  // predicted next message the page shows in the message box.
+  | {type:'done',cursor:string,model:boolean,checkout:boolean,useHistory:boolean,next?:string[],guess?:string,starters?:string[]}
 
 /** R35: the closed list of suggested next prompts. Each is a command the controller handles without guessing. */
-export const NEXT_PROMPTS=['Add the first one','Something mild','Surprise me','Checkout','Show my cart','Where is my order?','1','2','Yes','No','Show more'] as const
+export const NEXT_PROMPTS=['Add the first one','Something mild','Surprise me','Checkout','Show my cart','Where is my order?','1','2','Yes','No','Show more',
+  // R44: code's mood, history and rotating general chips (suggest.ts GENERAL_CHIPS).
+  'Something sweet','Something spicy','Healthy options','Chinese food','My usual'] as const
 /** R37: answers to a pending approval. Only code offers them, only while that approval is pending; an AI planner can
  *  never pick them (they are not in its chip list). */
 export const CONSENT_PROMPTS=['Yes','No'] as const
@@ -82,8 +87,10 @@ export interface GenieModel {
   fallback?:GenieModel
   /** R35 layer 3 (optional). */
   writer?:GenieWriter
-  /** R35 hybrid chips (opt-in, GENIE_AI_CHIPS=on; Groq and xAI only): offer the next field while quota is plentiful. */
+  /** R35 hybrid chips (planner picks from NEXT_PROMPTS; no longer set from the environment since R44). */
   aiChips?:boolean
+  /** R44: writes the next-step chips and predicts the next message, at a level set by remaining quota (suggest.ts). */
+  suggester?:GenieSuggester
 }
 export interface Tools {
   checkout:boolean

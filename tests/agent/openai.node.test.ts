@@ -224,8 +224,15 @@ test('hybrid chips: next is validated beside the action, offered only on 3 actio
   await t.m.decide(input, signal)
   assert.ok(JSON.stringify(t.seen[0]).includes(NEXT_LINE.slice(0, 40)))
   const base = {GENIE_MODEL_PROVIDER:'groq', GENIE_MODEL:'openai/gpt-oss-120b', GROQ_API_KEY:marker}
+  // R44: the environment no longer turns on the R35 planner picks; it turns on the chip writer (default on, "off" = code).
   assert.equal(modelFromEnv(base, fetch).model!.aiChips, undefined)
-  assert.equal(modelFromEnv({...base, GENIE_AI_CHIPS:'on'}, fetch).model!.aiChips, true)
+  assert.equal(modelFromEnv({...base, GENIE_AI_CHIPS:'on'}, fetch).model!.aiChips, undefined)
+  assert.equal(typeof modelFromEnv(base, fetch).model!.suggester?.suggest, 'function')
+  assert.equal(modelFromEnv({...base, GENIE_AI_CHIPS:'off'}, fetch).model!.suggester, undefined)
+  assert.equal(modelFromEnv({GENIE_MODEL_PROVIDER:'local'}, fetch).model!.suggester, undefined)
+  const bad = modelFromEnv({...base, GENIE_SUGGEST_MODEL:'bad model id!'}, fetch)
+  assert.equal(bad.status, 'configured', 'an invalid chip model leaves chips to code and keeps the chat')
+  assert.equal(bad.model!.suggester, undefined)
   assert.equal(plenty(undefined), true)
   assert.equal(plenty(quotaFrom(new Headers())), true, 'no headers: unknown never counts as low')
   assert.equal(plenty(quotaFrom(new Headers({'x-ratelimit-remaining-tokens':'1999'}))), false)

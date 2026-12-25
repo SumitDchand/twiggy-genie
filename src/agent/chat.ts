@@ -137,7 +137,7 @@ export function createChat({session,origin,accountConfigured,model,now=Date.now,
           // R39: on the read-only sync that opens the page, the intro chips start with a dish this user can order.
           const starters=cursor&&!data.message&&tools?await starterChips(tools).catch(()=>undefined):undefined
           if (cursor && typeof saved==='number') emit({type:'done',cursor,model:!!model,checkout:tools!.checkout,useHistory:state.useHistory,
-            next:state.next??[],...(starters?{starters}:{})})
+            next:state.next??[],...(state.guess&&state.next?.[0]===state.guess?{guess:state.guess}:{}),...(starters?{starters}:{})})
           else if (cursor) emit({type:'text',text:'Connection interrupted. Check your cart before continuing.'})
         } finally {
           if (!abort.signal.aborted) controller.close()

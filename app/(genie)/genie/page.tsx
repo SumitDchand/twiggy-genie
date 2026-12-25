@@ -313,6 +313,9 @@ export default function Genie() {
   const lastPreview=rows.findLastIndex(r=>r.type==='preview')
   const previewOpen=lastPreview>=0 && !rows.slice(lastPreview+1).some(r=>r.type==='user')
   const canChat=!busy && !!ready?.model
+  const chipsShown=canChat&&!shown.warning&&rows.at(-1)?.type!=='user'&&rows.some(r=>r.type==='user')&&(ready?.next?.length??0)>0
+  // R44: the predicted next message, shown greyed in the empty message box; Tab (or →) puts it in the box to edit or send.
+  const guess=chipsShown&&ready?.guess&&ready.next?.[0]===ready.guess?ready.guess:null
   const count=cart?.items.reduce((n,i)=>n+i.quantity,0)??0
   // Mark single lines only when specific items are blocked; a chat-wide or allergy pause is explained by its own card.
   const itemsBlocked=!!cart&&panelStatus(cart,{chat:!!ready?.model,checkout:!!ready?.model&&!!ready.checkout})?.label==='Blocked items'
@@ -373,9 +376,11 @@ export default function Genie() {
           })}
           {/* R35: 1–3 predicted next prompts under the latest reply; a tap sends exactly that text.
               R37: while an order review waits they are Yes / No, the same consent words the card's buttons send. */}
-          {canChat&&!shown.warning&&rows.at(-1)?.type!=='user'&&rows.some(r=>r.type==='user')&&(ready?.next?.length??0)>0&&
+          {/* R44: when the AI wrote them, the first chip is its prediction of your next message (also shown in the box). */}
+          {chipsShown&&
             <div className={s.chips} aria-label="Suggested next">{ready!.next!.map(text=>
-              <button type="button" key={text} onClick={()=>void send(text)}>{text}</button>)}</div>}
+              <button type="button" key={text} className={text===guess?s.likely:undefined} onClick={()=>void send(text)}>
+                {text===guess&&<Icon name="sparkles" size={13}/>}{text}</button>)}</div>}
           {shown.warning && <p role="alert" className={s.warning}>{WARNINGS[shown.warning]}</p>}
         </div>
         <div className={s.composer}>
@@ -384,8 +389,14 @@ export default function Genie() {
             <button type="button" disabled={busy} onClick={newChat}>Start new chat</button>
           </div>}
           <form onSubmit={submit}>
-            <input aria-label="Message Genie" disabled={busy||!ready?.model} value={message} maxLength={1000}
-              placeholder={busy?'Genie is working…':ready?.model?'Ask for a dish, a budget or “checkout”':'Chat unavailable'} onChange={e=>setMessage(e.target.value)}/>
+            <div className={s.field}>
+              <input aria-label="Message Genie" disabled={busy||!ready?.model} value={message} maxLength={1000}
+                aria-describedby={guess&&!message?'genie-guess':undefined}
+                placeholder={guess?'':busy?'Genie is working…':ready?.model?'Ask for a dish, a budget or “checkout”':'Chat unavailable'} onChange={e=>setMessage(e.target.value)}
+                onKeyDown={e=>{if (guess&&!message&&!e.shiftKey&&!e.altKey&&!e.metaKey&&!e.ctrlKey&&(e.key==='Tab'||e.key==='ArrowRight')) {e.preventDefault();setMessage(guess)}}}/>
+              {guess&&!message&&<span className={s.predicted} aria-hidden="true"><span>{guess}</span><kbd>Tab</kbd></span>}
+              {guess&&!message&&<span id="genie-guess" className={s.sr}>Suggested next message: {guess}. Press Tab to use it.</span>}
+            </div>
             {canListen&&ready?.model&&<button type="button" className={s.mic} disabled={busy&&!listening} aria-pressed={listening}
               aria-label={listening?'Stop listening':'Speak your message'} title={listening?'Stop listening':'Speak your message'} onClick={listen}>
               <Icon name={listening?'square':'mic'} size={18}/></button>}

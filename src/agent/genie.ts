@@ -4,6 +4,7 @@ import type {OrderView} from '../domain/checkout-types.ts'
 import type {CartView,DishView,GetMenuOutput,SearchRestaurantsInput,SearchRestaurantsOutput,ToolName} from '../domain/types.ts'
 import type {Cart,Choice,Event,GenieModel,ModelInput,Proposal,Summary,Tools,WriterInput} from './contract.ts'
 import {weatherCuisine,weatherReason,type Weather} from './weather.ts'
+import {GENERAL_CHIPS,generalPair,LOW_MOOD,mergeChips,ORDER_TALK,type SuggestInput} from './suggest.ts'
 import {budgetChange,cartData,coverAllergens,eligible,foodOnly,limits,lines,nonnegative,normalizeLexicon,nothingToAvoid,pausesForAllergy,requestedConflict,restrict,unfamiliarWords} from './safety.ts'
 
 type Approval = {kind:'cancel',order:string}|{
@@ -34,6 +35,10 @@ export function newConversation() {
     more:undefined as {args:SearchRestaurantsInput,shown:string[],left:number,order?:'mild'|'spicy'|'cheap',suggesting:boolean}|undefined,
     // R35 hybrid chips: who picked this turn's chips (measurement only; never shown or sent to a model).
     nextFrom:'code' as 'ai'|'code',
+    // R44: the AI's prediction of the user's next message (the first AI chip), shown in the message box; Tab uses it.
+    guess:undefined as string|undefined,
+    // R44: answered turns in this chat, so code's general chips rotate (suggest.ts generalPair).
+    turns:0,
   }
 }
 export type Conversation=ReturnType<typeof newConversation>
@@ -48,8 +53,26 @@ export type Conversation=ReturnType<typeof newConversation>
  * Hybrid: an AI planner may pick chips (o.ai, from the closed NEXT_PROMPTS list, only while its quota is plentiful).
  * Code keeps only picks that are allowed in this state and fills the rest with its own; with no usable pick (or no AI
  * call this turn) the code picks are used, at no model cost.
+ * R44: the AI may also write its own chips (src/agent/suggest.ts, applied in turn()). Without it, code reads a low
+ * mood, a question about the order and a repeat-order history, and rotates its general pair so it doesn't repeat.
  */
-export function nextOptions(state:Conversation,cart:Cart|undefined,o:{model:boolean,checkout:boolean,failed:boolean,mildShown:boolean}):{defaults:string[],allowed:string[]} {
+// R44: what the chip writer sees (suggest.ts). Plain catalogue names only, ids replaced; never diet, allergens,
+// address or account data. The lean level sends only the last 5 messages and the current cart and choices.
+const plainLabel=(t:string|undefined)=>t&&/^[\p{L}\p{N} &'(),.-]{1,60}$/u.test(t)?t:undefined
+const noIds=(t:string,n:number)=>t.replace(/\b[DR]\d{3,4}\b/gi,'a dish').replace(/[0-9a-f]{8}-[0-9a-f-]{27}/gi,'an order').slice(0,n)
+function suggestInput(level:'full'|'lean',state:Conversation,cart:Cart,said:string,did:string,o:{meal:string,weather?:string,more:boolean}):SuggestInput {
+  const items=cart.items.slice(0,8).map(i=>i.quantity+' × '+(plainLabel(i.name)??'a dish'))
+  const shown=state.choices.slice(0,5).map(c=>plainLabel(c.name)?c.name+(plainLabel(c.place)?' · '+c.place:''):'a dish')
+  const base={said:noIds(said,300),did,cart:{items,total:cart.total},shown}
+  if (level==='lean') return {tier:'lean',...base,chat:state.history.slice(-4).map(h=>({said:noIds(h.message,120)}))}
+  const t=state.tastes
+  return {tier:'full',...base,chat:state.history.slice(-6).map(h=>({said:noIds(h.message,200),did:h.action})),
+    more:o.more,meal:o.meal,...(o.weather?{weather:o.weather}:{}),
+    tastes:{...(t.like?{like:t.like}:{}),...(t.also?.length?{also:t.also}:{}),...(t.dislikes.size?{dislikes:[...t.dislikes]}:{}),...(t.spice?{spice:t.spice}:{})},
+    pastOrders:state.useHistory?state.recentOrders.length:0,ordered:!!state.lastOrder}
+}
+type ChipContext={model:boolean,checkout:boolean,failed:boolean,mildShown:boolean,said?:string,hour?:number}
+export function nextOptions(state:Conversation,cart:Cart|undefined,o:ChipContext):{defaults:string[],allowed:string[]} {
   const l=state.limits
   const none={defaults:[],allowed:[]}
   if (!o.model||o.failed||!cart||state.swapAsk||l.hold||l.amount||l.unclear||l.foodQuery||l.allergens.size) return none
@@ -66,9 +89,17 @@ export function nextOptions(state:Conversation,cart:Cart|undefined,o:{model:bool
   if (state.choices.length) return {defaults:['Add the first one',...more,empty?(o.mildShown?'Surprise me':'Something mild'):'Show my cart'],
     allowed:['Add the first one',...more,...browse,...cartChips]}
   if (!empty) return {defaults:canCheckout?['Checkout','Show my cart']:['Show my cart'],allowed:[...cartChips,...browse,...track]}
-  return {defaults:track.length?['Where is my order?','Surprise me']:['Surprise me','Something mild'],allowed:['Surprise me','Something mild',...track]}
+  // R44: an empty cart with nothing shown. Order questions lead with tracking, a low mood with something sweet, a
+  // repeat-order history with "My usual"; otherwise a rotating general pair.
+  const said=o.said??''
+  const usualChip=state.useHistory&&state.recentOrders.length>=2?['My usual']:[]
+  const general=generalPair(state.turns??0,o.hour??0,o.mildShown?['Something mild']:[])
+  const lead=track.length&&ORDER_TALK.test(said)?track:LOW_MOOD.test(said)?['Something sweet',...(o.mildShown?[]:['Something mild'])]:
+    [...usualChip,...track]
+  const defaults=[...new Set([...lead,...general])].slice(0,2)
+  return {defaults,allowed:[...new Set([...defaults,'Surprise me','Something mild',...GENERAL_CHIPS,...usualChip,...track])]}
 }
-export function suggestNext(state:Conversation,cart:Cart|undefined,o:{model:boolean,checkout:boolean,failed:boolean,mildShown:boolean,ai?:readonly string[]}):string[] {
+export function suggestNext(state:Conversation,cart:Cart|undefined,o:ChipContext&{ai?:readonly string[]}):string[] {
   const {defaults,allowed}=nextOptions(state,cart,o)
   const picks=state.pending?[]:[...new Set(o.ai??[])].filter(x=>allowed.includes(x)).slice(0,2)
   state.nextFrom=picks.length?'ai':'code'
@@ -1332,7 +1363,20 @@ export async function turn(state:Conversation,input:string,opts:Options) {
         if (verifyEdit) say(verifyEdit(updated.cart,updated.raw.restaurant_id)?describeEdit?.(updated.cart)??'Check the updated cart.':uncertain)
       } catch { failed=true;state.pending=undefined;emit({type:'cart',cart:null});say('Cart unavailable. Refresh before continuing.') }
     }
-    state.next=syncTurn||signal.aborted?[]:suggestNext(state,latestCart,{model:!!model,checkout:tools.checkout,failed,mildShown:mildFirst,ai:aiNext})
+    const hour=new Date(now()+19_800_000).getUTCHours()
+    if (!syncTurn) state.turns=(state.turns??0)+1
+    state.next=syncTurn||signal.aborted?[]:suggestNext(state,latestCart,{model:!!model,checkout:tools.checkout,failed,mildShown:mildFirst,ai:aiNext,said:message,hour})
+    state.guess=undefined
+    // R44: the AI writes the chips and predicts the next message, unless code must decide them (an approval or a
+    // quantity question, any pause or safety question, a failed turn) or quota is nearly gone (suggest.ts).
+    const suggester=model?.suggester
+    const level=suggester&&latestCart&&!syncTurn&&!signal.aborted&&!failed&&state.next.length&&!state.pending&&!state.quantityFor?
+      suggester.tier():'off'
+    if (suggester&&latestCart&&level!=='off') {
+      const input=suggestInput(level,state,latestCart,message,action,{meal:mealFor(now()).meal,weather:weather?.kind,more:!!state.more?.left})
+      const picks=mergeChips(await suggester.suggest(input,signal).catch(()=>[] as string[]),state.next,message)
+      if (picks.length&&!signal.aborted) {state.next=picks;state.guess=picks[0];state.nextFrom='ai'}
+    }
     // Never turn a local clarification, refusal, approval or failed read into a later disclosure.
     if (modelTurn && !signal.aborted && saved && !pausesForAllergy(saved,state.limits))
       state.history=[...state.history.slice(-9),{message:resumed??message,action}]

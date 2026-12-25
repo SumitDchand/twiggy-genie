@@ -317,8 +317,12 @@ test('R39: a word found only in a restaurant’s name is not a dish: “not on t
 test('next prompts: predicted by code from the turn’s outcome; Yes and No during approval; none during pauses',async()=>{
   const {NEXT_PROMPTS}=await import('../../src/agent/contract.ts')
   const f=conversational()
+  const {GENERAL_CHIPS}=await import('../../src/agent/suggest.ts')
+  const general=(c:string)=>(GENERAL_CHIPS as readonly string[]).includes(c)
   await f.send('hello')
-  assert.deepEqual(f.state.next,['Surprise me','Something mild'])
+  // R44: with nothing shown and an empty cart, code's general pair rotates (suggest.ts generalPair).
+  assert.equal(f.state.next.length,2)
+  assert.ok(f.state.next.every(general),f.state.next.join())
   await f.send('surprise me')
   assert.deepEqual(f.state.next,['Add the first one','Something mild'])
   await f.send('Add the first one')
@@ -328,7 +332,8 @@ test('next prompts: predicted by code from the turn’s outcome; Yes and No duri
   assert.equal(f.stats.placed,0,'showing the chips places nothing')
   await f.send('Yes')
   assert.equal(f.stats.placed,1)
-  assert.deepEqual(f.state.next,['Where is my order?','Surprise me'])
+  assert.equal(f.state.next[0],'Where is my order?')
+  assert.ok(general(f.state.next[1]!),f.state.next.join())
   // Every suggested prompt is an exact command: tapping one never needs the AI planner.
   assert.equal(f.inputs.length,0)
   for (const p of f.state.next) assert.ok((NEXT_PROMPTS as readonly string[]).includes(p))

@@ -3,6 +3,7 @@
 import {STARTER_PROMPTS} from './starters.ts'
 import {ALLERGENS,BRIEF_TOOL_NAMES,DIETS,VEG_TYPES} from '../domain/types.ts'
 import {NEXT_PROMPTS,type Event} from './contract.ts'
+import {chipText} from './suggest.ts'
 
 type Done=Extract<Event,{type:'done'}>
 export type Update=Exclude<Event,Done>
@@ -83,7 +84,9 @@ function validFrame(e:unknown):e is Event {
     }
     case 'done': return text(e.cursor)&&typeof e.model==='boolean'&&typeof e.checkout==='boolean'&&typeof e.useHistory==='boolean'&&
       (e.next===undefined||(Array.isArray(e.next)&&e.next.length<=3&&new Set(e.next).size===e.next.length&&
-        e.next.every(p=>(NEXT_PROMPTS as readonly unknown[]).includes(p))))&&
+        e.next.every(p=>(NEXT_PROMPTS as readonly unknown[]).includes(p)||chipText(p)===p)))&&
+      // R44: the predicted next message is always the first chip.
+      (e.guess===undefined||(typeof e.guess==='string'&&chipText(e.guess)===e.guess&&e.next?.[0]===e.guess))&&
       (e.starters===undefined||(Array.isArray(e.starters)&&e.starters.length<=4&&new Set(e.starters).size===e.starters.length&&
         e.starters.every(p=>(STARTER_PROMPTS as readonly unknown[]).includes(p))))
     default: return false

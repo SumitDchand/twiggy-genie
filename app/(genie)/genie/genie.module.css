@@ -41,6 +41,13 @@
 .page .composer input {flex:1;font:inherit;border:0;min-width:0;min-height:var(--control-h);padding:.55rem .7rem;background:none;color:inherit;
   outline:none;box-shadow:none;border-radius:var(--radius-md)}
 .page .composer input:disabled {cursor:not-allowed;color:var(--disabled-ink)}
+/* R44: the predicted next message, greyed in the empty box (Tab or → to use it) */
+.field {position:relative;flex:1;min-width:0;display:flex}
+.predicted {position:absolute;inset:0 .4rem 0 .7rem;display:flex;align-items:center;gap:.5rem;pointer-events:none;color:var(--placeholder);overflow:hidden;white-space:nowrap}
+.predicted span {overflow:hidden;text-overflow:ellipsis}
+.predicted kbd {flex:none;font:600 .68rem var(--mono);color:var(--muted);border:1px solid var(--line-strong);border-bottom-width:2px;border-radius:5px;padding:.05rem .35rem;background:var(--sunken)}
+.page .chips button.likely {border-color:var(--brand-line);background:var(--brand-soft);color:var(--brand)}
+.page .chips button.likely svg {margin-right:.3rem;vertical-align:-2px}
 .page .composer form .send {border-radius:var(--radius-md);width:var(--control-h);padding:0;flex:none}
 /* Buttons: one primary style; variants below. States: rest, hover, pressed, keyboard focus (global.css), disabled. */
 .page button {font:inherit;font-weight:650;background:var(--brand);color:var(--on-brand);cursor:pointer;min-height:var(--control-h);padding:.5rem 1rem;
