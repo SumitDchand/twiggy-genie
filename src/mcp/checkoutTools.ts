@@ -35,7 +35,7 @@ export const CHECKOUT_TOOL_DEFS: readonly CheckoutToolDef[] = [
       "When active_restrictions.allergen_note is present, include it in the summary you show: the user's approval of that summary is their consent to order with tag-based allergen checks. " +
       "Check the cart again against the user's current diet, allergens, city and open restaurants, and return the exact items, server-computed total, " +
       "modelled ETA, delivery address and budget flags, plus a single-use confirmation_id valid for 10 minutes. Places nothing. " +
-      "Show this summary to the user and get explicit approval before place_order. If the user stated a spending limit, pass it as max_total: " +
+      "Show this summary to the user, end your turn and get their explicit approval in a later message before place_order; next_step repeats this for the current preview. If the user stated a spending limit, pass it as max_total: " +
       "a larger total returns OVER_STATED_LIMIT and can never be overridden. reconfirmation_reasons lists why place_order will ask for a second confirmation. " +
       "closes_soon appears only when the restaurant's listed hours end within 60 minutes (India time); tell the user, but it never blocks the order.",
     inputSchema: CHECKOUT_INPUT_SCHEMAS.preview_order,

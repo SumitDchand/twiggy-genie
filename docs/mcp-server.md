@@ -65,6 +65,12 @@ flowchart TB
 
 Every tool has `openWorldHint: false`. With checkout off, `createMcpRoute` passes `toolNames = S1_TOOL_NAMES`, so `tools/list` shows only the four S1 tools. If the checkout runtime is somehow missing, `unavailableCheckout` makes the S2 tools fail closed with a redacted error.
 
+### Guidance carried in results (R46–R47)
+Outside agents follow instructions in tool results more reliably than in descriptions, so the server writes three fields itself. None of them ever contains restaurant or user text.
+- `active_restrictions.allergen_note` (R46, D-17): present for an allergy user. Dishes whose tags list their allergen are blocked; the note says tags can't confirm every ingredient or kitchen cross-contact. Show it before the user chooses.
+- `name_suggests` on dishes and cart lines (R46): allergens the dish name suggests although its tags don't list them. Point them out.
+- `next_step` on every `preview_order` result (R47): stop, show the items, total and address (and the note), end the turn, and call `place_order` only after the user's yes in a later message. In the 15-task harness, a Gemini agent previewed and placed in one turn until this field existed (README, *Multi-step MCP harness*).
+
 ## 3. Walkthrough
 
 1. **Clients.** An external client first gets a 24-hour synthetic-profile token from `POST /api/eval/token` (`createEvalAuth().post` in [src/auth/eval.ts](../src/auth/eval.ts)). Only the token's SHA-256 digest is stored, in `tg_sessions`.

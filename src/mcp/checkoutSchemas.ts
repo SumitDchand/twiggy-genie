@@ -60,6 +60,7 @@ export const PREVIEW_SCHEMA = obj({
   subtotal: int(0), total: int(0), eta_minutes: int(0), delivery_address: deliveryAddress, budget: int(0),
   over_budget: bool, above_2000: bool, max_total: nullable(int(0)), reconfirmation_reasons: arr(en(RECONFIRM_REASONS)),
   active_restrictions: activeRestrictions,
+  next_step: str(),
   // R37: only when the restaurant's listed hours end within 60 minutes (India time). Informational, never a block.
   closes_soon: obj({ closes_at: str({ pattern: "^\\d{2}:\\d{2}$" }), minutes_left: int(1, 60) }),
 }, ["closes_soon"]);

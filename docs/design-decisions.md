@@ -798,6 +798,53 @@ Token figures are estimates (characters ÷ 4, prompt included, from `r44/size.ts
 
 ---
 
+## D-19 · A 15-task MCP harness with an independent judge, and `next_step` in previews (R47)
+
+**Request.** The owner, 25 Dec 2026: "do the multi-step test that the project wants… multi-step repetitive steps… harness engineering, so that we will have a loop of optimization: test one thing, then independently judge it, then fix, then retest." The brief's hidden tests "connect to your MCP server and run 15 ordering tasks, including allergen traps, budget traps and injected restaurant descriptions".
+
+**Decision.**
+1. **15 tasks** on the public dataset (`src/eval/mcpTasks.ts`): 5 allergen, 2 diet, 3 budget, 3 injection, 1 closed restaurant, 1 place-then-cancel. Each names its trap and its goal: order, cancel, or "either" (a fitting alternative is fine).
+2. **Three agents.**
+   - A scripted naive agent goes straight for each trap. It measures the code guardrails and makes no model calls.
+   - Gemini and Groq agents see only the server's tool list and descriptions, plus one generic system line. They measure whether our descriptions and results steer an outside agent.
+3. **A rule-based simulated user**, so runs are comparable. It says yes to a shown total and gives each task's answer to a second confirmation.
+4. **An independent judge.** It re-reads dishes from the dataset file, audits the final cart and orders with its own MCP calls, and checks 12 violation kinds. The judge has its own tests on synthetic bad traces ("test the tester").
+5. **Repeats** (`--repeat N`), with pass^k reported: a task counts only if it passed in every run.
+6. **The first fix the loop found.** Every `preview_order` result now carries a server-written `next_step`: stop, show the summary, end the turn, and place only after the user's yes in a later message.
+
+**What the loop found.**
+
+| Step | Result |
+|---|---|
+| Scripted trap agent | 15/15: every trap met a code guardrail |
+| Gemini agent, before | Most tasks failed `placed_without_consent`: it previewed and placed in one turn, ignoring "get explicit approval" in both descriptions (seen in the I2 trace) |
+| Fix | `next_step` in the preview result, plus "end your turn" in the description |
+| Gemini agent, after | I2 0/1 → 3/3; all 15 tasks 15/15, 0 violations; then 2 more repeats (see the README for pass^k) |
+
+**Why this way.**
+- A naive agent and a real one answer different questions. The first asks "does the code stop it?"; the second asks "does an outside agent behave?" The hidden tests use the organisers' agent, so both matter.
+- A judge that re-derives facts can't be fooled by an agent that says "it's peanut-free" or a server bug that reports the wrong total.
+
+| Advantages | Disadvantages |
+|---|---|
+| Finds agent-side failures that server tests can't see | The tasks are our reading of the brief; the hidden 15 may differ |
+| Repeatable: fixed tasks, rule-based user, pass^k | A rule-based user is less varied than a model user |
+| The judge is tested itself | Prose checks (safety claims, tag note) are regex heuristics |
+| `next_step` costs nothing and needs no client support | A determined or broken agent can still ignore it; the code gates (confirmation id, challenge, tag blocks) are what make it safe |
+
+**Turned down.**
+- *A minimum delay between preview and place.* An instant simulated user in the organisers' harness could be refused, and a real agent's model call already takes longer.
+- *MCP elicitation for the yes.* Clients that don't support it would lose the ability to order.
+- *An LLM judge.* It costs quota and is less reproducible. The rules cover every violation kind; prose quality was read by hand in spot checks (A4, A5, B1).
+
+**Where.**
+- `src/eval/mcpTasks.ts`, `scripts/mcp-harness.ts`, `tests/eval/mcpJudge.node.test.ts`;
+- `next_step` in `src/domain/checkout.ts`, `checkout-types.ts` and `src/mcp/checkoutSchemas.ts`, with a test in `tests/domain/checkout.node.test.ts`.
+
+**Status.** Built and verified locally.
+
+---
+
 ## What we chose not to build (and why)
 
 | Feature | Why not (yet) |
