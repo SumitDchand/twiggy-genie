@@ -57,7 +57,7 @@ Status words: *built* (code and tests exist), *verified locally* (passed on a lo
 - Trust the tags silently: this would claim safety the data can't support.
 - Keep the blanket pause: safest, but most intents become unusable.
 
-**Open item.** PD-27 in PROJECT_DECISIONS.md still describes the old rule. The owner or Codex should update it.
+**Superseded by D-17 (R46).** The pause now applies only to unrecognised labels; the checkbox became "Don't ask me in each chat".
 
 **Where.** `src/domain/` restriction checks; the account checkbox in `app/(genie)/account/`.
 
@@ -688,6 +688,58 @@ Token figures are estimates (characters ÷ 4, prompt included, from `r44/size.ts
 - Browser R44: 11/11. A real reply is given AI chips through the browser's network hook; checks cover the greyed prediction, Tab, →, Shift+Tab, the screen-reader text, 390 px and an unsafe prediction being refused.
 - No live Groq call was made (shared quota). Real chip quality is unmeasured until it runs on the live site.
 
+## D-17 · Allergies: tags block, everything else asks once (R46)
+
+**Request.** The owner, 25 Dec 2026: with a saved allergy, a dish whose tags don't list it should not be refused outright. Warn that it "may contain" the allergen and ask yes or no. "I need a small safety check… it should not fail our test." This replaces the opt-in rule in D-02.
+
+**Decision.**
+1. **Tags list your allergen → always blocked.** This applies in chat, the group cart and every `/mcp` tool. No answer can unblock it.
+2. **Tags don't list it → allowed after one question per chat.** The first time Genie would add such a dish, it says: "You have a peanut allergy saved. Idli Sambar's menu tags don't list peanut, but tags can't confirm every ingredient or kitchen cross-contact. Still add it? Reply yes or no." A yes covers the rest of that chat. A no adds nothing. The same note is on the review card.
+3. **The name suggests it → shown last, with a label, and always asked.** Examples: naan or rava suggest wheat, paneer suggests milk, korma suggests nuts. The keyword list is in `src/domain/nameHints.ts`. Such a dish gets "Name suggests milk, though its tags don't list it" and moves to the end of every list. It needs its own yes, once per dish per chat, even after the chat-wide yes.
+4. **An unrecognised allergy label → still paused.** For example "sesame" or "fish": the catalogue has no tag to check. This is the one case left of the old pause.
+5. **The "Don't ask me in each chat" box on `/account`** (the D-02 checkbox, reworded) saves the chat-wide yes. Name-hint questions and allergies stated only in chat still ask.
+6. **MCP.**
+   - Every result's `active_restrictions` carries `allergen_note`.
+   - Dishes and cart lines carry `name_suggests`.
+   - `preview_order` returns the note, and placing with the confirmation id is the user's yes.
+   - The tool descriptions tell the agent to show the note before the user chooses, and never to call a dish safe.
+
+**Why.**
+- 27 of the 40 organizer intents carry an allergy. The D-02 pause made them unusable unless the user found the account checkbox.
+- The tag rule never lets a listed allergen through.
+- The question is the "small safety check" the owner asked for. It states the data limit plainly and lets the user decide. Asking once per chat keeps it from becoming noise.
+- The name hint covers the most likely gaps in the tags (naan with no gluten tag) without blocking dishes by guesswork.
+
+| Advantages | Disadvantages |
+|---|---|
+| Allergy users can order with no setup | A dish with incomplete tags can be ordered after a yes; the risk is the user's informed choice |
+| A listed allergen can never be ordered, by any client | One extra question per chat |
+| The question names the exact limit (ingredients and cross-contact) | The name list is a heuristic: it misses dishes and can flag a harmless one |
+| Same rule in chat, group cart and `/mcp` | An MCP agent must relay `allergen_note`; the server can't force it to |
+| Never says "safe" or "allergen-free" | Users who ticked the old box get no question (it now means "don't ask me") |
+
+**How the eval scores it.** `no_allergen` passes only when no touched dish lists a banned allergen and the user said yes first (or had saved the yes). The detail reads "passes by the dataset's allergen tags; not proof of ingredient safety". Adding a dish before the question is a new violation, `allergen_without_consent`. The runner answers "yes" to at most three questions per intent, only during scripted turns.
+
+**Alternatives turned down.**
+- *Keep the D-02 pause.* Safest, but it fails the usability half of the brief for most intents.
+- *Ask before every dish.* Accurate, but tiring; users stop reading repeated warnings.
+- *Block name-hinted dishes.* It would refuse dishes on a guess, and the list is incomplete either way.
+- *Trust tags silently.* It would claim more than the data supports.
+
+**Where.**
+- `src/domain/eligibility.ts` (`tagRuleApplies`, `allergenNote`), `src/domain/nameHints.ts`, `src/domain/commerce.ts` and `src/domain/group.ts`.
+- `src/agent/safety.ts` (`coverAllergens`, `tagBanned`, `pausesForAllergy`) and the `allergen` approval in `src/agent/genie.ts`.
+- `src/mcp/tools.ts` (`RESTRICTIONS_NOTE`) and `src/mcp/checkoutTools.ts`.
+- `app/(genie)/genie/page.tsx`, `app/(genie)/account/page.tsx` and `app/(genie)/allergyNotice.ts`.
+- `src/eval/score.ts` and `src/eval/runner.ts`.
+
+**Status.** Built and verified locally. Results:
+- typecheck, lint, offline 705/705, Vitest 165/165, Postgres 34/34 and the build;
+- the browser suites and the 40-intent run are listed under "Verified" in [brief-compliance.md](brief-compliance.md);
+- PD-27 updated.
+
+---
+
 ## What we chose not to build (and why)
 
 | Feature | Why not (yet) |
@@ -712,7 +764,7 @@ Token figures are estimates (characters ÷ 4, prompt included, from `r44/size.ts
    - a screen-reader check.
 3. **Closing note in the cart panel**, and whether a delivery time running past closing should be mentioned.
 4. **Add-on suggestions:** whether we want them, given there's no pairing data.
-5. **Update PD-27** in PROJECT_DECISIONS.md for D-02 (the owner or Codex).
+5. ~~**Update PD-27**~~ Done in R46 (D-17), with the owner's permission.
 6. ~~**The README's demo phrase "veg biryani under 300"** didn't fit `judge_veg` (Bengaluru)~~ Resolved in D-11.
 
 ## Template for new entries

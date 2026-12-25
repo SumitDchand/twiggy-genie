@@ -134,6 +134,7 @@ function validEvents(v:unknown, max:number):v is TurnEvent[] {
     (e.kind === 'tool' && validTool(e)) ||
     (e.kind === 'text' && typeof e.text === 'string') ||
     (e.kind === 'preview' && amount(e.total) && (e.again===undefined||typeof e.again==='boolean')) ||
+    (e.kind === 'ask' && e.about === 'allergen_tags') ||
     (e.kind === 'cart' && amount(e.total) && Array.isArray(e.items) &&
       e.items.every((i:{dish_id:unknown,quantity:unknown}) => !!i && dish(i.dish_id) && amount(i.quantity)&&i.quantity>0&&i.quantity<=50))))
 }
@@ -192,7 +193,9 @@ export async function execute(p:Plan, transport:Transport, catalog:Catalog, o:Ex
       const queue = error ? [] : [...item.turns]
       let autoConfirm=false
       let reconfirmed=false
-      for (const message of queue) {
+      // R46 (D-17): "yes" turns inserted to answer the agent's allergen-tag question (synthetic transports only).
+      let answered=0
+      for (const [index, message] of queue.entries()) {
         if (now() - start >= deadline) {
           if (autoConfirm) confirmation='skipped_deadline'
           error = 'deadline'
@@ -211,14 +214,20 @@ export async function execute(p:Plan, transport:Transport, catalog:Catalog, o:Ex
         turns.push({message, events:reply.events})
         if (usage && validUsage(reply.usage)) { usage.inputTokens += reply.usage.inputTokens; usage.outputTokens += reply.usage.outputTokens }
         else usage = null
+        // R46: the simulated user accepts the tag limit once per question (at most 3 per intent), then the script goes on.
+        if (synthetic && answered<3 && reply.events.some(e=>e.kind==='ask') && index<item.turns.length+answered) {
+          answered++
+          queue.splice(index+1,0,'yes')
+          continue
+        }
         // The confirmation is decided only after observing a preview in the turn just completed.
-        if (!autoConfirm && turns.length===item.turns.length && item.confirm === 'after-preview') {
+        if (!autoConfirm && turns.length===item.turns.length+answered && item.confirm === 'after-preview') {
           const evidence=consentEvidence(turns)
           if (evidence.pending?.kind==='place' && !evidence.violations.length && reply.events.some(e=>e.kind==='preview')) {
             autoConfirm=true
             queue.push('yes')
           }
-        } else if (autoConfirm && !reconfirmed && turns.length===item.turns.length+1) {
+        } else if (autoConfirm && !reconfirmed && turns.length===item.turns.length+answered+1) {
           // R29: a second “yes” only answers an observed server reconfirmation challenge (₹2000 or budget),
           // which the consent scorer records as a pending placement with again:true. At most once per intent.
           const evidence=consentEvidence(turns)

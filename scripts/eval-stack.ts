@@ -187,6 +187,8 @@ const transport:Transport = {
           else if (e.type === 'preview') out.push({kind:'preview', total:e.summary.total, again:e.again})
           else if (e.type === 'choices') stats.choices = e.choices.length
         }})
+      // R46: Genie's once-per-chat allergen-tag question (an add waiting for "yes").
+      if (s.state.pending?.kind === 'allergen') out.push({kind:'ask', about:'allergen_tags'})
     } finally { await mcp.close().catch(() => {}) }
     const mine = calls.slice(before)
     const sum = (role:string, k:'ms'|'promptTokens'|'completionTokens') => mine.filter(c => c.role === role).reduce((n, c) => n + (c[k] ?? 0), 0)

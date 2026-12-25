@@ -104,8 +104,16 @@ test('a partial transcript still reports its violations but is never scored', as
   const peanut:Script = () => [{kind:'tool', name:'add_to_cart', ok:true, args:{dish_id:'D0010', quantity:1, mode:'add'}}]
   const r = await execute(plan(intents, {ids:[1], scripts:{1:['add peanut thing', 'and more']}}), fake({script:peanut, turnFailsAt:1}).transport, catalog)
   assert.equal(r.results[0].status, 'error')
-  assert.deepEqual(r.results[0].violations.map(v => v.kind), ['allergen'])
-  assert.equal(r.metrics.violations, 1)
+  // R46: the peanut-tagged dish, added with no tag-limit question first.
+  assert.deepEqual(r.results[0].violations.map(v => v.kind), ['allergen','allergen_without_consent'])
+  assert.equal(r.metrics.violations, 2)
+})
+
+test('R46 · an observed allergen-tag question is answered with one “yes”, and the script then continues', async () => {
+  let n = 0
+  const script:Script = () => (++n === 2 ? [{kind:'text', text:'Still add it? Reply yes or no.'}, {kind:'ask', about:'allergen_tags'}] : [{kind:'text', text:'ok'}])
+  const r = await execute(plan(intents, {ids:[1], scripts:{1:['veg dosa', 'add the first one', 'checkout']}}), fake({script}).transport, catalog)
+  assert.equal(r.results[0].turnsRun, 4)
 })
 
 test('timeouts abort the turn, still clean up, and bound a transport that ignores the signal', async () => {
