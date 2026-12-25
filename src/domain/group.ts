@@ -12,7 +12,8 @@
  * Tokens are random 256-bit values; only their SHA-256 digest is stored.
  */
 import {createHash, randomBytes} from 'node:crypto'
-import {allergenTagsAcknowledged, dietAllows} from './eligibility.ts'
+import {dietAllows} from './eligibility.ts'
+import {ALLERGEN_WORD, nameSuggests} from './nameHints.ts'
 import type {CommerceService} from './commerce.ts'
 import type {CartView, Dish, DishView, UserContext} from './types.ts'
 
@@ -47,13 +48,20 @@ export function friendBlock(me: UserContext, dish: Pick<Dish, 'veg_type' | 'jain
   if (!dietAllows(me.diet, dish as Dish)) return 'Not in your diet.'
   const matched = me.allergens.filter(a => dish.allergens.includes(a))
   if (matched.length) return 'Lists ' + matched.join(', ').replaceAll('_', ' ') + ' (on your profile).'
-  if (me.allergens.length && !allergenTagsAcknowledged(me))
-    return 'Your profile has an allergy: turn on tag-based ordering in your delivery profile to add dishes.'
+  // R46 (D-17): a dish whose tags list none of the friend's allergens can be added; the page says tags can't
+  // confirm every ingredient or cross-contact, and a dish whose name suggests one is labelled (groupHint).
   return null
 }
 
+/** R46: "Name suggests wheat" for the viewer's own allergens, or null. */
+export function groupHint(me: UserContext, dish: Pick<Dish, 'name' | 'allergens'>): string | null {
+  if (me.unrecognizedAllergens.length) return null
+  const found = nameSuggests(me.allergens, dish)
+  return found.length ? 'Name suggests ' + found.map(a => ALLERGEN_WORD[a]).join(', ') + ', though its tags don’t list it.' : null
+}
+
 export type GroupDish = {id: string, name: string, price: number, veg: DishView['veg_type'], spice: number,
-  allergens: string[], eta: number | null, blocked: string | null}
+  allergens: string[], eta: number | null, blocked: string | null, hint?: string | null}
 export type GroupView = {
   open: boolean, isHost: boolean, restaurant: string, expiresAt: string,
   menu: GroupDish[],
@@ -97,7 +105,7 @@ export function createGroupService(repo: GroupRepo, commerce: CommerceService, n
       open, isHost, restaurant: plain(menu.value.restaurant.name), expiresAt: g.expiresAt.toISOString(),
       // The restaurant description is untrusted data and is never sent to this page.
       menu: menu.value.dishes.map(d => ({id: d.id, name: d.name, price: d.price, veg: d.veg_type, spice: d.spice_level,
-        allergens: [...d.allergens], eta: d.eta_minutes,
+        allergens: [...d.allergens], eta: d.eta_minutes, hint: groupHint(me, d),
         blocked: !menu.value.restaurant.is_open ? 'The restaurant is closed right now.' : !d.allowed ? 'Not available for this order (the host’s profile rules it out).' : isHost ? null : friendBlock(me, d)})),
       cart: shareCart(cart.value, items, me.userId),
       people: new Set(items.map(i => i.userId).filter(u => u !== g.hostUserId)).size,

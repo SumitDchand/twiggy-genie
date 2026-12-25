@@ -107,6 +107,7 @@ export default function Group() {
             <span className={s.dishMeta}><span><span className={s.veg} data-veg={d.veg === 'nonveg' ? 'non' : d.veg === 'egg' ? 'egg' : 'veg'} aria-hidden="true"/>{labels[d.veg] ?? d.veg}</span>
               <span><Icon name="flame" size={13}/>{spiceWord(d.spice)} {d.spice}/5</span>{d.eta !== null && <span><Icon name="clock" size={13}/>{d.eta} min</span>}</span>
             <small className={s.tags}>{d.allergens.length ? 'Allergen tags: ' + d.allergens.join(', ').replaceAll('_', ' ') : 'No allergen tags listed'}</small>
+            {d.hint && !d.blocked && <small className={g.blocked}>{d.hint}</small>}
             {d.blocked ? <small className={g.blocked}>{d.blocked}</small>
               : view.open && <button type="button" disabled={busy} aria-label={'Add ' + d.name + ' to the group order'} onClick={() => add(d.id, d.name)}><Icon name="plus" size={15}/>Add</button>}
           </li>)}</ol>

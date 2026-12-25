@@ -49,14 +49,14 @@ const idText = { minLength: 1, maxLength: 100, pattern: "^\\s*[A-Za-z0-9_-]+\\s*
 
 const blockReason = obj({ code: en(BLOCK_REASON_CODES), message: str(), matched: arr(str()) }, ["matched"]);
 
-const activeRestrictions = obj({ diet: en(DIETS), allergens: arr(en(ALLERGENS)), unrecognized_allergens: arr(str()), allergen_tags_acknowledged: { type: "boolean", const: true } }, ["allergen_tags_acknowledged"]);
+const activeRestrictions = obj({ diet: en(DIETS), allergens: arr(en(ALLERGENS)), unrecognized_allergens: arr(str()), allergen_tags_acknowledged: { type: "boolean", const: true }, allergen_note: str() }, ["allergen_tags_acknowledged", "allergen_note"]);
 
 const dishView = obj({
   id: str(), name: str(), veg_type: en(VEG_TYPES), jain_friendly: bool,
   spice_level: int(LIMITS.MIN_SPICE, LIMITS.MAX_SPICE), allergens: arr(en(ALLERGENS)),
   price: int(0), prep_minutes: int(0), rating: num(0, 5), eta_minutes: nullable(int(0)),
-  allowed: bool, blocked_reasons: arr(blockReason),
-});
+  allowed: bool, blocked_reasons: arr(blockReason), name_suggests: arr(en(ALLERGENS)),
+}, ["name_suggests"]);
 
 const restaurantSummary = obj({
   id: str(), name: str(), cuisine: str(), city: str(), rating: num(0, 5), price_band: int(1, 4),
@@ -66,7 +66,8 @@ const restaurantSummary = obj({
 const cartItem = obj({
   dish_id: str(), name: str(), quantity: int(1, LIMITS.MAX_LINE_QUANTITY), unit_price: int(0), line_total: int(0),
   veg_type: en(VEG_TYPES), allergens: arr(en(ALLERGENS)), prep_minutes: int(0), allowed: bool, blocked_reasons: arr(blockReason),
-});
+  name_suggests: arr(en(ALLERGENS)),
+}, ["name_suggests"]);
 
 export const CART_VIEW_SCHEMA = obj({
   version: int(0), restaurant_id: nullable(str()), restaurant_name: nullable(str()), items: arr(cartItem),

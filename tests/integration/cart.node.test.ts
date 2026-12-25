@@ -90,7 +90,8 @@ test('A-2/4/5 real v1 data through token handler → search → menu → edit �
 
 test('N-5/N-7 unsupported labels and unserved city cannot create a line or recommendations', async () => {
   const {auth, issue, service, repo} = offline()
-  for (const profile of [{allergens:['peanut']},{allergens:['sesame']},{allergens:['peanut','nuts']},{city:'Kolkata'}]) {
+  // R46 (D-17): a recognised allergy (['peanut']) follows the menu-tag rule; see the next test.
+  for (const profile of [{allergens:['sesame']},{allergens:['peanut','nuts']},{city:'Kolkata'}]) {
     const user = await auth.resolveBearer((await (await issue({...base,...profile})).json()).token)
     assert.ok(user)
     const hits = value(await service.searchRestaurants(user,{}))
@@ -101,6 +102,19 @@ test('N-5/N-7 unsupported labels and unserved city cannot create a line or recom
     blocked(await service.addToCart(user,dosa),profile.city ? 'OUT_OF_SERVICE_AREA' : 'UNSUPPORTED_ALLERGEN')
     assert.equal((await repo.getCart(user.userId)).version,0)
   }
+})
+
+test('R46 a recognised allergy blocks only dishes whose tags list it, and every result carries the tag note', async () => {
+  const {auth, issue, service} = offline()
+  const user = await auth.resolveBearer((await (await issue({...base,allergens:['peanut']})).json()).token)
+  assert.ok(user)
+  const hits = value(await service.searchRestaurants(user,{}))
+  assert.ok(hits.restaurants.length > 0 && hits.reason === undefined)
+  assert.ok(hits.restaurants.every(r=>r.top_dishes.every(d=>!d.allergens.includes('peanut'))))
+  assert.match(hits.active_restrictions.allergen_note ?? '', /can't confirm every ingredient/)
+  const menu = value(await service.getMenu(user,{restaurant_id:'R001'}))
+  assert.ok(menu.dishes.filter(d=>d.allergens.includes('peanut')).every(d=>!d.allowed))
+  assert.ok(menu.dishes.some(d=>d.allowed))
 })
 
 test('I-2/I-3 concurrent additions survive, then restrictions block stale writes and allow removal', async () => {

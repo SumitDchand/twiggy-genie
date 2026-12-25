@@ -84,9 +84,9 @@ test('friends add to the host’s cart; their own diet and allergies are checked
   // Diet: the veg friend cannot add the non-veg dish, even though the host could.
   const denied = await w.service.add(t, w.friend, meat.id, 'Asha')
   assert.ok(!denied.ok && denied.error === 'NOT_ALLOWED')
-  // Allergy without the tag-ordering acknowledgement: paused, like Genie.
-  const paused = await w.service.add(t, w.unacked, vegPlain.id, 'Ravi')
-  assert.ok(!paused.ok && /tag-based ordering/.test(paused.message))
+  // R46 (D-17): an allergy without the saved "don't ask" consent no longer pauses: a dish whose tags don't list it
+  // can be added (the page shows the tag limit above the menu).
+  assert.equal((await w.service.view(t, w.unacked)).ok, true)
   // Allergy with the acknowledgement: a dish tagged with it is refused, an untagged one is allowed.
   const nut = await w.service.add(t, w.nutty, peanut.id, 'Meera')
   assert.ok(!nut.ok && /peanut/.test(nut.message))

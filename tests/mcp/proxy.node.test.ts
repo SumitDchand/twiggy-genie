@@ -303,8 +303,11 @@ test("N-06 empty cart, unserved city, unsupported allergen and forbidden dishes 
   assert.equal(code(await h.call("nv", "add_to_cart", { dish_id: "D0001", quantity: 1 })), "OK");
   assert.equal(code(await h.call("nv", "add_to_cart", { dish_id: "D0026" })), "OUT_OF_SERVICE_AREA");
   h.setProfile({ ...h.profile("nv"), allergens: ["gluten"], profileVersion: 2 });
-  await h.call("nv", "add_to_cart", { dish_id: "D0009", quantity: 1 }); // refused: gluten
-  assert.equal(code(await h.call("nv", "preview_order")), "UNSUPPORTED_ALLERGEN");
+  assert.equal(code(await h.call("nv", "add_to_cart", { dish_id: "D0009", quantity: 1 })), "ALLERGEN_CONFLICT"); // tagged gluten
+  // R46: the cart's D0001 has no gluten tag, so it can be previewed; the preview carries the tag note.
+  const gluten = await h.call("nv", "preview_order");
+  assert.equal(code(gluten), "OK");
+  assert.match(sc(gluten).active_restrictions.allergen_note, /can't confirm every ingredient/);
   h.setProfile({ ...h.profile("nv"), unrecognizedAllergens: ["sesame"], profileVersion: 3 });
   assert.equal(code(await h.call("nv", "preview_order")), "UNSUPPORTED_ALLERGEN");
 });
@@ -337,8 +340,8 @@ test("G-02 R-01 through the registry: CART_CONFLICT current_cart reflects the cu
   const cart = sc(r).error.current_cart;
   assert.equal(cart.checkout_blocked, true);
   assert.equal(cart.items.find((i: SC) => i.dish_id === "D0010").allowed, false);
-  assert.deepEqual(cart.checkout_block_reasons, ["UNSUPPORTED_ALLERGEN","ALLERGEN_CONFLICT"]);
-  assert.equal(code(await h.call("nv", "preview_order")), "UNSUPPORTED_ALLERGEN");
+  assert.deepEqual(cart.checkout_block_reasons, ["ALLERGEN_CONFLICT"]);
+  assert.equal(code(await h.call("nv", "preview_order")), "ALLERGEN_CONFLICT");
 });
 
 test("G-03 repeated first place_order calls reuse one open challenge (C2); IDs with surrounding spaces resolve the same row", async () => {

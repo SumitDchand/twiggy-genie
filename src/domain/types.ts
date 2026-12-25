@@ -270,9 +270,9 @@ export interface Runtime {
  *  E3 r.is_open                                    else RESTAURANT_CLOSED
  *  E4 DIET_ALLOWS[u.diet] includes d.veg_type, and for jain d.jain_friendly
  *                                                  else DIET_CONFLICT
- *  E5 A listed overlap gives ALLERGEN_CONFLICT. With any saved allergy even an
- *     otherwise eligible dish is UNSUPPORTED_ALLERGEN when no tag matches.
- *     The current catalog provides no completeness or cross-contact assurance.
+ *  E5 A listed overlap gives ALLERGEN_CONFLICT. R46 (D-17, owner rule): a dish whose tags list none of a
+ *     recognised list is allowed; the catalog provides no completeness or cross-contact assurance, so every
+ *     response carries active_restrictions.allergen_note and Genie asks once per chat before adding one.
  *
  * add_to_cart error precedence (D5 amended by CX-35, first match wins):
  *  VALIDATION (schema) → NOT_FOUND (profile) → CART_CONFLICT (stale version) →
@@ -394,8 +394,10 @@ export interface ActiveRestrictions {
   diet: Diet;
   allergens: Allergen[];
   unrecognized_allergens: string[];
-  /** R32: present (true) only while the acknowledgement applies (allergenTagsAcknowledged()). */
+  /** R32: present (true) only while the saved "don't ask me in each chat" consent applies (allergenTagsAcknowledged()). */
   allergen_tags_acknowledged?: true;
+  /** R46: present while the tag rule applies (allergenNote()): menu tags can't confirm every ingredient or cross-contact. */
+  allergen_note?: string;
 }
 
 /** A dish as returned by search/menu. Every field is derived from seed + profile. */
@@ -414,6 +416,8 @@ export interface DishView {
   allowed: boolean;
   /** All applicable reasons, in E1–E5 order; [] when allowed. */
   blocked_reasons: BlockReason[];
+  /** R46: the user's allergens this dish's name suggests although its tags don't list them (nameHints.ts). */
+  name_suggests?: Allergen[];
 }
 
 /**
@@ -520,6 +524,8 @@ export interface CartItemView {
   /** Re-evaluated at read time against the CURRENT profile and restaurant state. */
   allowed: boolean;
   blocked_reasons: BlockReason[];
+  /** R46: as DishView.name_suggests. */
+  name_suggests?: Allergen[];
 }
 
 /** Returned by add_to_cart (success) and view_cart, and inside CART_CONFLICT. */

@@ -50,7 +50,8 @@ async function kitchen(allergens='') {
 }
 
 test('restaurant lookup submits the named id input even when it shadows form.id',async()=>{
-  const {get,element,submit,calls}=await kitchen('peanut')
+  // R46: an unrecognised label is what pauses recommendations now (a recognised allergy follows the menu-tag rule).
+  const {get,element,submit,calls}=await kitchen('sesame')
   const results=get('results')
   assert.match(results.innerHTML,/<form id="lookup">[\s\S]*?<input name="id"/)
   assert.doesNotMatch(results.innerHTML,/data-menu=/)

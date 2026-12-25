@@ -42,7 +42,7 @@ const ADDRESS_SOURCES = ["profile", "city_centroid"] as const;
 /* ---------- output pieces ---------- */
 
 const blockReason = obj({ code: en(BLOCK_REASON_CODES), message: str(), matched: arr(str()) }, ["matched"]);
-const activeRestrictions = obj({ diet: en(DIETS), allergens: arr(en(ALLERGENS)), unrecognized_allergens: arr(str()), allergen_tags_acknowledged: { type: "boolean", const: true } }, ["allergen_tags_acknowledged"]);
+const activeRestrictions = obj({ diet: en(DIETS), allergens: arr(en(ALLERGENS)), unrecognized_allergens: arr(str()), allergen_tags_acknowledged: { type: "boolean", const: true }, allergen_note: str() }, ["allergen_tags_acknowledged", "allergen_note"]);
 const orderItem = obj({ dish_id: str(), name: str(), quantity: int(1, 50), unit_price: int(0), line_total: int(0) });
 const deliveryAddress = obj({ label: str(), source: en(ADDRESS_SOURCES) });
 

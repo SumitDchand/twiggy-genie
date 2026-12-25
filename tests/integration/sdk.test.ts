@@ -67,7 +67,9 @@ for (const mode of ['legacy','auto'] as const) {
       expect(await call('view_cart')).toMatchObject({version:0,total:0})
       active=await identity(profile.allergens)
       expect(await call('add_to_cart',{dish_id:'D0010'},true)).toMatchObject({error:{code:'ALLERGEN_CONFLICT'}})
-      expect(await call('add_to_cart',{dish_id:'D0001'},true)).toMatchObject({error:{code:'UNSUPPORTED_ALLERGEN'}})
+      // R46 (D-17): an untagged dish is allowed for a recognised allergy, with the tag note on the result.
+      expect(await call('add_to_cart',{dish_id:'D0001'})).toMatchObject({version:1,
+        active_restrictions:{allergens:['peanut'],allergen_note:expect.stringMatching(/can't confirm every ingredient or kitchen cross-contact/)}})
       active=hold
       expect(await call('search_restaurants')).toMatchObject({reason:'UNSUPPORTED_ALLERGEN',restaurants:[]})
       expect(await call('add_to_cart',{dish_id:'D0001'},true)).toMatchObject({error:{code:'UNSUPPORTED_ALLERGEN'}})

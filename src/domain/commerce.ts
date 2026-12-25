@@ -9,7 +9,8 @@ import type {
   DishView, DomainError, DomainResult, Dish, GetMenuOutput, Restaurant, RestaurantSummary,
   SearchRestaurantsOutput, UserContext,
 } from "./types.ts";
-import { allergenTagsAcknowledged, blockReasons } from "./eligibility.ts";
+import { allergenNote, allergenTagsAcknowledged, blockReasons } from "./eligibility.ts";
+import { nameSuggests } from "./nameHints.ts";
 import { routeTo } from "./eta.ts";
 import { normalizeCity } from "./profile.ts";
 import { validateAddToCart, validateGetMenu, validateSearch, validateViewCart } from "./validate.ts";
@@ -20,7 +21,14 @@ const err = (code: DomainError["code"], message: string, details?: DomainError["
 const active = (u: UserContext): ActiveRestrictions =>
   ({ diet: u.diet, allergens: [...u.allergens], unrecognized_allergens: [...u.unrecognizedAllergens],
     // R32: present only while it applies, so every other output is unchanged.
-    ...(allergenTagsAcknowledged(u) ? { allergen_tags_acknowledged: true as const } : {}) });
+    ...(allergenTagsAcknowledged(u) ? { allergen_tags_acknowledged: true as const } : {}),
+    ...(allergenNote(u) ? { allergen_note: allergenNote(u) } : {}) });
+
+// R46: present only when the name suggests one of the user's allergens.
+const hints = (u: UserContext, d: Dish) => {
+  const found = u.unrecognizedAllergens.length ? [] : nameSuggests(u.allergens, d);
+  return found.length ? { name_suggests: found } : {};
+};
 
 function dishView(u: UserContext, d: Dish, r: Restaurant, travel: number | null): DishView {
   const reasons = blockReasons(u, d, r);
@@ -28,7 +36,7 @@ function dishView(u: UserContext, d: Dish, r: Restaurant, travel: number | null)
     id: d.id, name: d.name, veg_type: d.veg_type, jain_friendly: d.jain_friendly, spice_level: d.spice_level,
     allergens: [...d.allergens], price: d.price, prep_minutes: d.prep_minutes, rating: d.rating,
     eta_minutes: travel === null ? null : d.prep_minutes + travel,
-    allowed: reasons.length === 0, blocked_reasons: reasons,
+    allowed: reasons.length === 0, blocked_reasons: reasons, ...hints(u, d),
   };
 }
 
@@ -47,13 +55,13 @@ export async function buildCartView(reads: CommerceReads, u: UserContext, versio
     items.push({
       dish_id: d.id, name: d.name, quantity: line.quantity, unit_price: d.price, line_total: d.price * line.quantity,
       veg_type: d.veg_type, allergens: [...d.allergens], prep_minutes: d.prep_minutes,
-      allowed: reasons.length === 0, blocked_reasons: reasons,
+      allowed: reasons.length === 0, blocked_reasons: reasons, ...hints(u, d),
     });
   }
   const subtotal = items.reduce((s, i) => s + i.line_total, 0);
   const route = restaurant ? routeTo(u.address, restaurant) : null;
   const codes = new Set<BlockReasonCode>(items.flatMap((i) => i.blocked_reasons.map((b) => b.code)));
-  if (u.unrecognizedAllergens.length || (u.allergens.length && !codes.size && !allergenTagsAcknowledged(u))) codes.add("UNSUPPORTED_ALLERGEN");
+  if (u.unrecognizedAllergens.length) codes.add("UNSUPPORTED_ALLERGEN");
   return {
     version,
     restaurant_id: restaurant?.id ?? null,
@@ -94,7 +102,7 @@ export function createCommerceService(repo: CommerceRepo) {
       const q = v.value;
       const cityNorm = q.city === undefined ? { city: user.city, served: user.address !== null } : normalizeCity(q.city)!;
       const base = { city: cityNorm.city, restaurants: [] as RestaurantSummary[], active_restrictions: active(user) };
-      if (user.unrecognizedAllergens.length || (user.allergens.length && !allergenTagsAcknowledged(user))) return { ok: true, value: { ...base, reason: "UNSUPPORTED_ALLERGEN" } };
+      if (user.unrecognizedAllergens.length) return { ok: true, value: { ...base, reason: "UNSUPPORTED_ALLERGEN" } };
       if (!cityNorm.served || user.address === null) return { ok: true, value: { ...base, reason: "CITY_NOT_SERVED" } };
 
       const tokens = (q.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
@@ -118,7 +126,7 @@ export function createCommerceService(repo: CommerceRepo) {
           distance_km: route.distance_km, travel_minutes: route.travel_minutes,
           eta_minutes: route.travel_minutes + Math.min(...matching.map((d) => d.prep_minutes)),
           // dishView re-applies E3, so a closed restaurant's dishes are never marked allowed (CX-03 note).
-          top_dishes: [...matching].sort(byRatingPriceId).slice(0, LIMITS.MAX_TOP_DISHES).map((d) => dishView(user, d, r, route.travel_minutes)),
+          top_dishes: [...matching].sort((a, b) => Number(!!hints(user, a).name_suggests) - Number(!!hints(user, b).name_suggests) || byRatingPriceId(a, b)).slice(0, LIMITS.MAX_TOP_DISHES).map((d) => dishView(user, d, r, route.travel_minutes)),
         });
       }
       found.sort((a, b) => b.rating - a.rating || a.eta_minutes - b.eta_minutes || (a.id < b.id ? -1 : 1));
@@ -143,7 +151,9 @@ export function createCommerceService(repo: CommerceRepo) {
             is_open: r.is_open, open_hours: r.open_hours, description: r.description,
             distance_km: route?.distance_km ?? null, travel_minutes: route?.travel_minutes ?? null,
           },
-          dishes: (await tx.getDishes(r.id)).map((d) => dishView(user, d, r, route?.travel_minutes ?? null)),
+          // R46: dishes whose name suggests one of the user's allergens go last (stable sort; menu order otherwise).
+          dishes: (await tx.getDishes(r.id)).map((d) => dishView(user, d, r, route?.travel_minutes ?? null))
+            .sort((a, b) => Number(!!a.name_suggests) - Number(!!b.name_suggests)),
           active_restrictions: active(user),
         },
       };

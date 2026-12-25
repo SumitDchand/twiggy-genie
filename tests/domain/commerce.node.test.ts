@@ -63,13 +63,21 @@ test("X-02 city centroid helper reproduces the oracle centroid", () => {
   assert.equal(cityCentroid(RESTAURANTS, "Kolkata"), null);
 });
 
-test("X-03 S-* examples with restricted searches superseded by the catalog hold", async () => {
+// R46: the tag note and name hints are additions to the oracle shapes. They are checked here and then set aside.
+function withoutR46(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(withoutR46);
+  if (!v || typeof v !== "object") return v;
+  return Object.fromEntries(Object.entries(v).filter(([k]) => k !== "allergen_note" && k !== "name_suggests").map(([k, x]) => [k, withoutR46(x)]));
+}
+const noteOf = (r: unknown) => (r as {value?:{active_restrictions?:{allergen_note?:string}}}).value?.active_restrictions?.allergen_note;
+
+test("X-03 S-* examples match again under the R46 tag rule (the R32 catalog hold is gone)", async () => {
   const svc = createCommerceService(repoWith());
   for (const s of DX.search_restaurants) {
-    const result = await svc.searchRestaurants(FIX[s.user]!, s.input);
-    if (s.user === "u_example" && s.expect.ok) {
-      same(result, {ok:true,value:{...s.expect.value,restaurants:[],reason:"UNSUPPORTED_ALLERGEN"}}, s.id);
-    } else same(result, s.expect, s.id);
+    const user = FIX[s.user]!;
+    const result = await svc.searchRestaurants(user, s.input);
+    if (result.ok) assert.equal(!!noteOf(result), user.allergens.length > 0 && !user.unrecognizedAllergens.length, s.id + " note");
+    same(withoutR46(result), s.expect, s.id);
   }
 });
 
@@ -77,16 +85,12 @@ test("X-04 get_menu matches M-* examples (full and summary forms)", async () => 
   const svc = createCommerceService(repoWith());
   const full = DX.get_menu.find((m: { id: string }) => m.id === "M-1");
   const m1 = await svc.getMenu(FIX.u_example!, full.input);
-  const restricted = structuredClone(full.expect);
-  for (const d of restricted.value.dishes) if (d.allowed) {
-    d.allowed = false;
-    d.blocked_reasons = [{code:"UNSUPPORTED_ALLERGEN"}];
-  }
-  same(m1, restricted, "M-1");
+  const restricted = full.expect;
+  same(withoutR46(m1), restricted, "M-1");
   for (const m of DX.get_menu) {
     const out = await svc.getMenu(FIX[m.user]!, m.input);
-    if (m.expect === "same as M-1" || m.id === "M-1") { same(out, restricted, m.id); continue; }
-    if (m.expect) { same(out, m.expect, m.id); continue; }
+    if (m.expect === "same as M-1" || m.id === "M-1") { same(withoutR46(out), restricted, m.id); continue; }
+    if (m.expect) { same(withoutR46(out), m.expect, m.id); continue; }
     assert.ok(out.ok, m.id);
     const s = m.expect_summary;
     if ("dish_count" in s) assert.equal(out.value.dishes.length, s.dish_count, m.id);
@@ -149,7 +153,8 @@ function independentlyAllowed(diet: string, allergen: string | null, d: Dish): b
     diet === "eggetarian" ? d.veg_type === "veg" || d.veg_type === "egg" :
     diet === "veg" ? d.veg_type === "veg" :
     /* jain */ d.veg_type === "veg" && d.jain_friendly === true;
-  return dietOk && allergen === null;
+  // R46 (D-17): a recognised allergen blocks exactly the dishes whose menu tags list it.
+  return dietOk && (allergen === null || !d.allergens.includes(allergen as never));
 }
 
 test("G-01 guard matrix: 4 diets × 8 allergen selections × 3,000 dishes = 96,000; add succeeds iff allowed; no unsafe write", async () => {

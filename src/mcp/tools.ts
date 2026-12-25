@@ -36,7 +36,7 @@ export interface ToolResult {
 }
 
 const RESTRICTIONS_NOTE =
-  "The server applies the saved diet and allergies. A saved allergy prevents recommendations and ordering because menu tags cannot verify ingredient completeness or cross-contact, unless the user saved an acknowledgement of that limit (active_restrictions.allergen_tags_acknowledged); then only dishes whose tags list none of their allergens are allowed. Never describe such a dish as safe or allergen-free. " +
+  "The server applies the saved diet and allergies. A dish whose menu tags list one of the user's allergens is always blocked. Other dishes are allowed, but menu tags cannot confirm every ingredient or kitchen cross-contact: when active_restrictions.allergen_note is present, show it to the user before they choose a dish, and point out any dish with name_suggests (its name usually means that allergen although its tags don't list it). Never describe a dish as safe or allergen-free. An unrecognised allergy label blocks recommendations and ordering. " +
   "Blocked menu dishes have allowed:false and blocked_reasons. Other clients’ chat restrictions are unavailable.";
 
 export const TOOL_DEFS: readonly ToolDef[] = [

@@ -31,7 +31,8 @@ export const CHECKOUT_TOOL_DEFS: readonly CheckoutToolDef[] = [
     name: "preview_order",
     title: "Preview order",
     description:
-      "A saved allergy prevents preview and placement because menu information is incomplete, unless the user saved an acknowledgement of tag-based ordering. " +
+      "A dish whose menu tags list one of the user's allergens blocks preview and placement, and so does an unrecognised allergy label. " +
+      "When active_restrictions.allergen_note is present, include it in the summary you show: the user's approval of that summary is their consent to order with tag-based allergen checks. " +
       "Check the cart again against the user's current diet, allergens, city and open restaurants, and return the exact items, server-computed total, " +
       "modelled ETA, delivery address and budget flags, plus a single-use confirmation_id valid for 10 minutes. Places nothing. " +
       "Show this summary to the user and get explicit approval before place_order. If the user stated a spending limit, pass it as max_total: " +
