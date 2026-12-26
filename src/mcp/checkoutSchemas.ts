@@ -72,7 +72,7 @@ const checkoutError = obj({
     field: str(), reason: str(), allowed: arr(str()), blocked_reasons: arr(blockReason), unrecognized_allergens: arr(str()),
     changed: arr(en(["cart", "profile", "total"])), max_total: int(0), total: int(0),
   }, ["field", "reason", "allowed", "blocked_reasons", "unrecognized_allergens", "changed", "max_total", "total"]),
-  challenge: obj({ challenge_id: str(), reasons: arr(en(RECONFIRM_REASONS)), expires_at: str(), total: int(0), budget: int(0) }),
+  challenge: obj({ challenge_id: str(), reasons: arr(en(RECONFIRM_REASONS)), expires_at: str(), total: int(0), budget: int(0), ask_user: str() }),
 }, ["details", "challenge"]);
 
 /** Two separately closed branches: a mixed {error, ...partial success} matches neither (CX-06 #3). */

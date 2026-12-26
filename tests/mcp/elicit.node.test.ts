@@ -15,6 +15,8 @@ import { createCheckoutService } from "../../src/domain/checkout.ts";
 import { createMcpToolHandler } from "../../src/mcp/registry.ts";
 import { handleMcpRequest, RECONFIRM_KEY } from "../../src/mcp/sdkServer.ts";
 import { makeMemoryRepo } from "../domain/memoryRepo.ts";
+import { CHECKOUT_OUTPUT_SCHEMAS } from "../../src/mcp/checkoutSchemas.ts";
+import { check } from "./schemaLite.ts";
 
 const root = new URL("../../", import.meta.url);
 const json = (p: string) => JSON.parse(readFileSync(new URL(p, root), "utf8"));
@@ -82,6 +84,8 @@ for (const answer of [{ action: "decline" }, { action: "cancel" }, { action: "ac
     const id = await bigPreview(c);
     const r = await c.call("place_order", { confirmation_id: id });
     assert.equal(code(r), "RECONFIRMATION_DECLINED");
+    // R49: the MCP Inspector validates error results too, and refused this one before the code was in the schema.
+    assert.deepEqual(check(CHECKOUT_OUTPUT_SCHEMAS.place_order as never, r.structuredContent), [], "matches the advertised output schema");
     assert.equal(c.asked.length, 1);
     assert.equal((await c.call("view_cart")).structuredContent!.items.length, 1, "cart kept, so no order was placed");
   });

@@ -29,6 +29,7 @@ export const S2_ERROR_CODES = [
   "CONFIRMATION_EXPIRED",
   "CONFIRMATION_MISMATCH",  // cart, profile, price or total changed since preview
   "RECONFIRMATION_REQUIRED",
+  "RECONFIRMATION_DECLINED", // R48/R49: MCP adapter only, the user said no in the elicitation form; nothing placed
   "CHALLENGE_INVALID",
   "NOT_CANCELLABLE",
 ] as const;
@@ -54,6 +55,8 @@ export interface CheckoutError {
     expires_at: string;     // ISO-8601
     total: number;
     budget: number;
+    /** R49: the exact second-confirmation question for the agent to relay (server-written, no restaurant text). */
+    ask_user: string;
   };
 }
 

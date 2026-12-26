@@ -113,7 +113,7 @@ test("CT-04 output schemas are not vacuous: they reject malformed results", asyn
 });
 
 test("CT-05 result mapping: errors (including RECONFIRMATION_REQUIRED) are isError with the code first; success mirrors JSON", () => {
-  const e = toCheckoutToolResult({ ok: false, error: { code: "RECONFIRMATION_REQUIRED", message: "m", challenge: { challenge_id: "c", reasons: ["ABOVE_2000"], expires_at: "t", total: 2001, budget: 3000 } } });
+  const e = toCheckoutToolResult({ ok: false, error: { code: "RECONFIRMATION_REQUIRED", message: "m", challenge: { challenge_id: "c", reasons: ["ABOVE_2000"], expires_at: "t", total: 2001, budget: 3000, ask_user: "q" } } });
   assert.equal(e.isError, true);
   assert.ok(e.content[0]!.text.startsWith("RECONFIRMATION_REQUIRED: m\n"));
   assert.deepEqual(JSON.parse(e.content[0]!.text.split("\n").slice(1).join("\n")), e.structuredContent);
