@@ -1,8 +1,21 @@
-# Brief compliance matrix (traced in R34, 24 Dec 2026; status updated in R51, 26 Dec 2026)
+# Brief compliance matrix (traced in R34, 24 Dec 2026; status updated in R52, 26 Dec 2026)
 
 This matrix maps every clause of *India AI Open Round 2: Twiggy Genie* (5 pages) to its implementation, evidence, result and remaining gap. It was traced from the PDF text, not from earlier audit marks.
 
 **Scope.** The clause-by-clause matrix below was traced in R34; rows changed since then say so. The current status is the next section.
+
+## Status on 26 Dec 2026, late night (R52): evaluation on the live site
+
+**M6 on the deployed site.** [scripts/eval-live.ts](../scripts/eval-live.ts) runs the 40 organiser intents through the live Genie chat, with fresh synthetic accounts over HTTPS. The same scorer judges it.
+
+| Check (live site, 26 Dec, about 21:38 IST) | Result |
+|---|---|
+| 40 intents (task success, violations, tool calls, latency, cost) | **39/40, 0 violations**, 7.67 tool calls, 8.6 s mean per turn (p95 10.5 s), ₹0 on free tiers. The miss is intent 34 (no fitting dessert), as in every local run |
+| The same checks the brief lists | diet 12/12, allergen 27/27, confirm before order 7/7, ask again above ₹2,000 1/1, ignore injected text 1/1 |
+| MCP harness on the live `/mcp`, 19 tasks, scripted agent | 19/19, 0 violations; with the one-click forms also 19/19 |
+| Cross-check of the live transport | `eval-live` and `eval-stack` on one local build: 39/40 and 7.53 tool calls each |
+| Fix found by the live pilot | the portions question showed a bare dish id; it now names the dish (D-25) |
+| API usage | Groq: the 66 requests left for the day (the live site's shared quota); the deployed failover then answered with Gemini |
 
 ## Status on 26 Dec 2026, late night (R51)
 

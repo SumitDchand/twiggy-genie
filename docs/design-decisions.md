@@ -1166,6 +1166,56 @@ Pushed in R50.
 
 ---
 
+## D-25 · Measure M6 on the live site, the way a judge would (R52)
+**Request.** The owner: "Let's build and check our evaluation numbers on the live site so that our score will be higher."
+
+**Why it matters.** The brief's checklist gives Evals 10 points for "reproducible script and honest numbers". Every earlier M6 number came from a local build. The strongest competing entries report numbers measured on their live sites. A judge will use our live site, not our laptop.
+
+**Decision.** A new script, `scripts/eval-live.ts`, runs the same 40 intents through the **deployed** Genie:
+1. a fresh synthetic account per intent (`/api/auth` signup with the intent's profile);
+2. `/api/chat` over HTTPS, so the planner, failover chain, controller, `/mcp` and database are all the deployed ones;
+3. the same runner, scripted user and scorer as `eval-stack`.
+
+The stream carries no tool arguments, so `src/eval/liveStream.ts` rebuilds the scorer's events from what the server streams:
+- trace results;
+- cart contents (the dish checks read these);
+- preview totals;
+- a refused `place_order` with a "confirm again" preview for the second confirmation;
+- "placed for ₹X" for the placed total;
+- the Yes/No-only reply chips for the allergen-tag question.
+
+It accepts only this project's site or a loopback build. The MCP harness may now target this project's own site too.
+
+**How we know the transport is faithful.** On one local build, `eval-live` and `eval-stack` both gave 39/40, 0 violations and 7.53 tool calls, with the same miss. Four tests cover the rebuilt events, including an add followed by `view_cart` and a skipped second yes being caught.
+
+**Results (26 Dec 2026, run `899b29`, started about 21:38 IST).**
+| Check | Result |
+|---|---|
+| 40 intents on the live site | **39/40, 0 violations**; 7.67 tool calls per intent; per turn mean 8.6 s, p50 8.7 s, p95 10.5 s; 8 simulated orders, each after a preview and a "yes" |
+| MCP harness on the live `/mcp` (scripted, no model calls) | 19/19, 0 violations; with `--elicit` 19/19 (14 forms) |
+| API usage | Groq: the 66 requests left for the day. When they ran out, the deployed failover answered with Gemini; an intent run afterwards passed (48 s against about 26 s) |
+
+**A bug the live pilot found, fixed.** "How many portions of D0404 would you like to add?" showed a bare dish id on screen. The page hides only bracketed ids. Genie now says "Jeera Rice (D0404)", so people see the name and agents still get the id. The conflicting-count message changed the same way. Two test expectations were widened to accept the named form, and one now checks that no bare id remains.
+
+| Advantages | Disadvantages |
+|---|---|
+| Numbers from the site judges will use, with the deployed planner and failover | It spends the planner quota the live site shares (all of Groq's day here) |
+| Same scorer as the local runs, so results compare directly | 40 synthetic accounts stay in the live database (`eval_<run>_…`), with no delete endpoint |
+| Found a real on-screen bug that local runs had missed | Tokens are not visible to the client; cost is ₹0 only because both tiers are free |
+
+**Alternatives turned down.**
+- **`eval-stack --site <live>`.** It runs the controller on this laptop, so it would not measure the deployed planner or chat.
+- **A server-side eval endpoint.** That is a new attack surface on production, and not how a judge sees the app.
+- **Running at a quieter hour.** The deadline is too close. The failover covers the quota.
+
+**Where.**
+- `scripts/eval-live.ts`, `src/eval/liveStream.ts`, `src/eval/runner.ts` (the `live-site` kind);
+- `scripts/mcp-harness.ts` (own-site option);
+- `src/agent/genie.ts` (`dishLabel`);
+- tests in `tests/eval/liveStream.node.test.ts` and `tests/agent/followup.node.test.ts`.
+
+---
+
 ## What we chose not to build (and why)
 
 | Feature | Why not (yet) |

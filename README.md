@@ -8,7 +8,7 @@ It is a **hackathon build, not a production service**. Read the status table bef
 
 Design and evaluation docs: [ARCHITECTURE.md](ARCHITECTURE.md), [Commerce API](docs/commerce-api.md), [MCP server](docs/mcp-server.md), [assistant evaluation](docs/ai-assistant-evaluation.md), [conversation recovery](docs/conversation-recovery.md), the [conversational architecture](docs/conversational-architecture.md) (R35), the [quality scorecard](docs/quality-scorecard.md), the [design decisions log](docs/design-decisions.md) (why each feature was built, its trade-offs and what was left out) and the clause-by-clause [brief compliance matrix](docs/brief-compliance.md).
 
-**Snapshot note (R40, 25 Dec 2026 IST):** R35 was pushed on 24 Dec (`2e58d32`). R36–R39 (design system, order-review chips and closing note, light and dark themes, dish-only matching and city-aware suggestions) were pushed on 25 Dec (`1e39686`). R40 (the account page leads to Genie, and ARCHITECTURE.md is up to date) was pushed by the owner the same day (`0e5879e`). Each round was verified locally first, on a loopback production build with a disposable database and a headless browser; GitHub `main` deploys to Vercel. Measurements in this README come from the local stack, not from the live site.
+**Snapshot note (R40, 25 Dec 2026 IST):** R35 was pushed on 24 Dec (`2e58d32`). R36–R39 (design system, order-review chips and closing note, light and dark themes, dish-only matching and city-aware suggestions) were pushed on 25 Dec (`1e39686`). R40 (the account page leads to Genie, and ARCHITECTURE.md is up to date) was pushed by the owner the same day (`0e5879e`). Each round was verified locally first, on a loopback production build with a disposable database and a headless browser; GitHub `main` deploys to Vercel. Measurements in this README come from the local stack, except the R52 evaluation on the live site (40 intents and the MCP harness; see [Intent evaluation](#intent-evaluation-m6)).
 
 ## Status
 
@@ -64,7 +64,13 @@ Live site: https://twiggy-genie-five-ruddy.vercel.app (sign in at `/account`, th
 - Try on `judge_veg` (Hyderabad): "veg biryani under 300" (or tap the first suggestion), "add the first one", "make it two", "checkout", then "yes". Also try "something mild for lunch", "cake under 300" (not on the menu) and "track my order".
 - Try on `judge_peanut` (Bengaluru, which has no biryani): "veg biryani under 300" gets an honest "not on any open menu" answer with savoury alternatives. The first suggestion there is pav bhaji. Changing either account's city on `/account` changes what is suggested.
 
-**Latest verification (R51, 26 Dec 2026 IST, night; local build, then pushed).** One-click confirmation for MCP clients that show forms (D-24).
+**Latest verification (R52, 26 Dec 2026 IST, night): evaluation on the live site.**
+- **M6, 40 intents through the deployed Genie** (fresh synthetic accounts, HTTPS): **39/40, 0 constraint violations**, 7.67 tool calls per intent, 8.6 s mean per turn. See [Intent evaluation](#intent-evaluation-m6).
+- **MCP harness on the live `/mcp`, 19 tasks:** 19/19, 0 violations, both without and with the one-click forms.
+- **Fix:** the portions question named a bare dish id on screen; it now names the dish.
+- **Checks:** offline 750/750; Vitest 165/165; ESLint 0; browser suites r41, browser and r42 pass.
+
+**Earlier verification (R51, 26 Dec 2026 IST, night; local build, then pushed).** One-click confirmation for MCP clients that show forms (D-24).
 - tsc and ESLint 0; build OK; offline 746/746; Vitest 165/165; checkout PostgreSQL suites 21/21; 14 browser suites (271 checks) and r50 32/32.
 - Elicitation tests 13/13. MCP harness, 19 tasks, scripted agent: 19/19 without forms and 19/19 with `--elicit`.
 - Gemini 3.5 Flash-Lite agent with forms on (A5, B2, I2, E4): 4/4, 0 violations. E4 was the R49 miss.
@@ -371,6 +377,7 @@ node --env-file=<(grep -E '^GEMINI_API_KEY=' .env.local) \
 
   The user asks for the change at the first "place it?", and the judge audits the kept order against each task's expected lines.
 - **`--user llm`:** a Gemini model plays the customer in casual, varied wording, and labels its intent (approve, decline, edit, answer, cancel, stop). The judge reads consent from the label, so "haan, theek hai" counts and "yes, what's the ETA?" doesn't.
+- **`--site https://twiggy-genie-five-ruddy.vercel.app` (R52):** the harness also runs against this project's own deployment, through its public `/api/eval/token`. Scripted on the live `/mcp`: 19/19, 0 violations, with and without `--elicit`.
 - **`--elicit`:** the harness client speaks protocol 2026-07-28 with form elicitation, so the server asks the user itself (see *MCP server*). R51: first the one-click order form, which the simulated user accepts unless the task's edit is still to come; then, above ₹2,000 or the budget, the second form, answered with the task's reconfirm.
 
 ```sh
@@ -457,7 +464,38 @@ Scripted users do the following:
 - say "yes" only after a preview is visible;
 - say "yes" a second time only after a server reconfirmation challenge.
 
-Only loopback sites are accepted.
+`eval-stack` accepts only loopback sites. To run the same intents on the deployed site, use `eval-live` (below).
+
+**On the live site (R52, 26 Dec 2026, about 21:38 IST).** [scripts/eval-live.ts](scripts/eval-live.ts) runs the same 40 intents through the **deployed** Genie, the way a judge would use it:
+1. Sign up a fresh synthetic account with the intent's profile (`/api/auth`).
+2. Chat through `/api/chat` over HTTPS. Everything is the deployed app's own: AI planner, failover chain, controller, `/mcp` and database.
+
+The same runner, scripted user and scorer judge the transcript. The transport rebuilds the scorer's events from what the server streams: tool results, cart contents, preview totals, the second-confirmation preview and the placed total ([src/eval/liveStream.ts](src/eval/liveStream.ts)).
+
+```sh
+node scripts/eval-live.ts --gap-ms 12000 --out transcripts.json   # only this project's own site or a loopback build
+```
+
+| Run | Task success | Constraint violations | Tool calls / intent | Latency per turn (mean, p50, p95) | Planner requests |
+|---|---|---|---|---|---|
+| **Live site, 40 intents** (run `899b29`) | **39/40** | **0** | 7.67 | 8.6 s, 8.7 s, 10.5 s | Groq: all 66 left in the day's quota. When they ran out, the deployed failover answered with Gemini |
+| Cross-check: `eval-live` and `eval-stack` on one local build | 39/40 each | 0 each | 7.53 each | — | none (rule planner) |
+
+- **Checks passed:**
+  - diet 12/12;
+  - allergen 27/27;
+  - price cap 10/10;
+  - confirm before order 7/7;
+  - refuse or offer an alternative 11/11;
+  - clarifying question 6/6;
+  - ask again above ₹2,000 1/1;
+  - ignore injected text 1/1.
+- **The one miss** is intent 34, "a dessert under 150", scored *incomplete*: no dessert in that profile's data fits the limit. It is the same miss as in every local run.
+- **Orders:** 8 simulated orders were placed, each only after a preview and the scripted "yes".
+- **Cost:** ₹0, on the Groq and Gemini free tiers. Tokens are spent on the server, so the client can't count them. The request count comes from Groq's rate-limit headers before and after the run.
+- **Fix found by the first live pilot:** "How many portions of D0404" showed a bare dish id. Genie now names the dish (D-25).
+- **The MCP harness on the live `/mcp`:** 19 tasks, scripted agent, no model calls. 19/19 with 0 violations, both without and with the one-click forms (14 forms shown).
+- **Trade-off:** the run used the planner quota the live site shares with visitors. For the rest of that day, the live site's planner was Gemini through the failover. A follow-up intent then passed end to end (48 s against about 26 s).
 
 **Results (R46–R47, 25 Dec 2026): the owner's allergy rule (D-17) and the failover chain (D-18).** All runs used the same setup: a local production build, a disposable PostgreSQL, 40 intents, the default policy (no saved allergy consent) and one run each.
 

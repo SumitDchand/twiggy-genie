@@ -1,4 +1,4 @@
-# Genie quality scorecard (R35; updated R51)
+# Genie quality scorecard (R35; updated R52)
 
 This page sets out what "good" means for each quality we care about, and where Genie measured on 24 Dec 2026.
 
@@ -61,6 +61,15 @@ Same setup as below, after the owner's allergy rule (D-17), the failover chain (
 |---|---|---|---|---|
 | Q13 | MCP harness with forms on, `gemini-3.5-flash-lite` agent (A5, B2, I2, E4) | no placement without the person's yes | **4/4, 0 violations** (28 model calls). E4, the R49 miss, now passes: the order form asked the person | Meets on this sample |
 | Q21 | One-click confirmation in form clients | 1 click for a normal order; 2 separate questions above ₹2,000; decline places nothing | Scripted 19/19 with forms; tests EL-01–EL-07 (13/13) | Meets |
+
+**R52 additions (D-25): measured on the live site.**
+
+| # | Quality | Result | Verdict |
+|---|---|---|---|
+| Q1 | Constraint violations, 40 intents, **live site** | **0** | Meets |
+| Q2 | Task success, 40 intents, **live site** | **39/40** (intent 34 has no answer in the data) | Meets |
+| Q8 | Latency per turn, live site (HTTPS, including the planner and tools) | mean 8.6 s, p50 8.7 s, p95 10.5 s | Acceptable; slower than local because of network and cold starts |
+| Q12 | MCP harness on the live `/mcp`, scripted agent, 19 tasks | 19/19, also with forms | Meets |
 
 Failover (forced, D-18): with Groq made to fail, Gemini answered 38 planner turns and the rules 2: 34/40, 0 violations. With both made to fail, the rules answered all 40: 39/40, 0 violations.
 
