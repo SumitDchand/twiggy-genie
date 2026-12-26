@@ -74,7 +74,7 @@ export function plan(input:ModelInput):Proposal {
   if (/\bcancel\b/.test(text)) return orderId ? {tool:'request_cancel', order_id:orderId} : {tool:'request_cancel'}
   if (/\b(what'?s in|show|view|see|check) (?:my |the )?(cart|basket)\b|^(?:my )?cart\??$/.test(text)) return {tool:'view_cart'}
 
-  // A bare portion count answers the controller's "How many portions of D… would you like to add?". No dish id:
+  // A bare portion count answers the controller's "How many portions of <dish> (D…) would you like to add?". No dish id:
   // the controller pairs it with the dish it asked about, or asks which dish if it asked nothing.
   const bare = /^(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)(?: portions?| plates?| please| of them)?[.!]?$/.exec(text)?.[1]
   if (bare) return {tool:'add_to_cart', quantity:/^\d/.test(bare) ? Number(bare) : NUMBERS[bare], mode:'add'}

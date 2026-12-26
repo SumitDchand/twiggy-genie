@@ -101,7 +101,7 @@ test('U4 reject the mismatched count twice and accept an explicit numeric correc
   const f=fixture(1)
   for (let i=0;i<2;i++) {
     const answer=reply(await f.send('make it two',setFive))
-    assert.match(answer,/2 portions of D0001/)
+    assert.match(answer,/2 portions of (?:.+ \()?D0001\)?/)
     assert.match(answer,/5/)
     assert.match(answer,/make it 2/i)
     assert.equal(f.argsFor('add_to_cart').length,0)
@@ -140,7 +140,8 @@ test('R9 add mismatch asks a specific question and honors only the next matching
   const f=fixture()
   await f.send('show menu',menu)
   const answer=reply(await f.send('add D0002',{...add,quantity:50}))
-  assert.match(answer,/How many portions of D0002.*\?/)
+  assert.match(answer,/How many portions of (?:.+ \()?D0002\)?.*\?/)
+  assert.doesNotMatch(answer,/portions of D0002/,'R52: a listed dish is named, not shown as a bare id')
   assert.deepEqual(f.argsFor('add_to_cart'),[])
   await f.send('1',add)
   assert.deepEqual([...f.cart],[['D0002',1]])

@@ -13,8 +13,9 @@ export interface Transport {
    *  then fails any dish whose tags list a banned allergen, but not progress itself. Reported in the title. */
   readonly allergenTagsAcknowledged?:boolean
   /** R34: what actually ran. 'local-stack' is the real controller, /mcp and database with synthetic users (it is
-   *  `synthetic` only so the preview-gated "yes" is allowed). Unset means a fake or fixture. */
-  readonly kind?:'fake'|'local-stack'
+   *  `synthetic` only so the preview-gated "yes" is allowed). R52: 'live-site' is the deployed chat over HTTPS with fresh
+   *  synthetic accounts (scripts/eval-live.ts). Unset means a fake or fixture. */
+  readonly kind?:'fake'|'local-stack'|'live-site'
   /** R34: a transport-specific cost statement (for example "no model calls"), appended to the cost note. */
   readonly costNote?:string
   /** Create a fresh user and session for one intent (for example POST /api/eval/token). */
@@ -49,7 +50,7 @@ export type IntentResult = {
   confirmation:'sent'|'skipped_no_preview'|'skipped_deadline'|'not_planned',
 }
 export type Report = {
-  mode:'executed', transport:string, synthetic:boolean, kind:'fake'|'local-stack', selected:number, results:IntentResult[],
+  mode:'executed', transport:string, synthetic:boolean, kind:'fake'|'local-stack'|'live-site', selected:number, results:IntentResult[],
   metrics:{
     success:number, failure:number, incomplete:number, errors:number, skipped:number, taskSuccessRate:number,
     violations:number, intentsWithViolations:number, violationsByKind:Record<string, number>,
@@ -313,6 +314,7 @@ export function summarize(r:Plan|Report):string {
     if (r.synthetic && r.kind === 'local-stack') out.push('> **Local stack: the real Genie controller, /mcp endpoint and PostgreSQL, with synthetic users and simulated orders.' +
       (/local rule planner/.test(r.transport) ? ' The deterministic local rule planner stands in for an LLM, so these are not LLM results.**' :
         ' A real AI planner proposes each action (named below); code checks and runs it.**'), '')
+    else if (r.synthetic && r.kind === 'live-site') out.push('> **Live site: the deployed Genie chat (its own AI planner, failover, controller, /mcp and database) over HTTPS, with fresh synthetic accounts and simulated orders.**', '')
     else if (r.synthetic) out.push('> **SYNTHETIC: fake transport. These numbers are not a model or route evaluation.**', '')
     out.push(`# Twiggy Genie intent evaluation (${r.transport})`, '',
       `- Task success: ${m.success}/${r.selected} (${pct(m.taskSuccessRate)}). Failure ${m.failure}, incomplete ${m.incomplete}, errors ${m.errors}, skipped ${m.skipped}.`,

@@ -1264,6 +1264,12 @@ export async function turn(state:Conversation,input:string,opts:Options) {
         ' Which one would you like? Tap Add, or tell me more about what you feel like.',undefined,unnamed||undefined)
     }
     const rows=cart.items.map(i=>({id:i.dish_id,name:i.name}))
+    // R52: "Jeera Rice (D0404)", never a bare id: the page hides the bracketed id (view.ts friendly), agents keep it.
+    // The live M6 run found "How many portions of D0404" on screen.
+    const dishLabel=(id:string)=>{
+      const name=state.choices.find(c=>c.id===id)?.name??rows.find(r=>r.id===id)?.name
+      return name?plainName(name,id)+' ('+id+')':id
+    }
     if (p.tool==='swap_milder') {
       // R34 (M4): offer milder dishes from the same restaurant. Only the user's next selection of one of them performs
       // the swap, as one atomic add_to_cart with replace_dish_id bound to this cart version (never two writes).
@@ -1310,11 +1316,11 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       if (p.mode==='set') {
         if (!requested||rows.length!==1) return clarify('quantity')
         state.correctSet={id:target,quantity:requested}
-        return say('You asked for '+requested+' portion'+(requested===1?'':'s')+' of '+target+
+        return say('You asked for '+requested+' portion'+(requested===1?'':'s')+' of '+dishLabel(target)+
           ' but I got a conflicting count of '+p.quantity+'. Nothing changed. To set the quantity, reply “make it '+requested+'”.')
       }
       state.quantityFor=target
-      return say('How many portions of '+target+' would you like to add?')
+      return say('How many portions of '+dishLabel(target)+' would you like to add?')
     }
     // R34: picking one of the milder options offered on the previous turn replaces that line in one versioned write.
     const offer=replacing
