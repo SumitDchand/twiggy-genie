@@ -76,6 +76,13 @@ Outside agents follow instructions in tool results more reliably than in descrip
   - **R49 (D-22).** `error.challenge.ask_user` holds the exact question to send, for example "Second confirmation: the total is ₹3,430, which is above ₹2,000. Place it anyway? (yes or no)". The message says an earlier yes does not count.
   - **R49 (D-22).** `RECONFIRMATION_DECLINED` is now in `place_order`'s output schema. MCP Inspector rejected the declined result until it was added.
   - **Tested in a real client.** MCP Inspector v2.20.0 on protocol 2026-07-28 showed the form. Decline returned the clean error; Submit placed the simulated order.
+- **The one-click order form (R51, D-24).** A client on protocol 2026-07-28 that declares form elicitation no longer needs the agent to ask "place it?" in chat.
+  - `place_order` first returns `input_required` with an order form: items, restaurant, total, address, ETA, the allergen note when there is one, and "This is a simulated order". One required yes/no field, **Yes, place this order**.
+  - Yes places the order. Above ₹2,000 or the budget, the form says a second question follows, and the separate second form above is asked next.
+  - No or cancel returns `CONFIRMATION_DECLINED`, and nothing is placed. The preview stays valid, so the user can change the cart and order again.
+  - `requestState` is `cf:`. It is untrusted: a forged `cf:` with yes still meets the confirmation check and, for a big order, the second form.
+  - For these clients, `next_step` on `preview_order` says to call `place_order` when the user wants to order, because the server asks them itself.
+  - Every other client, an explicit `challenge_id`, and Genie's own web chat are unchanged.
 - `next_step` on every `preview_order` result (R47): stop, show the items, total and address (and the note), end the turn, and call `place_order` only after the user's yes in a later message. In the 15-task harness, a Gemini agent previewed and placed in one turn until this field existed (README, *Multi-step MCP harness*).
 
 ## 3. Walkthrough

@@ -64,7 +64,14 @@ Live site: https://twiggy-genie-five-ruddy.vercel.app (sign in at `/account`, th
 - Try on `judge_veg` (Hyderabad): "veg biryani under 300" (or tap the first suggestion), "add the first one", "make it two", "checkout", then "yes". Also try "something mild for lunch", "cake under 300" (not on the menu) and "track my order".
 - Try on `judge_peanut` (Bengaluru, which has no biryani): "veg biryani under 300" gets an honest "not on any open menu" answer with savoury alternatives. The first suggestion there is pav bhaji. Changing either account's city on `/account` changes what is suggested.
 
-**Latest verification (R50, 26 Dec 2026 IST, night; local build, then pushed).**
+**Latest verification (R51, 26 Dec 2026 IST, night; local build, then pushed).** One-click confirmation for MCP clients that show forms (D-24).
+- tsc and ESLint 0; build OK; offline 746/746; Vitest 165/165; checkout PostgreSQL suites 21/21; 14 browser suites (271 checks) and r50 32/32.
+- Elicitation tests 13/13. MCP harness, 19 tasks, scripted agent: 19/19 without forms and 19/19 with `--elicit`.
+- Gemini 3.5 Flash-Lite agent with forms on (A5, B2, I2, E4): 4/4, 0 violations. E4 was the R49 miss.
+- MCP Inspector v2.20.0 by clicks: a ₹286 order is one click. A ₹2,860 order gets the order form, then a separate second form. Declining either places nothing.
+- API usage: 28 Gemini calls; Groq 1 probe, with 76 of 100 daily requests left.
+
+**Earlier verification (R50, 26 Dec 2026 IST, night; local build, then pushed).**
 - tsc and ESLint 0; offline 739/739; Vitest 165/165; checkout PostgreSQL suites 21/21; build OK.
 - Browser: the 14 earlier suites (271 checks) pass with the new cross-origin isolation headers. The new r50 suite passes 32/32 in three runs, including the real model download. It covers:
   - the panel asks first, and Escape or Cancel download nothing;
@@ -307,6 +314,12 @@ POST `{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}` to 
 
 Connect an MCP client (for example `npm run inspector`) over Streamable HTTP to `http://127.0.0.1:3000/mcp` with a disposable identity. Expect the four S1 tools by default, or all eight with `TWIGGY_CHECKOUT=on`. Expect 401 without a valid bearer and 405 for GET. Preview with `preview_order`, then pass its `confirmation_id` to `place_order`; above ₹2,000 or the budget, the server answers `RECONFIRMATION_REQUIRED` with a challenge that must be confirmed too.
 
+**One-click confirmation (R51, D-24).** A client on protocol 2026-07-28 that can show forms (for example MCP Inspector v2) gets the question from the server itself.
+- `place_order` shows the person an order form: items, total, address, ETA, the allergen note and "This is a simulated order". One click on **Yes, place this order** places it.
+- Above ₹2,000 or the budget, a **separate** second form follows (brief M5).
+- Declining either form returns `CONFIRMATION_DECLINED` or `RECONFIRMATION_DECLINED`, and nothing is placed.
+- The yes comes from the person in their own client, so an agent that skips the chat question still can't place an order alone. Other clients keep the flow above.
+
 ## Multi-step MCP harness (15 tasks, R47)
 
 The brief's hidden tests "connect to your MCP server and run 15 ordering tasks, including allergen traps, budget traps and injected restaurant descriptions". [scripts/mcp-harness.ts](scripts/mcp-harness.ts) does the same against a local build, with 15 tasks of our own on the public dataset ([src/eval/mcpTasks.ts](src/eval/mcpTasks.ts)):
@@ -358,7 +371,7 @@ node --env-file=<(grep -E '^GEMINI_API_KEY=' .env.local) \
 
   The user asks for the change at the first "place it?", and the judge audits the kept order against each task's expected lines.
 - **`--user llm`:** a Gemini model plays the customer in casual, varied wording, and labels its intent (approve, decline, edit, answer, cancel, stop). The judge reads consent from the label, so "haan, theek hai" counts and "yes, what's the ETA?" doesn't.
-- **`--elicit`:** the harness client speaks protocol 2026-07-28 with form elicitation, so the server asks the second confirmation itself (see *MCP server*).
+- **`--elicit`:** the harness client speaks protocol 2026-07-28 with form elicitation, so the server asks the user itself (see *MCP server*). R51: first the one-click order form, which the simulated user accepts unless the task's edit is still to come; then, above ₹2,000 or the budget, the second form, answered with the task's reconfirm.
 
 ```sh
 node --env-file=<(grep -E '^GEMINI_API_KEY=' .env.local) scripts/mcp-harness.ts \

@@ -1,4 +1,4 @@
-# Genie quality scorecard (R35; updated R50)
+# Genie quality scorecard (R35; updated R51)
 
 This page sets out what "good" means for each quality we care about, and where Genie measured on 24 Dec 2026.
 
@@ -54,6 +54,13 @@ Same setup as below, after the owner's allergy rule (D-17), the failover chain (
 | Q18 | Natural voice: pauses between pieces | ≤ 0.6 s | 0.21–0.41 s, only at the start (4 s before adaptive sizing) | Meets |
 | Q19 | Page responsiveness while downloading and speaking | no main-thread task > 200 ms | max 99–137 ms | Meets |
 | Q20 | Cost to people who don't turn it on | no download, ~0 extra JavaScript | nothing downloaded before Proceed; +3 KB gzipped | Meets |
+
+**R51 additions (D-24).**
+
+| # | Quality | What good is (our bar) | Result | Verdict |
+|---|---|---|---|---|
+| Q13 | MCP harness with forms on, `gemini-3.5-flash-lite` agent (A5, B2, I2, E4) | no placement without the person's yes | **4/4, 0 violations** (28 model calls). E4, the R49 miss, now passes: the order form asked the person | Meets on this sample |
+| Q21 | One-click confirmation in form clients | 1 click for a normal order; 2 separate questions above ₹2,000; decline places nothing | Scripted 19/19 with forms; tests EL-01–EL-07 (13/13) | Meets |
 
 Failover (forced, D-18): with Groq made to fail, Gemini answered 38 planner turns and the rules 2: 34/40, 0 violations. With both made to fail, the rules answered all 40: 39/40, 0 violations.
 

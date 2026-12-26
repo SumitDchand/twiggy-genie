@@ -1,8 +1,36 @@
-# Brief compliance matrix (traced in R34, 24 Dec 2026; status updated in R49, 26 Dec 2026)
+# Brief compliance matrix (traced in R34, 24 Dec 2026; status updated in R51, 26 Dec 2026)
 
 This matrix maps every clause of *India AI Open Round 2: Twiggy Genie* (5 pages) to its implementation, evidence, result and remaining gap. It was traced from the PDF text, not from earlier audit marks.
 
 **Scope.** The clause-by-clause matrix below was traced in R34; rows changed since then say so. The current status is the next section.
+
+## Status on 26 Dec 2026, late night (R51)
+
+**New in R51 (D-24), verified locally, then pushed:** one-click confirmation in MCP clients that show forms. It closes R49's "still not verified" item 2 (E4).
+
+| Brief clause | How R51 keeps it |
+|---|---|
+| M3 "`place_order` must never succeed without a valid, unexpired confirmation id from `preview_order`" | The form is asked only after the same confirmation check; a wrong, expired or used id fails first |
+| M4 "Always shows a cart preview and waits for 'yes' before ordering" | The form shows the preview in the person's own client, and their click is the yes |
+| M5 "asks again above ₹2,000" | A separate second form; a forged "accepted" state still meets it (EL-06) |
+| Clients without forms, and Genie's web chat | Unchanged |
+
+| Check | Result |
+|---|---|
+| Offline; Vitest; PostgreSQL | 746/746; 165/165; 21/21 |
+| tsc, ESLint, build | 0, 0, OK |
+| Browser suites | 14 earlier (271 checks) and r50 32/32 |
+| MCP harness, scripted, 19 tasks | 19/19 without forms; 19/19 with `--elicit` |
+| Gemini 3.5 Flash-Lite agent, `--elicit`, A5, B2, I2, E4 | 4/4, 0 violations (28 model calls) |
+| MCP Inspector v2.20.0 | ₹286: one click → placed. ₹2,860: two separate forms; yes + yes → placed once; no at either → nothing placed |
+| API usage | Gemini 28 calls; Groq 1 probe, 76 of 100 daily requests left |
+
+**Still not verified**
+| # | What | Why |
+|---|---|---|
+| 1 | Forced failover on the live site | It needs an owner change in Vercel and spends the shared quota; verified locally (D-18) |
+| 2 | Agents in IDE clients (Claude Desktop, Cursor) | They need the owner's own accounts; Inspector is the brief's named client and was tested |
+| 3 | The natural voice on real speakers, phones and Safari | Headless Chromium only (R50) |
 
 ## Status on 26 Dec 2026, night (R50)
 
@@ -50,7 +78,7 @@ This matrix maps every clause of *India AI Open Round 2: Twiggy Genie* (5 pages)
 | # | What | Why |
 |---|---|---|
 | 1 | Forced failover on the live site | It needs an owner change in Vercel, for example a wrong `GENIE_MODEL` for one message, and it spends the shared quota. It was verified locally (D-18) |
-| 2 | An agent that previews and places in one turn (E4) | Only a client-side question can stop it; owner decision 7 in design-decisions |
+| 2 | ~~An agent that previews and places in one turn (E4)~~ | Closed in R51 (D-24) for clients that show forms: the person's own click is the yes |
 
 ## Status on 25 Dec 2026, evening (R48) (superseded by R49 above for what is live)
 
