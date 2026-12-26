@@ -15,7 +15,8 @@
 //   gemini / groq: a real LLM agent that sees only the system line below and the server's own tool list and
 //             descriptions (key from GEMINI_API_KEY or GROQ_API_KEY in this process's environment, never printed). It
 //             measures whether the tool descriptions steer an outside agent. Paced; 429 and 503 are retried.
-// Loopback sites only: synthetic users and simulated orders in whatever database the app uses.
+// Loopback sites, or (R52) this project's own deployment: synthetic users and simulated orders in whatever database the
+// app uses. The live site's /api/eval/token is the brief's own way in for outside testers.
 import {readFileSync, writeFileSync} from 'node:fs'
 import {setTimeout as sleep} from 'node:timers/promises'
 import {parseArgs} from 'node:util'
@@ -26,7 +27,8 @@ const a = parseArgs({args:process.argv.slice(2), options:{site:{type:'string'}, 
   repeat:{type:'string'}, tasks:{type:'string'}, 'gap-ms':{type:'string'}, json:{type:'boolean'}, out:{type:'string'},
   user:{type:'string'}, 'user-model':{type:'string'}, elicit:{type:'boolean'}}}).values
 const site = new URL(a.site ?? 'http://127.0.0.1:3291').origin
-if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(site)) { console.error('Loopback sites only.'); process.exit(2) }
+const OWN_SITE = 'https://twiggy-genie-five-ruddy.vercel.app'
+if (site !== OWN_SITE && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(site)) { console.error('Only ' + OWN_SITE + ' or a loopback build.'); process.exit(2) }
 const agentKind = (a.agent ?? 'scripted') as 'scripted' | 'gemini' | 'groq'
 if (!['scripted', 'gemini', 'groq'].includes(agentKind)) { console.error('--agent scripted, gemini or groq.'); process.exit(2) }
 const key = agentKind === 'gemini' ? process.env.GEMINI_API_KEY : agentKind === 'groq' ? process.env.GROQ_API_KEY : ''
