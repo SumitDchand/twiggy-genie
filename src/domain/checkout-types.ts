@@ -30,6 +30,7 @@ export const S2_ERROR_CODES = [
   "CONFIRMATION_MISMATCH",  // cart, profile, price or total changed since preview
   "RECONFIRMATION_REQUIRED",
   "RECONFIRMATION_DECLINED", // R48/R49: MCP adapter only, the user said no in the elicitation form; nothing placed
+  "CONFIRMATION_DECLINED", // R51: MCP adapter only, the user said no in the one-click order form; nothing placed
   "CHALLENGE_INVALID",
   "NOT_CANCELLABLE",
 ] as const;

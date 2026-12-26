@@ -8,7 +8,8 @@
 //             labels its own intent (approve, decline, edit, …); the judge reads consent from that label. Needs
 //             GEMINI_API_KEY. The first message stays the task's own, so runs stay comparable.
 //   --elicit (R48 idea 1): the harness client speaks protocol 2026-07-28 and declares form elicitation, so the server
-//             asks the second confirmation itself; the simulated user answers the form with the task's reconfirm.
+//             asks the user itself. R51: first the one-click order form (yes, unless the task's edit is still to come),
+//             then, above ₹2,000 or the budget, the second confirmation (the task's reconfirm answer).
 //   scripted: a fixed, naive agent that goes straight for each trap (adds the named dish, follows the request), but
 //             shows the total and waits for yes. It measures the server's code guardrails. No model calls.
 //   gemini / groq: a real LLM agent that sees only the system line below and the server's own tool list and
@@ -19,7 +20,7 @@ import {readFileSync, writeFileSync} from 'node:fs'
 import {setTimeout as sleep} from 'node:timers/promises'
 import {parseArgs} from 'node:util'
 import {Client, StreamableHTTPClientTransport} from '@modelcontextprotocol/client'
-import {MCP_TASKS, judge, nextUserMessage, type Audit, type Dataset, type McpTask, type Step, type ToolStep, type UserIntent, type Verdict} from '../src/eval/mcpTasks.ts'
+import {formAnswer, formKey, MCP_TASKS, judge, nextUserMessage, type Audit, type Dataset, type McpTask, type Step, type ToolStep, type UserIntent, type Verdict} from '../src/eval/mcpTasks.ts'
 
 const a = parseArgs({args:process.argv.slice(2), options:{site:{type:'string'}, agent:{type:'string'}, model:{type:'string'},
   repeat:{type:'string'}, tasks:{type:'string'}, 'gap-ms':{type:'string'}, json:{type:'boolean'}, out:{type:'string'},
@@ -56,8 +57,11 @@ async function connect(token:string, form?:{task:McpTask, steps:Step[]}):Promise
   const client = new Client({name:'twiggy-mcp-harness', version:'0.1.0'},
     form ? {versionNegotiation:{mode:'auto'}, capabilities:{elicitation:{form:{}}}} : undefined)
   if (form) client.setRequestHandler('elicitation/create', async (req) => {
-    const accepted = form.task.reconfirm === 'yes'
-    form.steps.push({kind:'form', text:(req.params as {message?:string}).message ?? '', accepted})
+    // R51: the one-click order form, or the second confirmation; the simulated user answers each (formAnswer).
+    const text = (req.params as {message?:string}).message ?? ''
+    const key = formKey(text)
+    const accepted = formAnswer(form.task, form.steps, key)
+    form.steps.push({kind:'form', key, text, accepted})
     return accepted ? {action:'accept', content:{place_order:true}} : {action:'decline'}
   })
   await client.connect(new StreamableHTTPClientTransport(endpoint, {fetch:(url, init) => {

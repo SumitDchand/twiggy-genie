@@ -3,7 +3,10 @@
  * A real @modelcontextprotocol/client 2.6.0 talks to handleMcpRequest in-process (memory store, fake clock).
  * Covers: a client that declares form elicitation gets a yes/no form and the order is placed only on "yes";
  * "no" and "cancel" place nothing; a client without the capability keeps the two-call challenge flow; a forged
- * requestState grants nothing; orders under the threshold never show a form.
+ * requestState grants nothing.
+ * R51 (one-click confirmation): such a client first gets one order form (items, total, address); its yes places the
+ * order, and above ₹2,000 or the budget the separate second form still asks again (brief M5c). preview_order's
+ * next_step tells that agent the form is the approval.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -13,7 +16,7 @@ import type { Dish, Restaurant, UserContext } from "../../src/domain/types.ts";
 import { createCommerceService } from "../../src/domain/commerce.ts";
 import { createCheckoutService } from "../../src/domain/checkout.ts";
 import { createMcpToolHandler } from "../../src/mcp/registry.ts";
-import { handleMcpRequest, RECONFIRM_KEY } from "../../src/mcp/sdkServer.ts";
+import { CONFIRM_KEY, handleMcpRequest, RECONFIRM_KEY } from "../../src/mcp/sdkServer.ts";
 import { makeMemoryRepo } from "../domain/memoryRepo.ts";
 import { CHECKOUT_OUTPUT_SCHEMAS } from "../../src/mcp/checkoutSchemas.ts";
 import { check } from "./schemaLite.ts";
@@ -63,31 +66,47 @@ async function bigPreview(c: Awaited<ReturnType<typeof connect>>) {
   return p.confirmation_id as string;
 }
 
-test("EL-01 a form-capable client: place_order shows one yes/no form with the total and reason; yes places exactly once", async () => {
+const YES: Answer = { action: "accept", content: { place_order: true } };
+
+test("EL-01 above ₹2,000: the order form, then the separate second form; yes to both places exactly once", async () => {
   const s = server();
-  const c = await connect(s, () => ({ action: "accept", content: { place_order: true } }));
+  const c = await connect(s, () => YES);
   const id = await bigPreview(c);
   const r = await c.call("place_order", { confirmation_id: id });
   assert.equal(code(r), "OK", JSON.stringify(r.structuredContent));
   assert.ok(r.structuredContent!.order_id);
-  assert.equal(c.asked.length, 1);
-  assert.match(c.asked[0]!.message, /₹2,058.*above ₹2,000/);
-  assert.equal(c.asked[0]!.requestedSchema.properties.place_order.type, "boolean");
-  assert.ok(s.bodies.some((b) => b.params?.inputResponses?.[RECONFIRM_KEY]), "the retry carried the user's answer");
+  assert.equal(c.asked.length, 2, "asked twice (brief M5c): the order form, then the second confirmation");
+  assert.match(c.asked[0]!.message, /^Place this order\? 6 × .+\. Total ₹2,058, delivered to .+above ₹2,000, so you will be asked to confirm a second time\./);
+  assert.equal(c.asked[0]!.requestedSchema.properties.place_order.title, "Yes, place this order");
+  assert.match(c.asked[1]!.message, /^Second confirmation: the total is ₹2,058, which is above ₹2,000\./);
+  assert.ok(s.bodies.some((b) => b.params?.inputResponses?.[CONFIRM_KEY]), "the retry carried the order-form answer");
+  assert.ok(s.bodies.some((b) => b.params?.inputResponses?.[RECONFIRM_KEY]), "and then the second answer");
   assert.equal(code(await c.call("place_order", { confirmation_id: id })), "CONFIRMATION_USED", "single use still holds");
 });
 
 for (const answer of [{ action: "decline" }, { action: "cancel" }, { action: "accept", content: { place_order: false } }] as Answer[]) {
-  test(`EL-02 the user answers ${JSON.stringify(answer)}: RECONFIRMATION_DECLINED, nothing placed, preview still unused`, async () => {
+  test(`EL-02 yes to the order form, then ${JSON.stringify(answer)} to the second: RECONFIRMATION_DECLINED, nothing placed`, async () => {
     const s = server();
-    const c = await connect(s, () => answer);
+    let n = 0;
+    const c = await connect(s, () => (n++ === 0 ? YES : answer));
     const id = await bigPreview(c);
     const r = await c.call("place_order", { confirmation_id: id });
     assert.equal(code(r), "RECONFIRMATION_DECLINED");
     // R49: the MCP Inspector validates error results too, and refused this one before the code was in the schema.
     assert.deepEqual(check(CHECKOUT_OUTPUT_SCHEMAS.place_order as never, r.structuredContent), [], "matches the advertised output schema");
+    assert.equal(c.asked.length, 2);
+    assert.equal((await c.call("view_cart")).structuredContent!.items.length, 1, "cart kept, so no order was placed");
+  });
+  test(`EL-02b ${JSON.stringify(answer)} to the order form itself: CONFIRMATION_DECLINED, no second form, nothing placed`, async () => {
+    const s = server();
+    const c = await connect(s, () => answer);
+    const id = await bigPreview(c);
+    const r = await c.call("place_order", { confirmation_id: id });
+    assert.equal(code(r), "CONFIRMATION_DECLINED");
+    assert.deepEqual(check(CHECKOUT_OUTPUT_SCHEMAS.place_order as never, r.structuredContent), [], "matches the advertised output schema");
     assert.equal(c.asked.length, 1);
     assert.equal((await c.call("view_cart")).structuredContent!.items.length, 1, "cart kept, so no order was placed");
+    assert.equal(code(await c.call("place_order", { confirmation_id: id })), "CONFIRMATION_DECLINED", "the preview is still unused: asked again, declined again");
   });
 }
 
@@ -104,13 +123,37 @@ for (const [label, answer, era] of [["2026 client without form elicitation", und
   });
 }
 
-test("EL-04 under ₹2,000 and within budget: no form, placed on the first call", async () => {
+test("EL-04 under ₹2,000 and within budget: one click: the order form only, and its yes places the order", async () => {
   const s = server();
-  const c = await connect(s, () => { throw new Error("must not ask"); });
+  const c = await connect(s, () => YES);
   assert.equal(code(await c.call("add_to_cart", { dish_id: "D0001", quantity: 1 })), "OK");
   const p = (await c.call("preview_order")).structuredContent!;
   assert.equal(code(await c.call("place_order", { confirmation_id: p.confirmation_id })), "OK");
-  assert.equal(c.asked.length, 0);
+  assert.equal(c.asked.length, 1);
+  assert.match(c.asked[0]!.message, new RegExp("^Place this order\\? 1 × .+\\. Total ₹" + p.total + ", delivered to .+ This is a simulated order\\.$"));
+  assert.doesNotMatch(c.asked[0]!.message, /second time/);
+});
+
+test("EL-06 a forged order-form answer for a big order still meets the second form; nothing placed without it", async () => {
+  const s = server();
+  const c = await connect(s, () => ({ action: "decline" }));
+  const id = await bigPreview(c);
+  const raw = await c.client.request({ method: "tools/call", params: {
+    name: "place_order", arguments: { confirmation_id: id }, requestState: "cf:",
+    inputResponses: { [CONFIRM_KEY]: { action: "accept", content: { place_order: true } } },
+  } } as never) as { isError?: boolean; structuredContent?: SC };
+  assert.equal(code(raw), "RECONFIRMATION_DECLINED", "the second form was shown and the (declining) user said no");
+  assert.equal((await c.call("view_cart")).structuredContent!.items.length, 1, "nothing placed");
+});
+
+test("EL-07 preview_order's next_step: the form is the approval for a form client; the chat yes for any other", async () => {
+  for (const [answer, want] of [[() => YES, /confirmation form, and only their click there places the order/], [undefined, /Call place_order only after the user explicitly says yes in a later message/]] as const) {
+    const c = await connect(server(), answer);
+    assert.equal(code(await c.call("add_to_cart", { dish_id: "D0001", quantity: 1 })), "OK");
+    const p = await c.call("preview_order");
+    assert.match(p.structuredContent!.next_step, want);
+    assert.deepEqual(check(CHECKOUT_OUTPUT_SCHEMAS.preview_order as never, p.structuredContent), []);
+  }
 });
 
 test("EL-05 a forged requestState with a made-up challenge places nothing", async () => {
