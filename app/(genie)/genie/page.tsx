@@ -12,7 +12,9 @@ import s from './genie.module.css'
 import {OTHER_STARTERS} from '../../../src/agent/starters.ts'
 import {ThemeToggle} from '../../ThemeToggle.tsx'
 import {Icon,type IconName} from '../../icons.tsx'
-import {bestVoice,installedVoices,recognitionCtor,speakable,voiceAction,VOICE_NOTE,type Recognition} from './voice.ts'
+import {bestVoice,installedVoices,naturalSupport,recognitionCtor,speakable,voiceAction,VOICE_NOTE,type NaturalSupport,type Recognition} from './voice.ts'
+import {createNaturalVoice,naturalCached,type NaturalVoice} from './naturalVoice.ts'
+import {VoicePanel} from './VoicePanel.tsx'
 import {clock as clockTime,friendLines,groupCall,GROUP_LINK_KEY,LINK_MINUTES,readLink,type StoredLink} from '../group/link.ts'
 import type {GroupView} from '../../../src/domain/group.ts'
 
@@ -282,16 +284,57 @@ export default function Genie() {
   const [listening,setListening]=useState(false)
   const [aloud,setAloud]=useState(false)
   const [voiceNote,setVoiceNote]=useState('')
+  // R50: the natural voice (Kokoro, in the browser) after the person agrees to its download; otherwise the device voice.
+  const natural=useSyncExternalStore(noop,()=>naturalSupport(window as never),()=>'no' as NaturalSupport)
+  type VoiceMode={kind:'device'}|{kind:'asking'}|{kind:'loading',loaded:number,total:number,cached:boolean}|{kind:'natural'}
+  const [voice,setVoice]=useState<VoiceMode>({kind:'device'})
+  const [cached,setCached]=useState(false)
+  const [talking,setTalking]=useState(false)
+  const engine=useRef<NaturalVoice|null>(null)
+  const lastSaid=useRef('')
+  const aloudButton=useRef<HTMLButtonElement>(null)
   const recognition=useRef<Recognition|null>(null)
   const voiceTurn=useRef(false)
   const wasBusy=useRef(false)
   function speak(text:string) {
-    if (!canSpeak||!text) return
+    if (!text) return
+    lastSaid.current=text
+    if (voice.kind==='natural'&&engine.current) engine.current.speak(text)
+    else deviceSpeak(text)
+  }
+  function deviceSpeak(text:string) {
+    if (!canSpeak) return
     const u=new SpeechSynthesisUtterance(text);u.lang='en-IN';u.rate=1.0
     // R49: choose the most natural installed English voice (the default is often the robotic one).
     const v=bestVoice(installedVoices(window.speechSynthesis));if (v) {u.voice=v;u.lang=v.lang}
     window.speechSynthesis.cancel();window.speechSynthesis.speak(u)
   }
+  function hush() {engine.current?.stop();if (canSpeak) window.speechSynthesis.cancel()}
+  function dropNatural(note:string) {
+    engine.current?.dispose();engine.current=null;setTalking(false);setVoice({kind:'device'})
+    setAloud(canSpeak);setVoiceNote(canSpeak?note:note.replace(/,? so Genie (?:is using|switched to) your device’s voice/,''))
+  }
+  function startNatural(fromCache:boolean) {
+    engine.current?.dispose()
+    const e=createNaturalVoice({
+      progress:(loaded,total)=>setVoice(v=>v.kind==='loading'?{...v,loaded,total}:v),
+      ready:()=>{setVoice({kind:'natural'});setCached(true);setAloud(true);setVoiceNote(fromCache?'':'Natural voice ready. Replies are read on this device.')
+        if (!fromCache&&(!document.activeElement||document.activeElement===document.body||document.activeElement.closest('[aria-labelledby="voice-panel-title"]'))) aloudButton.current?.focus()},
+      failed:()=>dropNatural('The natural voice couldn’t load, so Genie is using your device’s voice.'),
+      slow:()=>{dropNatural('This device is slow with the natural voice, so Genie switched to your device’s voice.');deviceSpeak(lastSaid.current)},
+      speaking:setTalking})
+    engine.current=e;setVoice({kind:'loading',loaded:0,total:0,cached:fromCache});e.load()
+  }
+  function toggleAloud() {
+    if (aloud||voice.kind==='loading') {hush();engine.current?.dispose();engine.current=null;setTalking(false);setVoice({kind:'device'});setAloud(false);return}
+    if (voice.kind==='asking') {setVoice({kind:'device'});return}
+    if (natural==='yes') {if (cached) startNatural(true);else setVoice({kind:'asking'});return}
+    setAloud(true)
+    if (natural==='low-memory') setVoiceNote('Using your device’s voice: the natural voice needs more memory than this device reports.')
+  }
+  function closePanel() {if (voice.kind==='loading') {engine.current?.dispose();engine.current=null};setVoice({kind:'device'});aloudButton.current?.focus()}
+  useEffect(()=>{if (natural==='yes') void naturalCached().then(setCached)},[natural])
+  useEffect(()=>()=>{engine.current?.dispose()},[])
   // A reply is read when read-aloud is on, or when the message itself was spoken.
   const speakTurn=useEffectEvent(()=>{
     const spokenTurn=voiceTurn.current;voiceTurn.current=false
@@ -302,7 +345,7 @@ export default function Genie() {
     if (recognition.current) {recognition.current.stop();return}
     const Ctor=recognitionCtor(window)
     if (!Ctor||busy) return
-    if (canSpeak) window.speechSynthesis.cancel()
+    hush()
     const r=new Ctor();r.lang='en-IN';r.interimResults=true;r.continuous=false;r.maxAlternatives=1
     let heard='';let failed=false
     r.onresult=e=>{heard=Array.from(e.results,x=>x[0].transcript).join('').trim();setMessage(heard)}
@@ -408,6 +451,10 @@ export default function Genie() {
             <span>Ordering is paused in this chat. Remove items, view your cart, or start fresh.</span>
             <button type="button" disabled={busy} onClick={newChat}>Start new chat</button>
           </div>}
+          {(voice.kind==='asking'||voice.kind==='loading'&&!voice.cached)&&<VoicePanel mode={voice.kind==='asking'?'asking':'loading'}
+            loaded={voice.kind==='loading'?voice.loaded:0} total={voice.kind==='loading'?voice.total:0}
+            onProceed={()=>startNatural(false)} onCancel={closePanel}
+            onDevice={()=>{setVoice({kind:'device'});setAloud(true);aloudButton.current?.focus()}}/>}
           <form onSubmit={submit}>
             <div className={s.field}>
               <input aria-label="Message Genie" disabled={busy||!ready?.model} value={message} maxLength={1000}
@@ -425,9 +472,11 @@ export default function Genie() {
           </form>
           <div className={s.under}>
             <div role="status" className={s.notice}>{voiceNote||view.notice}</div>
-            {canSpeak&&ready?.model&&<button type="button" className={s.aloud} aria-pressed={aloud}
-              onClick={()=>{setAloud(a=>!a);if (aloud) window.speechSynthesis.cancel()}}>
-              <Icon name={aloud?'volume':'volumeOff'} size={15}/>{aloud?'Reading replies aloud':'Read replies aloud'}</button>}
+            {(canSpeak||natural==='yes')&&ready?.model&&<button type="button" ref={aloudButton} className={s.aloud} aria-pressed={aloud}
+              aria-expanded={voice.kind==='asking'||voice.kind==='loading'&&!voice.cached?true:undefined} data-speaking={talking||undefined}
+              aria-busy={voice.kind==='loading'||undefined} onClick={toggleAloud}>
+              <Icon name={aloud?'volume':'volumeOff'} size={15}/>{voice.kind==='loading'?'Loading voice…':aloud?'Reading replies aloud':'Read replies aloud'}
+              {aloud&&voice.kind==='natural'&&<span className={s.voiceTag}>Natural</span>}</button>}
           </div>
         </div>
       </section>

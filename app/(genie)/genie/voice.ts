@@ -73,13 +73,13 @@ const NATURAL = /\b(?:natural|neural|enhanced|premium|siri|wavenet|studio)\b/i
 const KNOWN_GOOD = /^(?:google\b|microsoft .*online|samantha|daniel|karen|moira|rishi|veena|lekha|heera|neerja|prabhat)/i
 const ROBOTIC = /\b(?:espeak|compact|novelty|bad news|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox|albert|fred|junior|ralph|bahh|deranged|hysterical)\b/i
 
-/** Picks the most natural English voice, preferring Indian English, then British, then any English. Null: use the default. */
 /** The installed voices, or [] when the browser (or a test stub) has no getVoices or it throws: picking a voice
  *  must never stop a reply from being read, or break the page. */
 export function installedVoices(synth: {getVoices?: () => readonly SpeechSynthesisVoice[]} | undefined): readonly SpeechSynthesisVoice[] {
   try { return typeof synth?.getVoices === 'function' ? synth.getVoices() ?? [] : [] } catch { return [] }
 }
 
+/** Picks the most natural English voice, preferring Indian English, then British, then any English. Null: use the default. */
 export function bestVoice<V extends VoiceInfo>(voices: readonly V[]): V | null {
   let best: V | null = null, top = 0
   for (const v of voices) {
@@ -91,3 +91,58 @@ export function bestVoice<V extends VoiceInfo>(voices: readonly V[]): V | null {
   }
   return best
 }
+
+// ---- R50: Genie's natural voice (Kokoro-82M, run in the browser; see naturalVoice.ts and public/voice/) ----
+
+/** The one-time download, measured on 26 Dec 2026: model 92.4 MB + ONNX runtime 4.1 MB + kokoro-js 2.1 MB + voice 0.5 MB. */
+export const NATURAL_DOWNLOAD_MB = 99
+/** The model file alone, in bytes: the download bar measures against it (small config files finish first). */
+export const NATURAL_MODEL_BYTES = 92_364_770
+/** The model file the browser keeps in its "transformers-cache"; present means turning the voice on needs no download. */
+export const NATURAL_MODEL_URL = 'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model_quantized.onnx'
+
+export type NaturalSupport = 'yes' | 'low-memory' | 'no'
+type NaturalWindow = {Worker?: unknown, WebAssembly?: unknown, AudioContext?: unknown, crossOriginIsolated?: boolean,
+  navigator?: {deviceMemory?: number}}
+
+/** Whether to offer the natural voice. It needs a worker, WebAssembly and Web Audio, and the page's cross-origin
+ *  isolation (threads: one thread was 1.6x slower than real time). It uses about 750 MB of memory while on, so devices
+ *  that report under 4 GB keep the device voice. */
+export function naturalSupport(w: NaturalWindow): NaturalSupport {
+  if (!w.Worker || typeof w.WebAssembly !== 'object' || !w.AudioContext || w.crossOriginIsolated !== true) return 'no'
+  const mem = w.navigator?.deviceMemory
+  return typeof mem === 'number' && mem < 4 ? 'low-memory' : 'yes'
+}
+
+/** About how long a text takes to say, in characters: digits are read as words ("250": two hundred fifty). */
+export const spokenLength = (text: string) => text.length + 6 * (text.match(/\d/g)?.length ?? 0)
+
+/** The next piece of a reply to speak, at most max in spokenLength: cut at a sentence end, else a comma, else a space. */
+export function takeChunk(text: string, max: number): [string, string] {
+  const t = text.replace(/\s+/g, ' ').trim()
+  if (spokenLength(t) <= max) return [t, '']
+  let end = 0, weight = 0
+  while (end < t.length && weight + (/\d/.test(t[end]) ? 7 : 1) <= max) { weight += /\d/.test(t[end]) ? 7 : 1; end++ }
+  const head = t.slice(0, end + 1)
+  const sentence = Math.max(head.lastIndexOf('. '), head.lastIndexOf('! '), head.lastIndexOf('? '))
+  const comma = head.lastIndexOf(', ')
+  const space = head.lastIndexOf(' ')
+  // A long enough sentence or clause first; then any sentence or clause end (a short whole phrase sounds better than
+  // a phrase cut in the middle); then the last space.
+  const cut = sentence >= end * 0.4 ? sentence + 1 : comma >= end * 0.4 ? comma + 1 : sentence > 0 ? sentence + 1 :
+    comma > 0 ? comma + 1 : space > 0 ? space : Math.max(end, 1)
+  return [t.slice(0, cut).trim(), t.slice(cut).trim()]
+}
+
+/** How long the next piece may be, so it is ready before the audio already queued runs out: the first piece is
+ *  short so speech starts quickly; later ones grow with the queue, at this device's measured speed. */
+/** queuedSec: audio already queued; msPerChar: this device's measured time per spokenLength unit; lastLen: the last piece's. */
+export function nextChunkMax(queuedSec: number, msPerChar: number | null, lastLen = 0): number {
+  if (!msPerChar) return 60
+  // 70% of the queued time and at most 1.5x the last piece: speed varies from piece to piece.
+  const fit = Math.floor(queuedSec * 1000 * 0.7 / msPerChar)
+  return Math.max(30, Math.min(240, fit, lastLen ? Math.floor(lastLen * 1.5) : 240))
+}
+
+/** True when this device makes speech much slower than it plays (more than twice as long), so the voice would lag. */
+export const tooSlow = (genMs: number, audioSec: number) => audioSec >= 1 && genMs > audioSec * 2000

@@ -1,7 +1,7 @@
 // R42 (bonus X1): voice helpers. No audio: the decisions and spoken text are pure functions.
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {bestVoice, installedVoices, recognitionCtor, speakable, spoken, voiceAction} from '../../app/(genie)/genie/voice.ts'
+import {bestVoice, installedVoices, naturalSupport, NATURAL_DOWNLOAD_MB, NATURAL_MODEL_URL, nextChunkMax, spokenLength, takeChunk, tooSlow, recognitionCtor, speakable, spoken, voiceAction} from '../../app/(genie)/genie/voice.ts'
 import type {Row} from '../../app/(genie)/genie/view.ts'
 
 test('a spoken request is sent; a spoken consent word or anything during an order review waits for a tap', () => {
@@ -57,4 +57,49 @@ test('R49 installedVoices: a speechSynthesis without getVoices, or one that thro
   assert.deepEqual(installedVoices({getVoices:() => { throw new Error('not ready') }}), [])
   assert.equal(installedVoices({getVoices:() => one}), one)
   assert.equal(bestVoice(installedVoices({})), null)
+})
+
+test('R50 takeChunk: within the spoken-length limit (digits count as words), cut at a sentence end, a comma or a space; nothing is lost', () => {
+  assert.equal(spokenLength('250 rupees'), 10 + 18)
+  const text = 'Top picks: 1, Veg Biryani from Biryani House, 250 rupees. 2, Paneer Tikka from Tandoor Hub, 220 rupees, about 35 minutes. Say add the first one!'
+  for (const max of [30, 50, 80, 120]) {
+    const pieces = []; let left = text
+    while (left) { const [p, more] = takeChunk(left, max); assert.ok(p.length > 0 && (spokenLength(p) <= max || !p.includes(' ')), max + ': ' + p); pieces.push(p); left = more }
+    assert.equal(pieces.join(' '), text)
+    if (max >= 50) assert.ok(pieces.slice(0, -1).every(p => /[.,!?]$/.test(p)), max + ': ' + JSON.stringify(pieces))
+  }
+  assert.equal(takeChunk(text, nextChunkMax(0, null))[0], 'Top picks: 1, Veg Biryani from Biryani House,')
+  assert.deepEqual(takeChunk('Your order is placed.', 50), ['Your order is placed.', ''])
+  assert.deepEqual(takeChunk('  ', 50), ['', ''])
+  const word = 'x'.repeat(70)
+  assert.deepEqual(takeChunk(word, 50), [word.slice(0, 50), word.slice(50)])
+})
+
+test('R50 nextChunkMax: a short first piece (60); later pieces fit the queued audio at the measured speed (30 to 240)', () => {
+  assert.equal(nextChunkMax(0, null), 60)
+  assert.equal(nextChunkMax(2, 60), 30)
+  assert.equal(nextChunkMax(6, 60), 70)
+  assert.equal(nextChunkMax(6, 60, 40), 60)
+  assert.equal(nextChunkMax(60, 60), 240)
+  assert.equal(nextChunkMax(60, 60, 100), 150)
+})
+
+test('R50 naturalSupport: needs a worker, WebAssembly, Web Audio and cross-origin isolation; under 4 GB keeps the device voice', () => {
+  const full = {Worker:class {}, WebAssembly:{}, AudioContext:class {}, crossOriginIsolated:true, navigator:{}}
+  assert.equal(naturalSupport(full), 'yes')
+  assert.equal(naturalSupport({...full, navigator:{deviceMemory:8}}), 'yes')
+  assert.equal(naturalSupport({...full, navigator:{deviceMemory:2}}), 'low-memory')
+  assert.equal(naturalSupport({...full, crossOriginIsolated:false}), 'no')
+  assert.equal(naturalSupport({...full, Worker:undefined}), 'no')
+  assert.equal(naturalSupport({...full, AudioContext:undefined}), 'no')
+  assert.equal(naturalSupport({...full, WebAssembly:undefined}), 'no')
+})
+
+test('R50 tooSlow: more than twice as long to make as to play; very short pieces are not judged', () => {
+  assert.equal(tooSlow(6935, 6.95), false)
+  assert.equal(tooSlow(11433, 6.95), false)
+  assert.equal(tooSlow(15000, 6.95), true)
+  assert.equal(tooSlow(5000, 0.5), false)
+  assert.equal(NATURAL_DOWNLOAD_MB, 99)
+  assert.match(NATURAL_MODEL_URL, /^https:\/\/huggingface\.co\/onnx-community\/Kokoro-82M-v1\.0-ONNX\/resolve\/main\/onnx\/model_quantized\.onnx$/)
 })
