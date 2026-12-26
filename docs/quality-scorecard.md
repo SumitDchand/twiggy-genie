@@ -1,4 +1,4 @@
-# Genie quality scorecard (R35; updated R49)
+# Genie quality scorecard (R35; updated R50)
 
 This page sets out what "good" means for each quality we care about, and where Genie measured on 24 Dec 2026.
 
@@ -45,6 +45,15 @@ Same setup as below, after the owner's allergy rule (D-17), the failover chain (
 | Q13 | MCP harness, `gemini-3.5-flash-lite` agent | B1/B2 × 3: 5/6, then **6/6** after `ask_user`. All 19 tasks: 18/19 (E4: previewed and placed in one turn after an edit) | Meets on B1/B2; E4 is an agent-side miss, and the owner decision is open |
 | Q13 | MCP harness, Groq `openai/gpt-oss-120b` agent, 4 tasks | 3/3 scored runs passed, 0 violations (B1, B2, I2); E1 stopped on a provider HTTP 400 and was not scored (27 model calls; not re-run, to spare the quota shared with the live site) | Meets on the scored sample |
 | Q16 | The second confirmation in a real client (MCP Inspector form) | Decline: clean `RECONFIRMATION_DECLINED`, nothing placed. Submit: placed once. One schema bug found and fixed | Meets |
+
+**R50 additions (D-23).**
+
+| # | Quality | What good is (our bar) | Result | Verdict |
+|---|---|---|---|---|
+| Q17 | Natural voice: time to first audio after a reply | ≤ 2 s | 1.5 s (7.3 s before the warm-up and the short first piece) | Meets |
+| Q18 | Natural voice: pauses between pieces | ≤ 0.6 s | 0.21–0.41 s, only at the start (4 s before adaptive sizing) | Meets |
+| Q19 | Page responsiveness while downloading and speaking | no main-thread task > 200 ms | max 99–137 ms | Meets |
+| Q20 | Cost to people who don't turn it on | no download, ~0 extra JavaScript | nothing downloaded before Proceed; +3 KB gzipped | Meets |
 
 Failover (forced, D-18): with Groq made to fail, Gemini answered 38 planner turns and the rules 2: 34/40, 0 violations. With both made to fail, the rules answered all 40: 39/40, 0 violations.
 

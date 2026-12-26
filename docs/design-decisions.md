@@ -1002,7 +1002,7 @@ Not yet run against the live site, and not against a real elicitation client suc
 
   The note under the switch now also says that some browsers' natural voices run online.
 - **Found by the browser suites.** The first version called `speechSynthesis.getVoices()` directly. A browser or stub without it threw inside an effect and blanked the Genie page. `installedVoices()` now returns `[]` when `getVoices` is missing or throws, and a test covers it.
-- **Kokoro, considered and not built yet.** Kokoro-82M is an Apache-2.0 text-to-speech model. The `kokoro-js` package runs it in the browser (WebGPU or WASM).
+- **Kokoro, considered here; built in R50 with the owner's approval (D-23).** Kokoro-82M is an Apache-2.0 text-to-speech model. The `kokoro-js` package runs it in the browser (WebGPU or WASM).
 
 | Advantages | Disadvantages |
 |---|---|
@@ -1020,6 +1020,85 @@ Not yet run against the live site, and not against a real elicitation client suc
 - `app/(genie)/genie/{voice.ts,page.tsx}` (`bestVoice`, `installedVoices`), `tests/ui/voice.node.test.ts`.
 
 **Status.** Verified locally (offline 735/735 and the runs above). Pushed in R49.
+
+---
+
+## D-23 · Genie's natural voice (Kokoro), behind a download panel (R50)
+
+**Request.** The owner, 26 Dec 2026: when someone turns on read-aloud, show "one pop-up… professionally handled… not like a normal classic pop-up". It should say the feature needs a download of X MB, with **Proceed** or **Cancel**. The owner approved `kokoro-js`, with one condition: "if the whole project will become slow… we can ignore it."
+
+### What we built
+- **The panel.** Turning on "Read replies aloud" opens an inline panel in the composer. It is not a browser dialog. It shows:
+  - the title "Turn on Genie's natural voice?";
+  - the size ("about 99 MB, once; this browser keeps it");
+  - three facts: Wi-Fi is best; reply text stays on this device; best on a laptop or a recent phone;
+  - the model's name and where it downloads from.
+- **The choices.**
+  - **Download and turn on.**
+  - **Cancel**, or Escape: read-aloud stays off and nothing is downloaded.
+  - **Use my device's voice instead**: turns read-aloud on with the existing device voice, with no download. Without this link, refusing the download would also remove the read-aloud feature people already had.
+- **Download.** The panel shows a progress bar ("42% · 39 of about 99 MB") and a **Cancel download** button. The chat keeps working. When the voice is ready, read-aloud turns on, the switch shows "Natural", and focus returns to the switch.
+- **Next time.** The browser keeps the model, so turning read-aloud on again shows no panel. The voice is ready in about 2 s, with no download.
+- **Turning it off** ends the worker, which frees its memory.
+- **Fallbacks.** The page switches to the device voice by itself, and says so, when:
+  - the download fails;
+  - the device generates speech more than 2× slower than it plays;
+  - the device reports under 4 GB of memory (then the natural voice is not offered);
+  - the browser lacks a worker, WebAssembly, Web Audio or cross-origin isolation.
+
+### How it runs
+- `public/voice/natural-voice.worker.js` runs Kokoro-82M (q8, WebAssembly) in a **worker**, off the page's thread.
+- `app/(genie)/genie/naturalVoice.ts` plays the audio with Web Audio.
+- A reply is spoken in pieces. The first piece is short, so speech starts fast. Each next piece is generated while the queued audio plays, and its size is set from this device's measured speed. Digits count as words, because "250" is spoken as "two hundred fifty".
+- The worker warms up once while loading, so the first reply doesn't pay the cold start.
+- `next.config.ts` (new) sends `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` on every page, for WebAssembly threads. It is site-wide because moving from `/` to `/genie` is a client-side navigation that keeps the first page's headers. The site loads nothing from other origins, so nothing is blocked; all 14 earlier browser suites pass with the headers on.
+
+### No npm install: the package's own browser build
+`npm i kokoro-js` would add `@huggingface/transformers`, which pulls in `onnxruntime-node`: 218 MB, plus a CUDA download of a few hundred MB from GitHub on every clean Linux x64 install, which is what Vercel builds on. We would never use it, since the voice runs in the browser, and every build would be slower. So:
+- `kokoro-js`'s own self-contained browser build (`dist/kokoro.web.js`, 2.1 MB) is copied unchanged from the npm tarball. The tarball matched the registry's sha512 integrity hash.
+- It is served from `public/voice/`, and `public/voice/THIRD_PARTY.txt` records its source, hash and licences.
+- package.json, the lockfile and the build are unchanged.
+- The page's JavaScript grew by **3 KB gzipped** (216.3 → 219.4 KB for all chunks). Kokoro is not in the bundle; it loads only after Proceed.
+
+### Measured (26 Dec 2026, headless Chromium on an Apple-silicon Mac, loopback build)
+| What | Result |
+|---|---|
+| Download | about 99 MB (model 92.9, ONNX runtime 4.1, kokoro-js 2.1, voice 0.5); ready in 9–11 s on this connection |
+| Ready again from cache | 0.5–2 s, no network |
+| Speed (7 s of speech) | one thread 11.4 s (too slow); **threads 6.3–7.3 s**; WebGPU 24 s (this GPU; not used) |
+| First audio after a reply | **1.5 s** (7.3 s before the warm-up and the short first piece) |
+| Pauses between pieces | at most 0.21–0.41 s, only at the start (4 s before adaptive sizing) |
+| Page responsiveness | no main-thread task over 140 ms during download and speech |
+| Memory while on | about +750 MB for the browser (920 MB vs 170 MB idle), freed when turned off |
+
+| Advantages | Disadvantages |
+|---|---|
+| Far more natural than most device voices; the same voice on every device | About 99 MB per device, once; the first turn-on waits about 10 s on fast Wi-Fi |
+| No API calls, key, quota or bill; reply text never leaves the device | About 750 MB of memory while on, so it is off for devices under 4 GB |
+| No package, no build change, about 3 KB more page JavaScript | English voices only (American `af_heart`); Hinglish words are read with English sounds |
+| The page stays responsive; falls back to the device voice by itself | The model and runtime come from Hugging Face and jsDelivr (those sites see the download request) |
+| | New site-wide COOP/COEP headers; any future embed from another site needs CORS or CORP |
+
+**Alternatives turned down.**
+- **`npm i kokoro-js`.** It adds `onnxruntime-node` and a CUDA download to every Vercel build, for code that never runs.
+- **WebGPU.** It was slower than WebAssembly threads here, and Kokoro recommends its 326 MB full-precision model for WebGPU.
+- **Single-threaded WebAssembly** (no new headers). At 1.6× slower than real time, the voice would lag.
+- **Self-hosting the 92 MB model and the runtime's WebAssembly.** That puts large binaries in git and on Vercel's static storage. The pinned public copies are cached by the browser anyway.
+- **Server-side or hosted Kokoro.** Too heavy for a function, or a paid service that would receive the reply text.
+- **A browser `confirm()` box.** The owner asked for a designed panel.
+
+**Where.**
+- `app/(genie)/genie/{VoicePanel.tsx,naturalVoice.ts,voice.ts,page.tsx,genie.module.css}`;
+- `public/voice/` (worker, vendored bundle, licence, THIRD_PARTY);
+- `next.config.ts`;
+- `eslint.config.mjs` (ignores the minified vendored file);
+- tests in `tests/ui/voice.node.test.ts`. The browser suite `r50` has 32 checks, including the real download.
+
+**Status.** Verified locally:
+- offline 739/739; Vitest 165/165; PostgreSQL 21/21;
+- the 14 earlier browser suites (271 checks) and r50 32/32, run three times.
+
+Pushed in R50.
 
 ---
 
@@ -1050,7 +1129,7 @@ Not yet run against the live site, and not against a real elicitation client suc
 5. ~~**Update PD-27**~~ Done in R46 (D-17), with the owner's permission.
 6. ~~**The README's demo phrase "veg biryani under 300"** didn't fit `judge_veg` (Bengaluru)~~ Resolved in D-11.
 7. **First confirmation by form (D-22).** Ask the first "place it?" by elicitation form too, for clients that support it, to stop an agent that previews and places in one turn (E4 on Gemini 3.5)? Or accept it as an agent-side limit?
-8. **Kokoro voice (D-22).** Add `kokoro-js` as an opt-in "natural voice" that downloads the model on first use? Needs approval for a new package.
+8. ~~**Kokoro voice (D-22).**~~ Approved by the owner on 26 Dec; built in R50 (D-23), behind a download panel.
 
 ## Template for new entries
 

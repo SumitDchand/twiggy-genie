@@ -4,6 +4,25 @@ This matrix maps every clause of *India AI Open Round 2: Twiggy Genie* (5 pages)
 
 **Scope.** The clause-by-clause matrix below was traced in R34; rows changed since then say so. The current status is the next section.
 
+## Status on 26 Dec 2026, night (R50)
+
+**New in R50 (D-23), verified locally, then pushed:** Genie's optional natural voice (Kokoro-82M on the device), behind a download panel the owner specified.
+
+| Check | Result |
+|---|---|
+| Offline; Vitest; PostgreSQL | 739/739; 165/165; 21/21 |
+| tsc, ESLint, build | 0, 0, OK; page JavaScript +3 KB gzipped; no package added |
+| Earlier browser suites (14), with the new isolation headers | all pass (271 checks) |
+| New browser suite r50 (real download) | 32/32 in three runs: asks first; Cancel or Escape download nothing; first audio 1.5 s; pauses ≤ 0.41 s; no main-thread task over 140 ms; cache reuse; contrast and phone width |
+
+**Live:** `3c5b5ce` (feature) plus the docs commit; Vercel built both.
+- Every page sends COOP and COEP; `/`, `/genie` and `/account` return 200; `/mcp` returns 401.
+- The served `kokoro-js-1.2.1.web.js` has the checked SHA-256.
+- Signed-out `/` and `/genie` render, are cross-origin isolated, and log no console errors.
+- The voice download itself was not run on the live site.
+
+**Not verified:** real speakers, phones and Safari (headless Chromium only). Memory is about +750 MB while on, so the voice is not offered under 4 GB.
+
 ## Status on 26 Dec 2026, evening (R49)
 
 **What is where**
@@ -165,7 +184,7 @@ Type: **Req** = mandatory or required contract, **Opt** = good to have, **Bonus*
 
 | # | Clause | Type | Status | Evidence | Gap |
 |---|---|---|---|---|---|
-| X1 | Voice ordering (speech in and out) | Bonus | **Live** since `8ff2bf7` (R42): mic button + read-aloud, Web Speech API, `en-IN` | **B** R42 suite with a scripted speech stand-in: spoken request sent, reply read aloud without ids, spoken “yes” held for a tap. **A** voice helpers | Real audio not verifiable headless; Firefox has no recognition; Chrome sends audio to Google (disclosed) |
+| X1 | Voice ordering (speech in and out) | Bonus | **Live** since `8ff2bf7` (R42): mic button + read-aloud, Web Speech API, `en-IN` | **B** R42 suite with a scripted speech stand-in: spoken request sent, reply read aloud without ids, spoken “yes” held for a tap. **A** voice helpers | Real audio not verifiable headless; Firefox has no recognition; Chrome sends audio to Google (disclosed). **R50:** the optional on-device natural voice (D-23); suite r50 32/32 measures its timing in the browser |
 | X2 | Hinglish | Bonus | **Implemented (lexicon)** | **B** "mera order kahan hai", "kuch sasta chahiye", "pyaaz nahi chahiye" (holds). A r34Recovery Hinglish cases | A limited listed vocabulary ([src/agent/safety.ts](../src/agent/safety.ts) `normalizeLexicon`) |
 | X3 | Group orders from a shared link | Bonus | **Live** since `8ff2bf7` (tables applied by the owner). R43 improvements built locally, not pushed: host-chosen time, closes on order, live feed, Share | **C** live end-to-end test 12/12 with `judge_veg` and `judge_peanut` (25 Dec): host link, friend add, peanut dish refused (422), host sees it, friend removes, close, then 410. **B** R42 32/32 and R43 44/44 (30-min link, feed within 10 s without reload, Update cart, order closes the link). **A** group service, route, cart race and link helpers; PG storage | Friends need accounts (so their allergies can be checked); no auto-checkout (consent needs "yes"); updates lag up to 10 s. See D-15 |
 | X4 | Suggestions based on time of day or weather | Bonus | **Live** since `8ff2bf7`: time of day, plus live weather (R42, Open-Meteo, free, no key) | **B** "what should I eat?" at 20:xx IST → dinner (Biryani), with an explained fallback when no vegetarian biryani fits; "for breakfast" → South Indian. A `mealFor` IST tests | Weather on the live site not yet tried (status table, item 4) |
