@@ -74,6 +74,12 @@ const KNOWN_GOOD = /^(?:google\b|microsoft .*online|samantha|daniel|karen|moira|
 const ROBOTIC = /\b(?:espeak|compact|novelty|bad news|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox|albert|fred|junior|ralph|bahh|deranged|hysterical)\b/i
 
 /** Picks the most natural English voice, preferring Indian English, then British, then any English. Null: use the default. */
+/** The installed voices, or [] when the browser (or a test stub) has no getVoices or it throws: picking a voice
+ *  must never stop a reply from being read, or break the page. */
+export function installedVoices(synth: {getVoices?: () => readonly SpeechSynthesisVoice[]} | undefined): readonly SpeechSynthesisVoice[] {
+  try { return typeof synth?.getVoices === 'function' ? synth.getVoices() ?? [] : [] } catch { return [] }
+}
+
 export function bestVoice<V extends VoiceInfo>(voices: readonly V[]): V | null {
   let best: V | null = null, top = 0
   for (const v of voices) {

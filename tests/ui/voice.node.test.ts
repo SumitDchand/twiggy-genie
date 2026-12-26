@@ -1,7 +1,7 @@
 // R42 (bonus X1): voice helpers. No audio: the decisions and spoken text are pure functions.
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {bestVoice, recognitionCtor, speakable, spoken, voiceAction} from '../../app/(genie)/genie/voice.ts'
+import {bestVoice, installedVoices, recognitionCtor, speakable, spoken, voiceAction} from '../../app/(genie)/genie/voice.ts'
 import type {Row} from '../../app/(genie)/genie/view.ts'
 
 test('a spoken request is sent; a spoken consent word or anything during an order review waits for a tap', () => {
@@ -48,4 +48,13 @@ test('R49 bestVoice: a natural Indian-English voice first, then natural British/
   assert.equal(bestVoice([v('Zarvox', 'en-US'), v('Bad News', 'en-US')]), null, 'novelty voices are never picked')
   assert.equal(bestVoice([v('Google 日本語', 'ja-JP')]), null)
   assert.equal(bestVoice([v('English India', 'en_IN')])?.name, 'English India', 'underscore locale tags (Android) are read too')
+})
+
+test('R49 installedVoices: a speechSynthesis without getVoices, or one that throws, gives [] instead of breaking the page', () => {
+  const one = [{name:'Rishi', lang:'en-IN', localService:true, default:false}] as unknown as SpeechSynthesisVoice[]
+  assert.deepEqual(installedVoices(undefined), [])
+  assert.deepEqual(installedVoices({}), [])
+  assert.deepEqual(installedVoices({getVoices:() => { throw new Error('not ready') }}), [])
+  assert.equal(installedVoices({getVoices:() => one}), one)
+  assert.equal(bestVoice(installedVoices({})), null)
 })
