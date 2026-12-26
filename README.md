@@ -64,7 +64,14 @@ Live site: https://twiggy-genie-five-ruddy.vercel.app (sign in at `/account`, th
 - Try on `judge_veg` (Hyderabad): "veg biryani under 300" (or tap the first suggestion), "add the first one", "make it two", "checkout", then "yes". Also try "something mild for lunch", "cake under 300" (not on the menu) and "track my order".
 - Try on `judge_peanut` (Bengaluru, which has no biryani): "veg biryani under 300" gets an honest "not on any open menu" answer with savoury alternatives. The first suggestion there is pav bhaji. Changing either account's city on `/account` changes what is suggested.
 
-**Latest verification (R48, 25 Dec 2026 IST, evening; local build, then pushed).**
+**Latest verification (R49, 26 Dec 2026 IST, evening; local build, then pushed).**
+- tsc and ESLint 0; offline 735/735; Vitest 165/165 (with its 28 PostgreSQL tests); checkout PostgreSQL suites 21/21; build OK; browser suites: all 14 pass (271 checks). The first run caught a page crash when a suite's stubbed `speechSynthesis` had no `getVoices`; fixed with `installedVoices()`.
+- MCP harness: Gemini 3.5 Flash-Lite B1/B2 × 3 went from 5/6 to **6/6** after the server began writing the second question itself (`ask_user`). All 19 tasks: 18/19 (E4, see D-22). Groq agent: 3/3 scored runs passed, 0 violations (B1, B2, I2); E1 stopped on a provider HTTP 400 and was not scored (27 model calls; not re-run, to spare the quota shared with the live site).
+- Real elicitation client: MCP Inspector v2.20.0 on protocol 2026-07-28. It showed the second-confirmation form; decline returned `RECONFIRMATION_DECLINED` and submit placed the simulated order. It also found a schema bug, which is fixed.
+- "Read replies aloud" now picks the best installed English voice (en-IN first, natural or neural voices ranked first) instead of the browser default.
+- Live after the pushes: pages 200, `/mcp` 401 without a bearer.
+
+**Earlier verification (R48, 25 Dec 2026 IST, evening; local build, then pushed).**
 - tsc and ESLint 0; offline 733/733; Vitest 165/165; PostgreSQL suites 34/34; build OK; all 14 browser suites pass.
 - Cart panel (Option 1 progress bar): screenshots checked empty, under budget and over budget, in light and dark.
 - MCP harness, 19 tasks: scripted 19/19 (also with the elicitation form); Gemini 3.1 Flash-Lite agent 19/19 scored runs, 0 violations.

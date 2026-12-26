@@ -1,10 +1,39 @@
-# Brief compliance matrix (traced in R34, 24 Dec 2026; status updated in R48, 25 Dec 2026)
+# Brief compliance matrix (traced in R34, 24 Dec 2026; status updated in R49, 26 Dec 2026)
 
 This matrix maps every clause of *India AI Open Round 2: Twiggy Genie* (5 pages) to its implementation, evidence, result and remaining gap. It was traced from the PDF text, not from earlier audit marks.
 
 **Scope.** The clause-by-clause matrix below was traced in R34; rows changed since then say so. The current status is the next section.
 
-## Status on 25 Dec 2026, evening (R48)
+## Status on 26 Dec 2026, evening (R49)
+
+**What is where**
+- **Live:** everything up to R49. Commits:
+  - `a76ebcc`: the server-written second question (`ask_user`), plus `RECONFIRMATION_DECLINED` in the output schema;
+  - `fea1109`: the read-aloud voice picker;
+  - then a guard so a browser without `getVoices` can't break the page, and the R49 docs commit.
+  - Vercel built every commit. Live checks: `/`, `/genie`, `/account` 200; `/mcp` POST 401.
+
+**The R48 "still not verified" list, closed in R49 (D-22)**
+| # | What | Result |
+|---|---|---|
+| 1 | B1/B2 × 3 on `gemini-3.5-flash-lite` | 5/6 at first (B2: the first yes was spent on both confirmations). After `ask_user`: **6/6**. Then all 19 tasks: **18/19** (E4 `placed_without_consent`, an agent-side miss; the owner decision is open) |
+| 2 | Harness with a Groq agent | 3/3 scored runs passed, 0 violations (B1, B2, I2); E1 stopped on a provider HTTP 400 and was not scored (27 model calls; not re-run, to spare the quota shared with the live site) |
+| 3 | The elicitation form in a real client | **MCP Inspector v2.20.0**, protocol 2026-07-28, driven by clicks in headless Chromium. It found a real bug: the declined result failed the output schema (fixed). After the fix, decline gives a clean error and submit places the simulated order |
+
+**Checks after R49 (local build)**
+| Check | Result |
+|---|---|
+| Offline tests; Vitest (including its 28 PostgreSQL tests); checkout PostgreSQL suites | 735/735; 165/165; 21/21 |
+| tsc, ESLint, build | 0, 0, OK |
+| Browser suites (14) | all 14 pass (271 checks). The first run caught a page crash when a suite's stubbed `speechSynthesis` had no `getVoices`; fixed with `installedVoices()` |
+
+**Still not verified**
+| # | What | Why |
+|---|---|---|
+| 1 | Forced failover on the live site | It needs an owner change in Vercel, for example a wrong `GENIE_MODEL` for one message, and it spends the shared quota. It was verified locally (D-18) |
+| 2 | An agent that previews and places in one turn (E4) | Only a client-side question can stop it; owner decision 7 in design-decisions |
+
+## Status on 25 Dec 2026, evening (R48) (superseded by R49 above for what is live)
 
 **What is where**
 - **Live:** everything up to R48. Commits:

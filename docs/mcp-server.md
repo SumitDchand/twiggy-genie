@@ -73,6 +73,9 @@ Outside agents follow instructions in tool results more reliably than in descrip
   - Yes places the order with the challenge; no or cancel returns `RECONFIRMATION_DECLINED`, and nothing is placed.
   - `requestState` is `ch:<challenge_id>` and is re-checked by the domain like any `challenge_id`.
   - Every other client gets `RECONFIRMATION_REQUIRED` and the two-call flow, as before.
+  - **R49 (D-22).** `error.challenge.ask_user` holds the exact question to send, for example "Second confirmation: the total is ₹3,430, which is above ₹2,000. Place it anyway? (yes or no)". The message says an earlier yes does not count.
+  - **R49 (D-22).** `RECONFIRMATION_DECLINED` is now in `place_order`'s output schema. MCP Inspector rejected the declined result until it was added.
+  - **Tested in a real client.** MCP Inspector v2.20.0 on protocol 2026-07-28 showed the form. Decline returned the clean error; Submit placed the simulated order.
 - `next_step` on every `preview_order` result (R47): stop, show the items, total and address (and the note), end the turn, and call `place_order` only after the user's yes in a later message. In the 15-task harness, a Gemini agent previewed and placed in one turn until this field existed (README, *Multi-step MCP harness*).
 
 ## 3. Walkthrough
