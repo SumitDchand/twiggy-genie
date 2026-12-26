@@ -12,7 +12,7 @@ import s from './genie.module.css'
 import {OTHER_STARTERS} from '../../../src/agent/starters.ts'
 import {ThemeToggle} from '../../ThemeToggle.tsx'
 import {Icon,type IconName} from '../../icons.tsx'
-import {recognitionCtor,speakable,voiceAction,VOICE_NOTE,type Recognition} from './voice.ts'
+import {bestVoice,recognitionCtor,speakable,voiceAction,VOICE_NOTE,type Recognition} from './voice.ts'
 import {clock as clockTime,friendLines,groupCall,GROUP_LINK_KEY,LINK_MINUTES,readLink,type StoredLink} from '../group/link.ts'
 import type {GroupView} from '../../../src/domain/group.ts'
 
@@ -287,7 +287,9 @@ export default function Genie() {
   const wasBusy=useRef(false)
   function speak(text:string) {
     if (!canSpeak||!text) return
-    const u=new SpeechSynthesisUtterance(text);u.lang='en-IN';u.rate=1.02
+    const u=new SpeechSynthesisUtterance(text);u.lang='en-IN';u.rate=1.0
+    // R49: choose the most natural installed English voice (the default is often the robotic one).
+    const v=bestVoice(window.speechSynthesis.getVoices());if (v) {u.voice=v;u.lang=v.lang}
     window.speechSynthesis.cancel();window.speechSynthesis.speak(u)
   }
   // A reply is read when read-aloud is on, or when the message itself was spoken.
@@ -317,6 +319,9 @@ export default function Genie() {
     recognition.current=r;setListening(true);setVoiceNote('Listening… '+VOICE_NOTE)
     try {r.start()} catch {recognition.current=null;setListening(false);setVoiceNote('Voice input could not start. You can type instead.')}
   }
+  // Chrome fills the voice list asynchronously: ask once early so the first reply can use the chosen voice.
+  useEffect(()=>{if (!('speechSynthesis' in window)) return;const warm=()=>{window.speechSynthesis.getVoices()};warm()
+    window.speechSynthesis.addEventListener?.('voiceschanged',warm);return ()=>window.speechSynthesis.removeEventListener?.('voiceschanged',warm)},[])
   useEffect(()=>()=>{recognition.current?.abort();if ('speechSynthesis' in window) window.speechSynthesis.cancel()},[])
   // R31: a fresh conversation. The server cancels any pending preview and chat-only limits; the cart and profile stay.
   function newChat() {

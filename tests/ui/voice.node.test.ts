@@ -1,7 +1,7 @@
 // R42 (bonus X1): voice helpers. No audio: the decisions and spoken text are pure functions.
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {recognitionCtor, speakable, spoken, voiceAction} from '../../app/(genie)/genie/voice.ts'
+import {bestVoice, recognitionCtor, speakable, spoken, voiceAction} from '../../app/(genie)/genie/voice.ts'
 import type {Row} from '../../app/(genie)/genie/view.ts'
 
 test('a spoken request is sent; a spoken consent word or anything during an order review waits for a tap', () => {
@@ -34,4 +34,18 @@ test('speech recognition is feature-detected (standard or webkit-prefixed)', () 
   class R {}
   assert.equal(recognitionCtor({}), undefined)
   assert.equal(recognitionCtor({webkitSpeechRecognition:R}), R)
+})
+
+test('R49 bestVoice: a natural Indian-English voice first, then natural British/US, never novelty voices; null when no English', () => {
+  const v = (name: string, lang: string, localService = true, isDefault = false) => ({name, lang, localService, default: isDefault})
+  const mac = [v('Fred', 'en-US', true, true), v('Albert', 'en-US'), v('Samantha', 'en-US'), v('Rishi', 'en-IN'), v('Daniel (Enhanced)', 'en-GB'), v('Lekha (Premium)', 'hi-IN')]
+  assert.equal(bestVoice(mac)?.name, 'Daniel (Enhanced)', 'a natural voice beats a plain en-IN one')
+  assert.equal(bestVoice([...mac, v('Rishi (Enhanced)', 'en-IN')])?.name, 'Rishi (Enhanced)', 'natural Indian English wins')
+  const chrome = [v('Microsoft David - English (United States)', 'en-US', true, true), v('Google UK English Female', 'en-GB', false), v('Google हिन्दी', 'hi-IN', false)]
+  assert.equal(bestVoice(chrome)?.name, 'Google UK English Female')
+  const edge = [v('Microsoft Heera - English (India)', 'en-IN'), v('Microsoft Neerja Online (Natural) - English (India)', 'en-IN', false)]
+  assert.equal(bestVoice(edge)?.name, 'Microsoft Neerja Online (Natural) - English (India)')
+  assert.equal(bestVoice([v('Zarvox', 'en-US'), v('Bad News', 'en-US')]), null, 'novelty voices are never picked')
+  assert.equal(bestVoice([v('Google 日本語', 'ja-JP')]), null)
+  assert.equal(bestVoice([v('English India', 'en_IN')])?.name, 'English India', 'underscore locale tags (Android) are read too')
 })

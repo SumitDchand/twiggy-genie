@@ -10,7 +10,7 @@
 import type {Choice} from '../../../src/agent/contract.ts'
 import {friendly, type Row} from './view.ts'
 
-export const VOICE_NOTE = 'Voice uses your browser’s speech service. In Chrome, audio goes to Google to be turned into text; Twiggy receives only the text.'
+export const VOICE_NOTE = 'Voice uses your browser’s speech service. In Chrome, audio goes to Google to be turned into text; Twiggy receives only the text. Some browsers’ natural reading voices also run online.'
 
 const CONSENT = /^(?:yes|yeah|yep|yup|ok(?:ay)?|sure|confirm|haan|haa|ha|ji|no|nope|nahi|nahin|cancel|stop|place (?:the |my )?order|go ahead|do it)\b[\s.!]*$/i
 
@@ -63,3 +63,25 @@ export type Recognition = {
 }
 export type VoiceWindow = {SpeechRecognition?: new () => Recognition, webkitSpeechRecognition?: new () => Recognition}
 export const recognitionCtor = (w: unknown) => (w as VoiceWindow).SpeechRecognition ?? (w as VoiceWindow).webkitSpeechRecognition
+
+/** The few fields of a SpeechSynthesisVoice used to choose one. */
+export type VoiceInfo = {name: string, lang: string, localService: boolean, default?: boolean}
+
+// R49: the browser default often is the plainest, most robotic voice. Better ones are usually installed already:
+// Apple's Enhanced/Premium/Siri voices, Google's Chrome voices, Microsoft's "Natural" voices, Android's TTS.
+const NATURAL = /\b(?:natural|neural|enhanced|premium|siri|wavenet|studio)\b/i
+const KNOWN_GOOD = /^(?:google\b|microsoft .*online|samantha|daniel|karen|moira|rishi|veena|lekha|heera|neerja|prabhat)/i
+const ROBOTIC = /\b(?:espeak|compact|novelty|bad news|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox|albert|fred|junior|ralph|bahh|deranged|hysterical)\b/i
+
+/** Picks the most natural English voice, preferring Indian English, then British, then any English. Null: use the default. */
+export function bestVoice<V extends VoiceInfo>(voices: readonly V[]): V | null {
+  let best: V | null = null, top = 0
+  for (const v of voices) {
+    const lang = v.lang.replace('_', '-').toLowerCase()
+    if (!lang.startsWith('en') || ROBOTIC.test(v.name)) continue
+    const score = (lang === 'en-in' ? 30 : lang === 'en-gb' ? 12 : lang === 'en-us' ? 10 : 6) +
+      (NATURAL.test(v.name) ? 40 : KNOWN_GOOD.test(v.name) ? 20 : 0) + (v.localService ? 3 : 0) + (v.default ? 1 : 0)
+    if (score > top) { top = score; best = v }
+  }
+  return best
+}
