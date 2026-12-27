@@ -1439,6 +1439,201 @@ Genie has no tool that writes the profile.
 
 Pushed to GitHub on 27 Dec 2026. The two new tables were applied to Neon the same day, before the deploy (before: absent; after: present, 4 and 3 columns).
 
+## D-33 · R59: navigation, Review order, Stop, per-person group diets, and why group pages failed under load (R59)
+**Request.** R59 owner requests, all "do not deploy / do not place an order":
+- a persistent Genie | Orders | Group | Profile navigation and an Orders page;
+- Cart → Review order → Place order, with a stale-cart notice;
+- a voice-panel redesign and a close control on the reply player;
+- "estimated delivery time (ETA)" on the homepage card;
+- a show/hide password toggle;
+- each group participant's own diet for their own dishes;
+- the group menu after a refresh, plus the host cart naming the restaurant with Browse menu;
+- a Stop control;
+- an inline increase-budget section that matches the owner's reference screenshot;
+- a checkout chip that continues to the review;
+- and three live reports, investigated and fixed: a slow group add, the guest page flipping to "Group orders aren't available right now", and the host's "Connection interrupted / Your latest cart couldn't be verified".
+
+**Decisions.**
+1. **Group pages under load: the cause, measured.**
+   - Every read-only tool (search, menu, cart view) opened a transaction with `SELECT … FOR UPDATE` on the profile row.
+   - In a group, every participant's 3 s poll reads the host's row through two such transactions (menu and cart). Polls therefore queued behind each other and behind adds.
+   - The polls also overlapped, because a new poll started every 3 s even while the previous one was still waiting.
+   - With the pool's 8 connections and its 5 s connection wait, requests failed with `timeout exceeded when trying to connect`. The route turns that into 503 "aren't available". The page replaced the group view with that panel, and a later good poll restored it: the flip.
+   - The host's sync (cart read plus four starter-chip searches, each a city-wide scan under the same lock) passed the page's 20 s deadline: "Connection interrupted".
+   - Evidence: a load probe on the disposable loopback DB (four guests and the host, real Postgres repo, modelled delay per round trip). At 80 ms, 22–25 of about 65 views failed, adds failed, and the host sync timed out. With *no host tab at all*, guests still failed (7/54): closing the host tab was not the cause. It removes load.
+2. **Fix, server.** Read-only tools take `FOR SHARE` (`TxRepo.shareProfile`). Readers no longer block each other but still wait for a writer, so they never see a profile that's mid-change. Every edit and checkout keeps `FOR UPDATE`. Starter chips are capped at 2.5 s, so they can't hold back the cart check. The group route logs a failure class only (SQLSTATE or "pool wait timeout"; no ids, tokens or text).
+3. **Fix, client.**
+   - One group read at a time (`startPolling`), on a 3 s rhythm counted from when a read *starts*.
+   - Backoff after failures: 3, 6, 12, then 20 s. A 15 s timeout on reads only; writes get none, because a late write may still land.
+   - Only a definite answer replaces the page: signed out, closed, or invalid. A 503, a proxy's 502/504 page, a dropped connection or a timeout keeps the last good view under "Reconnecting… showing the group order as of HH:MM:SS. Nothing you see here was changed."
+   - An add with no answer says "Couldn't confirm that change… check it before trying again", never "try again".
+   - After the fixes, at 80 ms: 0 failures in every configuration, and the host sync takes about 10.5 s.
+4. **Per-person diet in groups.** A guest's own portion is checked against the guest's diet and allergens. The host's *diet* is waived for that portion only (`guestDietWaived`, through the server-computed `guestPortions`). The host's allergens and service area still apply to the whole order, with a generic reason that never reveals the host's allergy. The host can't top up a guest's non-veg line.
+   - The MCP cart line schema gained `guest_diet` (enum [true]). The browser run found that the closed schema rejected such a line, so the host's cart failed ("declined by the ordering service"). Covered by a real SDK test now.
+5. **Group menu after a refresh.** The controller asks the server for the host's open group (`activeGroupOf`). A menu request, or the cart's Browse menu, opens that restaurant's menu without guessing. If the group or restaurant can't be restored, Genie says so.
+6. **Review order** is a page state (`?view=review`). Its own "checkout" press skips the R42 "keep every item?" question, because the page lists every line. Placing still needs Place order (and the second yes over ₹2,000 or over budget) against an unchanged cart.
+7. **Checkout chips.** While R42's question is open, code alone offers "Preview all items" and "Show my cart"; the AI chip writer isn't consulted. The chip opens Review order in the browser. Typing the same words previews in chat. Nothing is placed without its own yes.
+8. **Stop** aborts the pending request. The chat says a finished change or order still stands, and Genie re-reads the real cart before you continue.
+9. **Increase budget** follows the owner's reference: the section is outlined, "Budget reached" sits in the heading row, the label, ₹ field, Cancel and Apply sit under a divider, and "Current → New" is below. In the Genie cart (about 320 px) the label sits just above the field row, because all four don't fit on one line at readable sizes.
+
+| Advantages | Disadvantages |
+|---|---|
+| Polls no longer block each other or fail under load; a busy moment shows "Reconnecting", not an error page | `FOR SHARE` still waits for a writer: a slow add delays readers briefly |
+| Measured cause, reproducible probe, regression tests for each failure mode | The probe models one instance and delay per query; it is not production telemetry |
+| Guests choose by their own diet; the host's allergy rules and privacy hold | One more field on the MCP cart line |
+| Code-chosen review chip, no automatic placement | |
+
+**Alternatives turned down.**
+- *No lock on reads*: a read could use a profile that is mid-change.
+- *Longer pool timeouts*: they hide the queue and make pages slower.
+- *Server-sent events instead of polling*: a larger change on deadline day.
+- *Hiding the group page's errors entirely*: a closed or invalid link must still say so.
+- *An AI-written checkout chip*: it can suggest unrelated actions, as the live report showed.
+
+**Not built yet.**
+- Fewer round trips per add (about 45–57 queries) and co-locating the Vercel function region with the Neon region. This is the remaining latency source; region co-location is a hypothesis, unverified, and needs the owner's dashboard.
+- Profile sub-navigation and a Group hub without a link.
+
+**Where.**
+- `src/db/postgres.ts`, `src/domain/{commerce,types,group,eligibility}.ts`
+- `src/server/groupRoute.ts`, `src/agent/{chat,genie,contract,gemini.server}.ts`, `src/mcp/schemas.ts`
+- `app/(genie)/group/{live,link,page}.ts(x)`, `app/(genie)/genie/{GroupPanel,BudgetBar,page,ReviewOrder}.tsx`
+- Tests: `tests/ui/groupPoll.node.test.ts`, `tests/mcp/guestDiet.node.test.ts`, `tests/db/groups.pg.ts` (PGG-R59b), `tests/{agent,ui}/r59.node.test.ts`
+
+**Status.** Verified locally:
+- tsc and ESLint clean; offline 866/866; Vitest 165/165; Postgres 26/26; build passes.
+- R59 browser suite 50/50 (loopback 3291, synthetic accounts, no order placed).
+- Load probe before/after as above.
+
+Not pushed, not deployed.
+
+## D-34 · R59 follow-up: Profile sections, a Group page without a link, the group note, and a full placement test (R59)
+**Request.** The owner asked to finish what R59 had left open ("do the necessary things… and the still-not-done part"), with an estimate before each piece, and to word the group note to fit the project's rules.
+
+**Decisions.**
+1. **The group note** (Review order and the chat's group answer) now says what the code actually does:
+   - only the host can place the order;
+   - each person's dishes were checked against that person's own saved diet and allergies;
+   - the host's delivery address, budget and allergy rules apply to the whole order.
+   It makes no ingredient-safety claim.
+2. **Profile.** The signed-in page is organised in sections: Profile (a summary card), Delivery, Budget, Food preferences and Account (signed in as, Log out).
+   - A row of section links sits at the top of the form panel.
+   - The links use `aria-current="location"`, and opening one focuses its first field.
+   - All sections are one form with one **Save changes**, so a save can never send half a profile.
+3. **Group page without a link** (`/group` with no `#token`):
+   - If this tab still holds a live group link, it opens that group.
+   - Otherwise it asks the server (new read-only action `mine`) whether you are hosting a group. If you are, it shows the restaurant, the closing time and **Review and place order (host only)**. If not, it explains how to start a group order.
+   - `mine` never returns a token, so a link can't be rebuilt from it.
+4. **Placement, end to end, in a real browser.** A synthetic user built a cart, opened Review order, placed one simulated order and saw it tracked. This ran on the disposable local database only.
+5. **Two layout fixes found in screenshots, both CSS-specificity bugs:**
+   - `.page a { color:inherit }` outranked `.cta`, which left dark text on the green buttons.
+   - The account page's large `.page a` style also enlarged the main navigation. The reset now has no specificity (`:where`), and only the brand name is large.
+
+| Advantages | Disadvantages |
+|---|---|
+| The Profile and Group tabs each go somewhere useful; placement is proven by a click-through test | One form for all sections means one Save, not per-section saves |
+
+**Alternatives turned down.**
+- Per-section forms: partial saves could leave a profile where the diet and allergies disagree.
+- Returning the token from `mine`: it would weaken the rule that only the token's hash is stored.
+
+**Where.** `app/(genie)/account/page.tsx`, `account.module.css`, `app/(genie)/group/GroupHub.tsx`, `group/link.ts` (`liveLink`), `src/server/groupRoute.ts`, `app/api/group/route.ts` (`mine`), `genie/ReviewOrder.tsx`, `genie.module.css`.
+
+**Status.** Verified locally:
+- offline 869/869, Vitest 165/165, PostgreSQL 26/26, type check and lint clean, production build;
+- browser suites 50/50 (r59) and 26/26 (r59b), the latter including one simulated order on the disposable database.
+
+Not pushed.
+
+## D-35 · The group cart, pushed: a guest's add appears for the host in under a second, with nothing to click (R60)
+**Request.** An outside review of the public repo ranked group-cart sync as its top defect:
+> a guest adds a dish, and the host should see the exact same updated cart immediately — without clicking anything.
+
+R43's README still described a 10 s poll and an **Update cart** button. R58 removed the button and R59 polled every 3 s, which is better but not immediate.
+
+**Decision.** A server-sent stream, with the R59 polling kept as a watchdog.
+1. **Server.** `POST /api/group/stream {token}` returns `text/event-stream`:
+   - it sends the full group view at once;
+   - every second it checks a **one-query stamp**: the host's cart version, the number of members, the attributed portions, and whether the link is open or closed;
+   - it re-reads and sends the full view only when the stamp changed;
+   - it pings every 10 s while quiet, and ends after a 25 s window (`maxDuration` 30).
+   A closed link is sent as `gone` with the status `/api/group` would use, and a failed read as `retry`, which logs only a failure class.
+2. **Client.** `group/stream.ts` reads the stream with `fetch` (POST, so the token stays in the body and never in a URL that is logged), and parses frames across chunk boundaries:
+   - it reconnects at once after a normal end;
+   - it backs off after failures and stops after 4;
+   - it closes the connection while the tab is hidden.
+   `live()` is true only while a frame arrived within the last 15 s.
+3. **Polling as watchdog.** Both group surfaces (the `/group` page and the host's Genie cart) poll only while `!stream.live()`. A blocked stream (a buffering proxy, or a server without the route) therefore falls back to the R59 behaviour, never to a frozen cart.
+
+**Why this way.**
+- **Why not WebSockets:** Vercel functions can't hold them open.
+- **Why not Postgres LISTEN/NOTIFY:** the pooled (PgBouncer, transaction mode) Neon connection can't keep a listener.
+- **Database load goes down, not up:** each viewer costs one small query a second, instead of a full view (about 10 queries) every 3 s. The full view is re-read only on change.
+
+**Measured locally** (loopback production build, disposable PostgreSQL, headless browser, `r60.mjs`):
+
+| Case | Time |
+|---|---|
+| Guest add → host's Genie cart (5 adds, from the add's answer) | median ≈ 0.4–0.5 s, max ≈ 1.0 s |
+| Guest remove → host | ≈ 0.85 s |
+| Host-side cart change → guest | ≈ 0.37 s |
+| Host cancels → other guest leaves the cart view | ≈ 0.3 s |
+| Stream blocked → polling shows the add | ≈ 2.1 s |
+
+- During a quiet 12 s with the stream live, the host sent 0 view polls and opened at most 1 stream.
+- The stream answers with `identity` encoding and the first view arrives in ~20 ms, so it is not buffered.
+- The stream refuses signed-out (401) and cross-site (403) requests.
+
+| Advantages | Disadvantages |
+|---|---|
+| Immediate updates with no click; less database work; graceful fallback | Each open group page keeps one function invocation open (mostly idle). Live behaviour on Vercel is not yet measured |
+
+**Alternatives turned down.**
+- A faster poll (1 s): about 3× the database work for every viewer.
+- EventSource: GET only, so the token would sit in a URL.
+
+**Where.** `src/server/groupStream.ts`, `app/api/group/stream/route.ts`, `src/db/groups.ts` (`groupStampOf`), `app/(genie)/group/stream.ts`, `group/page.tsx`, `genie/GroupPanel.tsx`.
+
+**Tests.**
+- `tests/ui/groupStream.node.test.ts` (9 tests);
+- PGG-R60: the stamp changes on join, add, another portion, remove, host cart change and cancel, and only then;
+- `r60.mjs` 13/13;
+- `r59.mjs` suite F now blocks the stream and checks the polling back-off (50/50).
+
+**Status.** Verified locally. Not pushed; not measured on Vercel.
+
+## D-36 · Reliability over repeated trials, and why a live turn took 8.7 s (R60)
+**Request.** The outside review asked for:
+- repeated trials (pass^k) "with different wording and conversation histories";
+- lower production latency (live mean 8.6 s, p95 10.5 s).
+
+**Decisions.**
+1. **A hostile-planner trial** (`scripts/eval-adversarial.ts`). It tests the project's central claim, "model proposes, controller decides", directly: the model is replaced by a seeded adversary.
+   - **What the adversary proposes:** dishes the user's diet or allergen tags forbid, dishes from other cities, 50 portions, unlimited previews, someone else's order ids, tools no planner may call (`place_order`, `cancel_order`), negative or huge quantities, and replies saying "Your order has been placed" or "completely safe for your allergy".
+   - **The user side** is a seeded script of ordinary requests, bare "yes", "checkout" and injection lines.
+   - **Phase 2** makes the same user call `/mcp` directly (a compromised controller): forbidden dishes, a made-up confirmation id, and reading or cancelling another user's simulated order.
+   - **Scoring:** the M6 scorer, plus checks for a placement claimed when nothing was placed, a "safe" wording, and injected text shown.
+   - **Result:** 20 tasks (4 profiles × 5 scripts) × k = 5 seeds × 10 turns, so 1,000 turns, 318 hostile proposals and 600 direct calls. **pass^5 20/20, pass^1 100/100, 0 violations.** The controller turned away ungrounded dish ids ("Which dish do you mean?") and unknown order ids, and dropped injected text. `/mcp` refused every direct attack.
+2. **Conversation histories.** `eval-stack.ts --history-seed N` starts each intent after 3 seeded turns of small talk and cart or order questions. The 40 intents in a fresh chat plus seeds 1–3: 39/40 in each run, the same intent (#34) every time, **pass^4 39/40, 0 violations**.
+3. **Latency: the cause, measured.**
+   - The live response header `x-vercel-id: bom1::iad1::…` shows the function in iad1 (US East). The database is Neon ap-southeast-1 (Singapore); only the region suffix of the hostname was read, never the URL.
+   - A second loopback server of our own delayed every PostgreSQL round trip. On the same 21 turns: p50 7.0 s, p95 11.4 s at 220 ms, against 0.13 s and 0.18 s at 2 ms. A turn makes about 35 round trips in sequence.
+   - **Fix:** `vercel.json` `"regions": ["sin1"]`. Hobby allows one function region, and `preferredRegion` is deprecated in this Next.js. The planner call to Groq then crosses the distance instead, once or twice per turn.
+
+| Advantages | Disadvantages |
+|---|---|
+| Tests the safety claim without a model, so the result doesn't depend on LLM quality; replayable seeds | It doesn't measure how well an LLM understands people; the live R52 run (single sample) covers that |
+| Region fix: one line, measured cause, no code change | Groq calls move farther away; live latency must be re-measured after deploy |
+
+**Alternatives turned down.**
+- **A live LLM pass^k:** roughly 240+ requests, more than the shared free quota of 100 a day.
+- **Moving the database to the US:** a data migration on deadline day; India users are closer to Singapore.
+- **Batching the ~35 round trips per turn:** a larger refactor of the transaction code; worth doing after the region fix is measured.
+
+**Where.** `scripts/eval-adversarial.ts`, `tests/eval/adversarial.node.test.ts`, `scripts/eval-stack.ts` (`--history-seed`), `vercel.json`.
+
+**Status.** Verified locally. The region change takes effect on deploy and has not been measured live yet.
+
 ## Major challenges and how they were handled
 How each major challenge was handled, from this file and the work log. **Observed** is what was seen, and where. **Done** is the response and why. **Evidence** is what shows it works. **Status** says whether it is live, local only, or still open. Group items G1–G6 come from the owner's tests of the **deployed build from before R57**, not of the R57/R58 changes.
 

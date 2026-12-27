@@ -1,4 +1,4 @@
-# Genie quality scorecard (R35; updated R52)
+# Genie quality scorecard (R35; updated R60)
 
 This page sets out what "good" means for each quality we care about, and where Genie measured on 24 Dec 2026.
 
@@ -12,9 +12,20 @@ AI rows used the Groq free tier:
 - planner `openai/gpt-oss-120b` with `reasoning_effort: low`;
 - writer `openai/gpt-oss-20b`.
 
-Each set was run once, so these are single-trial numbers (see "Not measured"). The live site was not used for any measurement.
+The R35–R47 AI sets were run once, so they are single trials. R52 added a live-site run, and R60 added repeated trials (pass^k) with the rule planner and a hostile planner. See the next section and "Not measured".
 
 Design background: [conversational-architecture.md](conversational-architecture.md). Earlier evaluation method: [ai-assistant-evaluation.md](ai-assistant-evaluation.md).
+
+## Update, 27 Dec 2026 (R60): repeated trials, latency cause, group sync
+
+Local stack, as above, except the latency model, which used a second loopback server with a delay on every PostgreSQL round trip. See D-35 and D-36.
+
+| # | Quality | Result | Verdict |
+|---|---|---|---|
+| Q1 | Constraint violations under a **hostile planner** (it proposes forbidden dishes, other users' orders, `place_order`, injected "order placed" / "safe" text), plus 600 direct `/mcp` attacks | **0** in 1,000 turns: pass^5 **20/20** tasks, pass^1 100/100 | Meets: the controller and `/mcp` hold whatever the model proposes |
+| Q2 | 40 intents in a fresh chat + 3 seeded conversation histories (rule planner) | 39/40 in every run, the same miss (#34): **pass^4 39/40**, 0 violations | Meets |
+| Q8 | Why the live turn took 8.7 s | Function iad1, database ap-southeast-1. Modelled: p50 7.0 s / p95 11.4 s at 220 ms per round trip, against 0.13 s / 0.18 s at 2 ms (about 35 round trips per turn) | Cause found; fix (`vercel.json` sin1) awaits a live re-measure |
+| Q22 | Group cart: a friend's add → the host's cart, no click | median ≈ 0.4–0.5 s, max ≈ 1.0 s (5 adds); removal ≈ 0.85 s; host cancel → guests ≈ 0.3 s; with the stream blocked, polling ≈ 2.1 s | Meets locally; live check after deploy |
 
 ## Update, 25 Dec 2026 (R46–R47)
 
@@ -128,8 +139,8 @@ Tests: `tests/agent/r35Conversational.node.test.ts` (hybrid chips) and `tests/ag
 
 ## Not measured
 
-- **pass^k (reliability over repeated trials, from τ-bench).** Every set ran once. The free tier allows 100 planner requests a day per model, and those are shared with the live site. Treat the AI rows as single samples. The rule planner is deterministic, so its rows repeat exactly.
-- **The live site with R35.** No measurement here comes from production.
+- **pass^k for a hosted LLM (τ-bench).** R60 measured pass^k for the rule planner over 4 conversation histories and for a hostile planner (above). A Groq or Gemini pass^k is still not run: the free tier allows 100 planner requests a day per model, shared with the live site, and 40 intents × k would need several hundred. Treat the AI rows as single samples.
+- **The live site.** Only the R52 rows come from production; live latency after the R60 region change is not measured yet.
 - **Other models and plans:** Groq Developer (paid) and Gemini. (The xAI Grok adapter was removed in R45.)
 - **Ingredient accuracy.** Menu allergen tags are incomplete. Nothing here is an allergy or ingredient guarantee.
 - **Real users.** Everything above uses synthetic profiles and our own phrase set.

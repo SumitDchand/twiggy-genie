@@ -8,7 +8,19 @@ It is a **hackathon build, not a production service**. Read the status table bef
 
 Design and evaluation docs: [ARCHITECTURE.md](ARCHITECTURE.md), [Commerce API](docs/commerce-api.md), [MCP server](docs/mcp-server.md), [assistant evaluation](docs/ai-assistant-evaluation.md), [conversation recovery](docs/conversation-recovery.md), the [conversational architecture](docs/conversational-architecture.md) (R35), the [quality scorecard](docs/quality-scorecard.md), the [design decisions log](docs/design-decisions.md) (why each feature was built, its trade-offs and what was left out) and the clause-by-clause [brief compliance matrix](docs/brief-compliance.md).
 
-**Snapshot note (R40, 25 Dec 2026 IST):** R35 was pushed on 24 Dec (`2e58d32`). R36–R39 (design system, order-review chips and closing note, light and dark themes, dish-only matching and city-aware suggestions) were pushed on 25 Dec (`1e39686`). R40 (the account page leads to Genie, and ARCHITECTURE.md is up to date) was pushed by the owner the same day (`0e5879e`). Each round was verified locally first, on a loopback production build with a disposable database and a headless browser; GitHub `main` deploys to Vercel. Measurements in this README come from the local stack, except the R52 evaluation on the live site (40 intents and the MCP harness; see [Intent evaluation](#intent-evaluation-m6)).
+## Current state (R60, 27 Dec 2026 IST)
+
+What is on `main`: R53–R58 are live (pushed 26–27 Dec), and R59–R60 are pushed with this README. Every round was first verified on a loopback production build, with a disposable PostgreSQL, a headless browser and synthetic accounts. Live checks after each deploy are listed under [Verification](#verification). Orders are always simulated.
+
+| Question a judge asks | Evidence | Where measured |
+|---|---|---|
+| Does it ever break a diet, allergy, budget or consent rule? | **0 violations in every run:**<br>• 40 intents live (R52): 39/40<br>• 40 intents × 4 conversation histories (R60): pass^4 39/40<br>• hostile-planner trial (R60): pass^5 20/20 tasks, 1,000 turns and 600 direct MCP attacks | Live site (R52); local stack (R60) |
+| Is it reliable over repeated trials? | Same as above. Each run's scorer is [src/eval/score.ts](src/eval/score.ts); the adversary is [scripts/eval-adversarial.ts](scripts/eval-adversarial.ts). A live LLM pass^k is not run: it needs more than the shared free quota of 100 requests a day | Local stack |
+| Does a friend's add show up for the host at once? | Yes, pushed over a stream, with nothing to click. Guest add → host's cart: median ≈ 0.5 s, max ≈ 1 s. If the stream is blocked, polling takes over (≈ 2 s). See D-35 | Local (R60); live check after deploy |
+| Can I review and place without chatting? | Cart → **Review order** → **Place order**, with the server's unchanged-cart, allergy and second-yes checks. A cart change makes you review again | Local browser suite, including one simulated placement (R59) |
+| Why was a live turn 8.7 s? | The functions ran in iad1 (US East) and the database in ap-southeast-1 (Singapore), so each database round trip crossed about 220 ms. A turn makes about 35 sequential round trips. Modelled locally on the same 21 turns: **p50 7.0 s, p95 11.4 s at 220 ms** per round trip (close to the live p50 8.7 s and p95 10.5 s), and **p50 0.13 s at 2 ms**. R60 pins the functions to sin1, next to the database (`vercel.json`). The AI planner call (Groq) then crosses the distance instead, once or twice a turn, so a live turn should drop to about 1–2 s. That figure is not yet measured | Local model (R60); live re-measure after deploy |
+| What isn't proven? | See [What is not verified](#what-is-not-verified) | — |
+
 
 ## Status
 
@@ -27,7 +39,7 @@ Design and evaluation docs: [ARCHITECTURE.md](ARCHITECTURE.md), [Commerce API](d
 | Streaming tool trace (G1) | Implemented | Every tool call streams as a live step (running, complete, declined) in the chat |
 | Preference memory (G2) | Implemented and live (R32) | Likes, dislikes, spice level, the order-history opt-in and up to five recent order ids are saved per account in PostgreSQL (`tg_preferences`, [src/db/preferences.sql](src/db/preferences.sql)). A new login starts with them; "reset tastes" and "stop using order history" clear them. Restrictions are never stored there: diet and allergies live in the delivery profile |
 | Allergy ordering (M5) | **Owner's menu-tag rule (R46, D-17), pushed in `48f90be`–`65afb0e`** | A dish whose menu tags list one of the user's allergens is always blocked, in chat, the group cart and every MCP tool. Before adding any other dish, Genie asks once per chat: tags can't confirm every ingredient or kitchen cross-contact, so add it? A dish whose name suggests the allergen (naan → wheat, paneer → milk) is labelled, listed last, and needs its own yes. Only an unrecognised allergy label pauses. MCP results carry `allergen_note`; placing a previewed order is the user's yes. Nothing is ever called safe or allergen-free. On `/account`, **Don't ask me in each chat** saves the chat-wide yes |
-| Intent evaluation (M6) | **25 Dec (R46–R47), local stack, 0 constraint violations in every run: rule planner 39/40, Groq 39/40, Gemini 34/40 (5/5 on its misses after the fix), forced Groq → Gemini switch 34/40, both forced to fail 39/40** | Before D-17 (R45): 25/40. See [Intent evaluation](#intent-evaluation-m6). Plus the 15-task [MCP harness](#multi-step-mcp-harness-15-tasks-r47). Not measured on the deployed site |
+| Intent evaluation (M6) | **Live site (R52): 39/40, 0 violations. R60, local: pass^4 39/40 over a fresh chat and 3 seeded conversation histories; hostile-planner pass^5 20/20 tasks; 0 violations in every run** | R46–R47 local runs: rule planner 39/40, Groq 39/40, Gemini 34/40 (5/5 on its misses after the fix). Before D-17 (R45): 25/40. Intent 34 has no answer in the data. See [Intent evaluation](#intent-evaluation-m6) and the [MCP harness](#multi-step-mcp-harness-15-tasks-r47) |
 | Conversation recovery (R34) | Implemented | Greetings, help, tracking, last order and the "usual" are answered even during a hold. Unknown input gets an escalating reprompt, not a pause. Self-descriptions get one question. Only dietary, allergy, health or personal-data wording holds. See [conversation recovery](docs/conversation-recovery.md) |
 | Milder swap (M4, R34) | Implemented | "swap the paneer for something less spicy" offers same-restaurant, lower-spice options; a pick replaces the line in one `add_to_cart` write (`replace_dish_id`), keeping the portions |
 | Bonus: Hinglish | Implemented (lexicon, R34 additions; the AI planner also reads Hinglish in R35) | Tracking, last order, budget, quantity, "sasta", "kuch", "X chahiye" and negation ("X nahi chahiye" holds like "no X") |
@@ -40,7 +52,12 @@ Design and evaluation docs: [ARCHITECTURE.md](ARCHITECTURE.md), [Commerce API](d
 | After sign-in and save (R40) | Implemented | Signing up or logging in on `/account` goes straight to Genie. Saving the profile stays on the page with a green "Delivery profile saved." and an **Open Genie →** button. The account header now links to Genie like the other pages. See [design decisions](docs/design-decisions.md) D-12 |
 | Redesign, no internal ids on screen (R41) | Implemented (pushed in `8ff2bf7`) | New colours and icons, one sun/moon theme switch, readable folded tool activity, image-free dish cards with the restaurant name, a decluttered cart with an order-history switch. Dish, restaurant and order ids never appear on screen (the server and MCP still use them). See [design decisions](docs/design-decisions.md) D-13 |
 | Bonus: voice ordering (speech in and out, R42) | Implemented (pushed in `8ff2bf7`) | A microphone button and a "Read replies aloud" switch, using the browser's Web Speech API (Chrome, Edge, Safari; no key). A spoken "yes" or anything said during an order review is put in the box for you to send: speech never gives consent by itself. In Chrome, audio goes to Google to be transcribed (shown while listening). See D-14. **R50:** an optional natural voice (Kokoro-82M, run on the device) after a one-time download of about 99 MB that a panel asks about first (D-23) |
-| Bonus: group orders from a shared link (R42, R43) | Implemented and checked on the live site (R42 pushed in `8ff2bf7`; tables applied; live end-to-end test 12/12 on 25 Dec). R43 improvements pushed in `a210c8e` | **Invite friends** in the Genie cart makes a link; R43 lets the host pick 30 min to 3 hours. Signed-in friends add dishes to the host's cart, and both the host's and each friend's diet and allergy rules are checked. Only the host can order (review and "yes" in Genie). R43: placing the order closes the link, the host sees "Ravi added …" within about 10 s with an **Update cart** button, and Share opens the phone's share sheet. The token sits in the URL `#fragment` and only its hash is stored. See D-14 and D-15 |
+| Bonus: group orders from a shared link (R42–R43, R56–R60) | Implemented. R42–R58 are live; R59–R60 pushed with this README | **Group order** in the Genie cart makes an invite link (30 min to 3 h). Signed-in friends join with a name and add dishes. **Each person's dishes are checked against their own saved diet and allergies**, and the host's address, budget and allergy rules apply to the whole order (R59). Every change (an add, a removal, someone joining, the host cancelling) **is pushed to every open page in about a second, with nothing to click** (R60, D-35), and the line says who added it. Only the host can place the order, from **Review order**. Cancelling drops the friends' portions and keeps the host's own dishes (R58). The token sits in the URL `#fragment` and only its hash is stored. See D-14, D-15, D-32, D-33 and D-35 |
+| Navigation and Orders (R59) | Implemented | One **Genie · Orders · Group · Profile** bar on every page (a bottom tab bar on phones). **Orders** lists your own simulated orders with All, Personal and Group filters, each order's status steps, and live status for active ones. It is read-only: cancelling stays in chat, which asks first |
+| Review order (R59) | Implemented | Cart → **Review order** (`/genie?view=review`) → **Place order**, with no typing. It shows the server's preview: items, total, ETA, address and reasons. Placing sends the same "yes" as the chat card, so the confirmation, unchanged-cart, allergy and ₹2,000 / over-budget checks all still apply. If the cart changed, it asks you to review the latest one. The checkout chip **Preview all items** opens it and never places anything |
+| Profile and Group tabs (R59) | Implemented | **Profile:** a summary card, then section links (Profile, Delivery, Budget, Food preferences, Account) over one form with one **Save changes**, so a save never sends half a profile. **Group with no link:** opens your open group if this tab has one, shows "Your group order" if you host one, and otherwise explains how to start. The token is never returned |
+| Stop, budget and voice controls (R55, R59) | Implemented | **Stop** cancels a reply in progress and says that a finished change or order still stands. **Increase budget** is a small inline section in the cart (Current → New, Apply saves to the profile). Voice settings and the natural-voice offer are inline panels with a close control, never browser pop-ups |
+| Function region (R60) | `vercel.json` pins functions to sin1, next to the Neon database (ap-southeast-1) | See [Why was a live turn 8.7 s?](#current-state-r60-27-dec-2026-ist). Live latency is re-measured after the deploy |
 
 ## Test logins
 
@@ -58,13 +75,35 @@ Live site: https://twiggy-genie-five-ruddy.vercel.app (sign in at `/account`, th
   1. Log in as `judge_veg` in a normal window.
   2. Add a dish, pick a time under **Group order** and tap **Invite friends**. Copy the link.
   3. Open the link in a private window and log in as `judge_peanut`. Peanut-tagged dishes are marked and can't be added. Enter a name and add a dish.
-  4. Back in the first window, "<name> added …" appears within about 10 s. Tap **Update cart**, then check out with "yes". The link closes when the order is placed.
+  4. Back in the first window, the dish appears in the cart within about a second, credited "Added by <name>", with nothing to click. Open **Review order** and tap **Place order**. The link closes when the order is placed.
   5. Since these are shared accounts, empty the cart when you're done.
 - MCP clients use a bearer from `POST /api/eval/token` instead (see [Eval token and MCP client checks](#eval-token-and-mcp-client-checks)).
 - Try on `judge_veg` (Hyderabad): "veg biryani under 300" (or tap the first suggestion), "add the first one", "make it two", "checkout", then "yes". Also try "something mild for lunch", "cake under 300" (not on the menu) and "track my order".
 - Try on `judge_peanut` (Bengaluru, which has no biryani): "veg biryani under 300" gets an honest "not on any open menu" answer with savoury alternatives. The first suggestion there is pav bhaji. Changing either account's city on `/account` changes what is suggested.
 
-**Latest verification (R52, 26 Dec 2026 IST, night): evaluation on the live site.**
+## Verification
+
+**R59–R60 (27 Dec 2026 IST), local.** Loopback production build, disposable PostgreSQL 17, headless Chromium, synthetic accounts only.
+- **Automated:** offline 881/881; Vitest 165/165; PostgreSQL suites 27/27; tsc and ESLint clean; production build OK.
+- **Browser suites:**
+  - r59 50/50 (navigation, password toggle, per-person group diets, the menu after a refresh, Stop, increase budget, transient failures with the stream blocked);
+  - r59b 26/26 (Profile sections, the Group tab, and one simulated order placed end to end through Review order, including a cart change that forces a fresh review);
+  - r60 13/13 (the pushed group cart: latency, removals, the host-side change, cancel, polling fallback, the 401/403 guards).
+- **Reliability:**
+  - Hostile-planner pass^5: 20 tasks × 5 seeds × 10 turns. 0 violations in 1,000 turns and 600 direct MCP attacks: forbidden dishes, made-up confirmation ids, and reading or cancelling another user's order.
+  - 40 intents in a fresh chat and after 3 seeded conversation histories: 39/40 each, the same intent missing every time (#34, no answer in the data), 0 violations.
+- **Latency diagnosis:** see [Current state](#current-state-r60-27-dec-2026-ist).
+- **Live after the deploy:** to be filled in after the R59–R60 deploy: pages, `/mcp` 401 without a bearer, the group stream on Vercel, and turn latency with the sin1 region.
+
+### What is not verified
+- **A live LLM pass^k.** The 40 intents × k runs need more than Groq's free 100 requests a day, which the live site shares. The live R52 run is a single sample; the repeated trials above use the deterministic rule planner and a hostile planner.
+- **Ingredients.** 875 of the 3,000 dishes have no allergen tags. Genie blocks every tagged dish, asks once per chat before adding any other, and never calls food safe. Tags can't prove an ingredient or kitchen cross-contact is absent.
+- **Live group-stream behaviour on Vercel**, and **live latency after the region change**, until the post-deploy checks above are filled in.
+- **Real phones:** voice on iOS and Android browsers was checked in desktop engines only.
+
+### Earlier rounds
+
+**R52 verification (26 Dec 2026 IST, night): evaluation on the live site.**
 - **M6, 40 intents through the deployed Genie** (fresh synthetic accounts, HTTPS): **39/40, 0 constraint violations**, 7.67 tool calls per intent, 8.6 s mean per turn. See [Intent evaluation](#intent-evaluation-m6).
 - **MCP harness on the live `/mcp`, 19 tasks:** 19/19, 0 violations, both without and with the one-click forms.
 - **Fix:** the portions question named a bare dish id on screen; it now names the dish.
@@ -407,7 +446,7 @@ node --env-file=<(grep -E '^GEMINI_API_KEY=' .env.local) scripts/mcp-harness.ts 
   - **Activity (R41):** a turn's tool calls fold into one readable line ("Searched restaurants · Checked your cart · 2 steps"); open it for the MCP tool names and statuses.
   - **Voice (R42):** tap the microphone and speak; Genie answers aloud. Turn on "Read replies aloud" to hear typed replies too. To confirm an order, tap (voice fills the box but never confirms).
   - **Natural voice (R50):** turning on "Read replies aloud" asks first: **Download and turn on** fetches the Kokoro voice (about 99 MB, once; the browser keeps it), **Use my device's voice instead** needs no download, and **Cancel** leaves it off. Speech is made on your device; reply text isn't sent anywhere.
-  - **Group order (R42, R43):** with a dish in the cart, pick how long the link stays open (30 min to 3 hours) and tap **Invite friends**. Share or copy the link. Friends sign in, open it, enter their name and add dishes. Within about 10 s the box lists what they added; tap **Update cart**, then review and say "yes" as usual. Placing the order closes the link.
+  - **Group order (R42, R43, R60):** with a dish in the cart, pick how long the link stays open (30 min to 3 hours) and tap **Invite friends**. Share or copy the link. Friends sign in, open it, enter their name and add dishes. Their dishes appear in your cart within about a second, credited to them, with nothing to click (R60). Then open **Review order** and place it. Placing the order closes the link.
   - **Chat** needs `GENIE_MODEL_PROVIDER` (above). Without it, `/api/chat` refuses chat messages with HTTP 503 before any conversation logic runs, and the page says chat is unavailable.
   - **Suggestions.** Up to three tap-to-send chips follow each reply, picked by code (Yes and No while an order review waits). The first welcome chip is a dish you can actually order in your city (R39).
   - **Order review.** When the restaurant's listed hours end within an hour, the review shows "closes at HH:MM · N minutes left", counting down. It is information only (R37).
