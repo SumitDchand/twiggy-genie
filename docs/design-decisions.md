@@ -1660,6 +1660,61 @@ R43's README still described a 10 s poll and an **Update cart** button. R58 remo
 - tsc and lint clean; offline 882/882; Vitest 165/165; 40-intent local eval 39/40 with 0 violations, as before;
 - a browser check of 19 points: both themes, desktop and phone, the note's contrast, the unchanged ask before the first add, and no note without an allergy.
 
+## D-38 · Orders rows readable in every state, both themes (R61)
+**Request.** On the Orders page, the selected past order's restaurant name and price were hard to read: white on pale green (light) and near-black on dark green (dark). Fix only what's needed and keep the design.
+
+**Cause.** Each row is a `<button>`. The shared Genie rule `.page button` (class + element) gives every button a brand fill, `--on-brand` text and no border, and it outranks the row's single class `.row`. The selected rule won on background only, so the text kept `--on-brand`. The same rule also made the other rows solid brand green under grey text (1.67:1 light, 1.04:1 dark), and its `:hover`/`:active` fills reached any row and the unselected filter pills (1.02–2.52:1).
+
+**Decision.** The row's colours (text, background, border) are set from `.list .row`, one class higher, in the rest, hover, pressed and selected states. An unpressed filter pill keeps its surface on hover and press. Layout properties are untouched.
+
+| Advantages | Disadvantages |
+|---|---|
+| Lowest text contrast in any row state 4.75:1 (was 1.04:1); the selected row's name and price 12.7:1 light, 11.6:1 dark | The same cascade still makes rows one centred line, which breaks names letter by letter on phones (not changed: layout was out of scope) |
+| Colour-only change; the design's own tokens | |
+
+**Where.** `app/(genie)/orders/orders.module.css`.
+
+**Status.** Verified locally:
+- 32 measured states plus 32 filter-pill states, all at AA;
+- the R59 suites pass.
+
+Pushed on 27 Dec 2026, with the owner's approval.
+
+## D-39 · Voice responses: off means silent, a close button, the downloaded voice kept (R61)
+**Request.** With Voice responses off and the natural voice downloaded, a spoken "I want fastest possible order" was read back in a computerised voice; a typed message stayed silent. Off must mean silent. The downloaded natural voice should be the one used after a revisit. The panel needs a visible × in its top-right corner, keeping the composer's speaker control.
+
+**Cause (measured).** `speakTurn` read a reply when voice responses were on *or* the message had been spoken. With voice off, the natural voice is never started, so `speak()` fell back to the browser voice. A recorder in place of `speechSynthesis` counted one browser-voice utterance after a spoken message with voice off, and none after a typed one. The saved choice itself was fine: `genie.voice.v1` keeps "natural" and Cache Storage keeps the model, and turning voice on after a revisit started the natural voice.
+
+**Decision.**
+- **Voice off is silent:** a reply is read only while Voice responses is on, whether the message was typed or spoken.
+- **No browser-voice gap:** while the downloaded natural voice starts from the cache, the newest reply waits for it instead of going to the browser voice.
+- **Close button:** a native `<button>` named "Close voice settings" in the top-right corner, centred over the switch, which moves down slightly. Enter and Space work, Escape still works, and focus returns to the speaker button. Closing never changes the setting or cancels a natural voice that's starting; only the download offer's "Cancel download" stops a load.
+- **Voice cards:** the message box's input rule no longer reaches the panel's radio buttons (`.page .composer form input`). It had spread the voice cards and hidden the empty radio ring.
+
+**Not changed.**
+- Voice responses still start off on each visit. Browsers start audio only after a click, so a saved "on" couldn't start the natural voice by itself.
+- If the natural voice fails or is too slow on a device, Genie still falls back to the browser voice, with a note.
+
+**Where.** `app/(genie)/genie/page.tsx`, `VoicePanel.tsx`, `genie.module.css`.
+
+**Status.** Verified locally with a stubbed speech engine, microphone and voice worker (no model download, no audio): 44 browser checks. Pushed on 27 Dec 2026, with the owner's approval.
+
+## D-40 · A glowing wave in the panel, a faint halo while Genie works (R61)
+**Request.** Replace the panel's plain line with a soft green glowing wave like the reference: decorative, static and independent of speech. Separately, add a very faint, soft-edged halo around the composer, only while Genie answers or speaks, never while idle.
+
+**Decision.**
+- **The wave:** one SVG curve with a vertical gradient fill under it, a blurred copy for the glow (an SVG `feGaussianBlur`, drawn once), and a mask that fades both ends. It's full strength with voice responses on and 40% with them off. It's hidden from assistive tech, and still hidden on phones as before.
+- **The halo:** two blurred `box-shadow` layers behind the message box, shown while Genie works on a reply, reads one aloud, or listens to the microphone (the existing busy, playing and listening states). They drift a few pixels apart and back. Only opacity and transform animate, so the browser doesn't repaint. With reduced motion it's a still, faint halo.
+- **Colours:** new tokens `--wave`, `--halo` and `--halo-2` in both themes.
+
+**Where.** `VoicePanel.tsx`, `page.tsx` (`data-active` on the composer), `genie.module.css`, `app/global.css`.
+
+**Status.** Verified locally:
+- light and dark, at 1280 and 390;
+- the halo is off while idle, on while busy, speaking and listening, and still under reduced motion.
+
+Pushed on 27 Dec 2026, with the owner's approval.
+
 ## Major challenges and how they were handled
 How each major challenge was handled, from this file and the work log. **Observed** is what was seen, and where. **Done** is the response and why. **Evidence** is what shows it works. **Status** says whether it is live, local only, or still open. Group items G1–G6 come from the owner's tests of the **deployed build from before R57**, not of the R57/R58 changes.
 

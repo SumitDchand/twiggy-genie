@@ -12,7 +12,7 @@ Design and evaluation docs: [ARCHITECTURE.md](ARCHITECTURE.md), [Commerce API](d
 
 ## Current state (R60, 27 Dec 2026 IST)
 
-What is on `main`: R53–R60 are live (R59–R60 pushed on 27 Dec in `6a738d8`–`12a436c`). Every round was first verified on a loopback production build, with a disposable PostgreSQL, a headless browser and synthetic accounts. Live checks after each deploy are listed under [Verification](#verification). Orders are always simulated.
+What is on `main`: R53–R61 are live (R59–R60 pushed on 27 Dec in `6a738d8`–`12a436c`; R61's fixes, D-37 to D-40, the same day). Every round was first verified on a loopback production build, with a disposable PostgreSQL, a headless browser and synthetic accounts. Live checks after each deploy are listed under [Verification](#verification). Orders are always simulated.
 
 | Question a judge asks | Evidence | Where measured |
 |---|---|---|
