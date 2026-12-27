@@ -39,7 +39,7 @@ import {execute, plan, summarize, type Transport} from '../src/eval/runner.ts'
 const a = parseArgs({args:process.argv.slice(2), options:{site:{type:'string'}, ids:{type:'string'}, limit:{type:'string'}, json:{type:'boolean'},
   'ack-allergen-tags':{type:'boolean'}, provider:{type:'string'}, model:{type:'string'}, writer:{type:'string'}, effort:{type:'string'},
   'planner-gap-ms':{type:'string'}, 'writer-gap-ms':{type:'string'}, phrases:{type:'boolean'}, match:{type:'string'}, metrics:{type:'string'},
-  failover:{type:'string'}, fail:{type:'string'}, 'cooldown-ms':{type:'string'}, 'gemini-gap-ms':{type:'string'}}}).values
+  failover:{type:'string'}, fail:{type:'string'}, 'cooldown-ms':{type:'string'}, 'gemini-gap-ms':{type:'string'}, 'history-seed':{type:'string'}}}).values
 const site = new URL(a.site ?? 'http://127.0.0.1:3291').origin
 if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(site)) { console.error('Loopback sites only.'); process.exit(2) }
 
@@ -192,6 +192,8 @@ function script(i:{id:number, text:string, expect:Record<string, unknown>}):stri
 
 type Session = {state:ReturnType<typeof newConversation>, token:string, label:string, turns:number}
 let opened = 0
+const historySeed = a['history-seed'] === undefined ? undefined : Number(a['history-seed'])
+const HISTORY_LINES = ['hi', 'what can you do?', 'show my cart', 'thanks', 'track my order', 'no', 'help', 'good evening']
 const transport:Transport = {
   name:'local-stack (loopback app + PostgreSQL + ' + (provider ? provider + ' ' + a.model + (a.failover ? ' → gemini ' + a.failover : '') +
     (a.writer ? ' + writer ' + a.writer : '') + ' (AI planner, rule-planner fallback)' : 'local rule planner') + ')' +
@@ -207,7 +209,18 @@ const transport:Transport = {
     const r = await fetch(site + '/api/eval/token', {method:'POST', signal, headers:{'content-type':'application/json'}, body:JSON.stringify(a['ack-allergen-tags'] ? {...profile, allergen_tags_acknowledged:true} : profile)})
     if (r.status !== 200) throw Error('token ' + r.status)
     const {token} = await r.json() as {token:string}
-    return {state:newConversation(), token, label:String(++opened), turns:0} satisfies Session
+    const session = {state:newConversation(), token, label:String(++opened), turns:0} satisfies Session
+    // R60 --history-seed: the intent starts mid-conversation, after 3 seeded turns of small talk, cart and order
+    // questions (none of them offers dishes). The prefix turns are not scored; the intent's own turns are, as usual.
+    if (historySeed !== undefined) {
+      let s = (historySeed * 2654435761 + opened * 97) >>> 0
+      for (let i = 0; i < 3; i++) {
+        s = (Math.imul(s ^ (s >>> 15), 2246822519) + 0x9E3779B9) >>> 0
+        await transport.turn(session, HISTORY_LINES[s % HISTORY_LINES.length], signal)
+      }
+      session.turns = 0
+    }
+    return session
   },
   async turn(session, message, signal) {
     const s = session as Session
