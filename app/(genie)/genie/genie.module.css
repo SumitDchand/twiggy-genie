@@ -35,9 +35,11 @@
 .composer form:hover {border-color:var(--field-border-hover)}
 .composer form:focus-within {border-color:var(--focus);box-shadow:var(--ring-field)}
 .composer form:has(input:disabled) {background:var(--sunken);border-color:var(--line-strong)}
-.page .composer input {flex:1;font:inherit;border:0;min-width:0;min-height:var(--control-h);padding:.55rem .7rem;background:none;color:inherit;
+/* R61: the message box only (`form input`): the voice panel above the form also sits in .composer, and its radio
+   inputs were taking this rule (flex:1, padding, no border), which spread the voice cards and hid the empty radio ring. */
+.page .composer form input {flex:1;font:inherit;border:0;min-width:0;min-height:var(--control-h);padding:.55rem .7rem;background:none;color:inherit;
   outline:none;box-shadow:none;border-radius:var(--radius-md)}
-.page .composer input:disabled {cursor:not-allowed;color:var(--disabled-ink)}
+.page .composer form input:disabled {cursor:not-allowed;color:var(--disabled-ink)}
 /* R44: the predicted next message, greyed in the empty box (Tab or → to use it) */
 .field {position:relative;flex:1;min-width:0;display:flex}
 .predicted {position:absolute;inset:0 .4rem 0 .7rem;display:flex;align-items:center;gap:.5rem;pointer-events:none;color:var(--placeholder);overflow:hidden;white-space:nowrap}
@@ -359,10 +361,14 @@ details.activity .stepList {border-top:1px solid var(--line)}
 .page .voiceClose {position:absolute;top:.55rem;right:.55rem;width:2rem;min-height:2rem;height:2rem;padding:0;display:grid;place-items:center;
   background:none;color:var(--muted);border-radius:var(--radius-md)}
 .page .voiceClose:hover:not(:disabled) {background:var(--neutral-soft);color:var(--ink)}
+/* R61: the settings panel's close sits in its top-right corner, centred over the on/off switch, which moves down to
+   make room (--vp-pad is the panel's side padding). */
+.page .voicePanel .voiceClose {top:.55rem;right:calc(var(--vp-pad) + .25rem);z-index:1}
+.vpHead .switch {align-self:flex-start;margin-top:2.05rem}
 
 /* D: the compact settings panel, right-aligned above the speaker button. */
 /* R59: the voice-response choice panel (owner's redesign): one integrated card above the composer. Tokens only. */
-.voicePanel {position:relative;display:grid;gap:.85rem;margin:0 0 .7rem;padding:1rem 1.1rem .55rem;overflow:hidden;
+.voicePanel {--vp-pad:1.1rem;position:relative;display:grid;gap:.85rem;margin:0 0 .7rem;padding:1rem var(--vp-pad) .55rem;overflow:hidden;
   background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--radius-xl);box-shadow:var(--shadow)}
 .vpHead {display:flex;align-items:center;gap:.9rem;min-width:0}
 .vpArt {flex:none;display:grid;place-items:center;width:3.1rem;height:3.1rem;border-radius:var(--radius-lg);background:var(--brand-soft);color:var(--brand);border:1px solid var(--brand-line)}
@@ -412,7 +418,7 @@ details.activity .stepList {border-top:1px solid var(--line)}
 .page .voiceSpeed button {flex:1;min-height:var(--control-h-sm);padding:.25rem .5rem;font-size:.82rem;background:var(--surface);color:var(--ink);border:1px solid var(--line-strong)}
 .page .voiceSpeed button:hover:not(:disabled) {background:var(--neutral-soft)}
 .page .voiceSpeed button[aria-checked=true] {background:var(--brand-soft);color:var(--brand-ink);border-color:var(--brand-line)}
-@media (max-width:560px){ .voiceOffer {grid-template-columns:1fr} .voiceArt {display:none} .vpOptions {grid-template-columns:1fr} .vpAccent {display:none} .vpArt {width:2.6rem;height:2.6rem} .vpCues {justify-content:flex-start;flex-direction:column;gap:.35rem} .voicePanel {padding:.85rem .85rem .45rem} }
+@media (max-width:560px){ .voiceOffer {grid-template-columns:1fr} .voiceArt {display:none} .vpOptions {grid-template-columns:1fr} .vpAccent {display:none} .vpArt {width:2.6rem;height:2.6rem} .vpCues {justify-content:flex-start;flex-direction:column;gap:.35rem} .voicePanel {--vp-pad:.85rem;padding:.85rem var(--vp-pad) .45rem} }
 
 /* R58: group order (Genie cart panel and the shared /group page) and the cart's inline budget increase. Tokens only. */
 .budgetEnd {display:inline-flex;align-items:center;gap:.45rem}

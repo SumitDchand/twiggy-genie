@@ -154,7 +154,7 @@ export default function Genie() {
   }
   function stopTurn() {
     if (!working||stopping.current) return
-    stopping.current=true;quiet.current=true;voiceTurn.current=false
+    stopping.current=true;quiet.current=true
     if (!guard.stop()) {stopping.current=false;return}
     hush()
   }
@@ -258,7 +258,8 @@ export default function Genie() {
   const lastSaid=useRef('')
   const aloudButton=useRef<HTMLButtonElement>(null)
   const recognition=useRef<Recognition|null>(null)
-  const voiceTurn=useRef(false)
+  // R61: the newest reply asked for while the downloaded natural voice is still starting; it is read when the voice is ready.
+  const pendingSay=useRef('')
   const wasBusy=useRef(false)
   function savePrefs(change:Partial<VoicePrefs>) {
     setPrefs(p=>{const next={...p,...change};try {localStorage.setItem(VOICE_PREFS_KEY,JSON.stringify(next))} catch {/* private mode */};return next})
@@ -267,6 +268,8 @@ export default function Genie() {
     if (!text) return
     lastSaid.current=text;setHeld(false);setPlayed({elapsed:0,total:null})
     if (voice.kind==='natural'&&engine.current) engine.current.speak(text,prefs.speed)
+    // R61: while the downloaded natural voice starts (from this device's cache), wait for it, not the browser voice.
+    else if (voice.kind==='loading'&&voice.cached) pendingSay.current=text
     else deviceSpeak(text)
   }
   function deviceSpeak(text:string) {
@@ -302,7 +305,7 @@ export default function Genie() {
     },250)
     return ()=>clearInterval(tick)
   },[playing,talking,held])
-  function stopNatural() {engine.current?.dispose();engine.current=null;setTalking(false);setHeld(false);setVoice({kind:'device'})}
+  function stopNatural() {engine.current?.dispose();engine.current=null;pendingSay.current='';setTalking(false);setHeld(false);setVoice({kind:'device'})}
   function dropNatural(note:string) {
     stopNatural();setPanel(p=>p==='offer'?'none':p)
     setAloud(canSpeak);setVoiceNote(canSpeak?note:note.replace(/,? so Genie (?:is using|switched to) your device’s voice/,''))
@@ -312,9 +315,10 @@ export default function Genie() {
     const e=createNaturalVoice({
       progress:(loaded,total)=>setVoice(v=>v.kind==='loading'?{...v,loaded,total}:v),
       ready:()=>{setVoice({kind:'natural'});setCached(true);setAloud(true);setPanel(p=>p==='offer'?'none':p)
+        if (pendingSay.current) {e.speak(pendingSay.current,prefs.speed);pendingSay.current=''}
         setVoiceNote(fromCache?'':'Natural voice ready. Replies are read on this device.')
         if (!fromCache&&(!document.activeElement||document.activeElement===document.body||document.activeElement.closest('[aria-labelledby="voice-panel-title"]'))) aloudButton.current?.focus()},
-      failed:()=>dropNatural('The natural voice couldn’t load, so Genie is using your device’s voice.'),
+      failed:()=>{pendingSay.current='';dropNatural('The natural voice couldn’t load, so Genie is using your device’s voice.')},
       slow:()=>{dropNatural('This device is slow with the natural voice, so Genie switched to your device’s voice.');deviceSpeak(lastSaid.current)},
       speaking:on=>{setTalking(on);if (!on) setHeld(false)}})
     engine.current=e;setVoice({kind:'loading',loaded:0,total:0,cached:fromCache});e.load()
@@ -350,17 +354,20 @@ export default function Genie() {
   }
   function offerDownload() {savePrefs({voice:'natural',offered:true});startNatural(false)}
   function closeVoice() {
-    if (voice.kind==='loading') stopNatural()
+    // R61: only the offer's "Cancel download" stops a load; closing the settings panel (×, Escape or the speaker) keeps
+    // the voice setting as it is, including a natural voice that is starting from this device's cache.
+    if (voice.kind==='loading'&&panel==='offer') stopNatural()
     setPanel(panel==='offer'&&offerFrom.current==='settings'?'settings':'none')
     if (panel!=='offer'||offerFrom.current!=='settings') aloudButton.current?.focus()
   }
   useEffect(()=>{if (natural==='yes') void naturalCached().then(setCached)},[natural])
   useEffect(()=>()=>{engine.current?.dispose()},[])
-  // A reply is read when read-aloud is on, or when the message itself was spoken.
+  // R61: a reply is read only while voice responses are on, whether the message was typed or spoken. (A spoken message
+  // used to be read back even with voice responses off, and then always by the browser voice, because the natural
+  // voice is only started while voice responses are on.)
   const speakTurn=useEffectEvent(()=>{
-    const spokenTurn=voiceTurn.current;voiceTurn.current=false
     if (quiet.current) return // R59: a stopped turn (and its resync) is not read aloud
-    if (aloud||spokenTurn) speak(speakable(rows.slice(shown.from)))
+    if (aloud) speak(speakable(rows.slice(shown.from)))
   })
   useEffect(()=>{if (wasBusy.current&&!busy) speakTurn();wasBusy.current=busy},[busy])
   function listen() {
@@ -377,7 +384,7 @@ export default function Genie() {
       recognition.current=null;setListening(false)
       if (failed) return
       const act=voiceAction(heard,previewOpen)
-      if (act==='send') {setVoiceNote('');voiceTurn.current=true;void send(heard)}
+      if (act==='send') {setVoiceNote('');void send(heard)}
       else if (act==='review') setVoiceNote('Check the words, then tap Send. Spoken replies never confirm or cancel an order by themselves.')
       else setVoiceNote('I didn’t catch that. Tap the microphone and try again.')
     }

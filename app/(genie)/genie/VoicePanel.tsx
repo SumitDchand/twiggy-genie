@@ -74,6 +74,9 @@ export function VoiceSettings({on,prefs,natural,cached,canDevice,onSwitch,onVoic
       <button type="button" role="switch" aria-checked={on} aria-labelledby="voice-settings-title" className={s.switch}
         onClick={()=>onSwitch(!on)}><span/></button>
     </div>
+    {/* R61: close (APG button pattern): a native button with a name; Enter and Space activate it, Escape still works,
+        and focus goes back to the composer's speaker button, which stays the other way to open and close the panel. */}
+    <button type="button" className={s.voiceClose} aria-label="Close voice settings" title="Close" onClick={onClose}><Icon name="x" size={16}/></button>
     <div role="radiogroup" aria-label="Voice" className={s.vpOptions}>
       <label className={s.vpOption} data-selected={chosen==='natural'||undefined} data-disabled={!naturalOk||undefined}>
         <input type="radio" name="genie-voice" checked={chosen==='natural'} disabled={!naturalOk} onChange={()=>onVoice('natural')}/>
