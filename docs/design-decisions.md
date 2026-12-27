@@ -1505,7 +1505,7 @@ Pushed to GitHub on 27 Dec 2026. The two new tables were applied to Neon the sam
 - R59 browser suite 50/50 (loopback 3291, synthetic accounts, no order placed).
 - Load probe before/after as above.
 
-Not pushed, not deployed.
+Pushed on 27 Dec (`6a738d8`, `03da34d`) and live.
 
 ## D-34 · R59 follow-up: Profile sections, a Group page without a link, the group note, and a full placement test (R59)
 **Request.** The owner asked to finish what R59 had left open ("do the necessary things… and the still-not-done part"), with an estimate before each piece, and to word the group note to fit the project's rules.
@@ -1543,7 +1543,7 @@ Not pushed, not deployed.
 - offline 869/869, Vitest 165/165, PostgreSQL 26/26, type check and lint clean, production build;
 - browser suites 50/50 (r59) and 26/26 (r59b), the latter including one simulated order on the disposable database.
 
-Not pushed.
+Pushed on 27 Dec (`03da34d`) and live.
 
 ## D-35 · The group cart, pushed: a guest's add appears for the host in under a second, with nothing to click (R60)
 **Request.** An outside review of the public repo ranked group-cart sync as its top defect:
@@ -1600,7 +1600,7 @@ R43's README still described a 10 s poll and an **Update cart** button. R58 remo
 - `r60.mjs` 13/13;
 - `r59.mjs` suite F now blocks the stream and checks the polling back-off (50/50).
 
-**Status.** Verified locally. Not pushed; not measured on Vercel.
+**Status.** Live (`6a738d8`). On the live site a guest's adds reached the host's stream in 243, 851 and 33 ms, and the host's cancel in 0.67 s.
 
 ## D-36 · Reliability over repeated trials, and why a live turn took 8.7 s (R60)
 **Request.** The outside review asked for:
@@ -1632,7 +1632,7 @@ R43's README still described a 10 s poll and an **Update cart** button. R58 remo
 
 **Where.** `scripts/eval-adversarial.ts`, `tests/eval/adversarial.node.test.ts`, `scripts/eval-stack.ts` (`--history-seed`), `vercel.json`.
 
-**Status.** Verified locally. The region change takes effect on deploy and has not been measured live yet.
+**Status.** Live (`7b6c578`). Functions now answer from sin1. Live turns after the change: 3.5 s for an AI-planned search, 1.3 s for an add (3 turns, a small sample; before, mean 8.6 s).
 
 ## Major challenges and how they were handled
 How each major challenge was handled, from this file and the work log. **Observed** is what was seen, and where. **Done** is the response and why. **Evidence** is what shows it works. **Status** says whether it is live, local only, or still open. Group items G1–G6 come from the owner's tests of the **deployed build from before R57**, not of the R57/R58 changes.

@@ -4,16 +4,16 @@ This matrix maps every clause of *India AI Open Round 2: Twiggy Genie* (5 pages)
 
 **Scope.** The clause-by-clause matrix below was traced in R34; rows changed since then say so. The current status is the next section (R59–R60); the dated sections after it are history.
 
-## Status on 27 Dec 2026 (R59–R60): verified locally, pushed with this document
+## Status on 27 Dec 2026 (R59–R60): verified locally, then pushed and checked live
 
 | Brief item | What changed | Evidence |
 |---|---|---|
-| M3 cart management, X3 group orders | A friend's add, a removal, a join or the host cancelling reaches every open group page in about a second over a stream, with no click. Polling is the fallback. Each person's dishes are checked against their own diet and allergies | r60 13/13 (median ≈ 0.5 s); tests `groupStream` 9/9, PGG-R60 |
+| M3 cart management, X3 group orders | A friend's add, a removal, a join or the host cancelling reaches every open group page in about a second over a stream, with no click. Polling is the fallback. Each person's dishes are checked against their own diet and allergies | r60 13/13 (median ≈ 0.5 s); live 33–851 ms; tests `groupStream` 9/9, PGG-R60 |
 | M4 checkout with confirmation | A dedicated **Review order** state (`/genie?view=review`), reachable from the cart and from "checkout". A cart change forces a fresh review; the server's one-use confirmation, unchanged-cart and second-yes checks are unchanged | r59b 26/26 with one simulated placement |
 | M5 allergy and diet constraints | Held under a hostile planner and direct `/mcp` attacks | pass^5 20/20 tasks, 1,000 turns, 600 attacks, 0 violations |
 | M6 evaluation | Repeated trials: the 40 intents after 3 seeded conversation histories, plus the hostile trial | pass^4 39/40, 0 violations |
 | G1–G3, UX | One navigation (Genie, Orders, Group, Profile); an Orders page with live status; Profile sections; Stop; an inline budget editor | r59 50/50, r59b 26/26 |
-| Latency (evaluation checklist) | Cause found: the function region (iad1) vs the database (Singapore); functions pinned to sin1 | Local model 7.0 s → 0.13 s p50; live re-measure after deploy |
+| Latency (evaluation checklist) | Cause found: the function region (iad1) vs the database (Singapore); functions pinned to sin1 | Local model 7.0 s → 0.13 s p50; live after the change: 3.5 s (AI search) and 1.3 s (add), from mean 8.6 s |
 
 ## Status on 26 Dec 2026, late night (R52): evaluation on the live site
 
