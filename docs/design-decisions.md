@@ -1300,6 +1300,26 @@ Genie has no tool that writes the profile.
 
 **Status.** Verified locally; not pushed.
 
+## D-30 · Voice designs A–D: speaker toggle, playing strip, download offer, settings (R55)
+**Request.** The owner: implement all four voice designs. A, a voice toggle in the composer with the tooltip "Voice responses (Off)". B, a playing state with a waveform, "Playing Genie's reply…", elapsed / total time and a pause button. C, "Get a more natural voice" (99 MB, one-time download, Download natural voice / Not now, a close button). D, a compact settings panel: a Voice responses switch, Natural voice (Kokoro-82M) with a Downloaded badge or Standard voice (Browser), and a Voice settings row.
+
+**Decision.**
+1. The speaker sits in the composer after the mic. The first tap opens the offer (C) only when the natural voice is supported, not yet downloaded and not offered before. Later taps open the settings (D).
+2. "Not now" turns on the browser voice, with the note "You can download the natural voice any time in voice settings." Nothing is downloaded until "Download natural voice".
+3. The offer says "Runs on this device" rather than the mockup's "Works offline": the model is fetched once from Hugging Face and jsDelivr (named in the source line), and reply text never leaves the device.
+4. "Voice settings" opens the reading speed (Slower, Normal, Faster), kept in this browser. Both voices use it.
+5. The strip (B) shows the total time only once every audio piece is made, so it never shows a guessed duration. Pause suspends the audio; it doesn't restart the reply.
+6. The panels are inline dialogs with focus moved to the title, Escape to close and focus back on the speaker; no `window.confirm` or modal overlay.
+
+| Advantages | Disadvantages |
+|---|---|
+| Matches A–D while keeping the download an explicit choice | One more control in the composer on narrow phones |
+| Honest copy: no offline claim, sources named | The total time appears a moment after playback starts |
+
+**Where.** `app/(genie)/genie/VoicePanel.tsx`, `page.tsx`, `voice.ts`, `naturalVoice.ts`, `genie.module.css`, `app/icons.tsx`, `public/voice/natural-voice.worker.js`. Browser suite `r55.mjs` (48/48 with the real download).
+
+**Status.** Verified locally; not pushed.
+
 ## D-31 · No chat-wide spending limit; a price limits one request (R57)
 **Request.** The owner: "remove the persistent chat-specific spending limit from the app." In a group-order test, a ₹299 limit from an earlier search blocked review of a ₹311 cart even though the profile budget was ₹1,000. Remove the chat-wide limit, its UI and its checkout enforcement; keep the saved profile budget and price limits for an individual search.
 

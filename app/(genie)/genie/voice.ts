@@ -146,3 +146,27 @@ export function nextChunkMax(queuedSec: number, msPerChar: number | null, lastLe
 
 /** True when this device makes speech much slower than it plays (more than twice as long), so the voice would lag. */
 export const tooSlow = (genMs: number, audioSec: number) => audioSec >= 1 && genMs > audioSec * 2000
+
+// ---- R55: voice responses settings (designs A–D) ----
+
+/** Reading speeds offered in voice settings; both voices use the same rate. */
+export const VOICE_SPEEDS = [{label:'Slower', rate:0.85}, {label:'Normal', rate:1}, {label:'Faster', rate:1.2}] as const
+export type VoicePrefs = {voice:'natural' | 'device', speed:number, offered:boolean}
+export const VOICE_PREFS_KEY = 'genie.voice.v1'
+export const DEFAULT_VOICE_PREFS: VoicePrefs = {voice:'natural', speed:1, offered:false}
+
+/** This browser's stored choice. Anything unreadable falls back to the defaults (nothing is downloaded by default). */
+export function readVoicePrefs(raw: string | null): VoicePrefs {
+  try {
+    const v = JSON.parse(raw ?? 'null') as Partial<VoicePrefs> | null
+    if (!v || typeof v !== 'object') return DEFAULT_VOICE_PREFS
+    return {voice:v.voice === 'device' ? 'device' : 'natural',
+      speed:VOICE_SPEEDS.some(s => s.rate === v.speed) ? v.speed! : 1, offered:v.offered === true}
+  } catch { return DEFAULT_VOICE_PREFS }
+}
+
+/** "0:04" for the playing strip. */
+export const playClock = (sec: number) => {
+  const s = Math.max(0, Math.floor(sec))
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0')
+}

@@ -17,7 +17,9 @@ export type NaturalEvents = {
   speaking(on: boolean): void
 }
 
-export type NaturalVoice = {load(): void, speak(text: string): void, stop(): void, dispose(): void}
+/** R55: pause/resume suspend the audio clock; timing() is the played time and, once every piece is made, the total. */
+export type NaturalVoice = {load(): void, speak(text: string, speed?: number): void, stop(): void, pause(): void, resume(): void,
+  timing(): {elapsed: number, total: number | null}, dispose(): void}
 
 type Out = {type: 'progress', loaded: number, total: number} | {type: 'ready', ms: number} |
   {type: 'audio', id: number, samples: Float32Array, rate: number, ms: number} | {type: 'error', id?: number, message: string}
@@ -33,11 +35,12 @@ export function createNaturalVoice(on: NaturalEvents): NaturalVoice {
   const audio = new AudioContext()
   void audio.resume()
   let turn = 0, rest = '', sent = 0, msPerChar: number | null = null, ends = 0, live = 0, checked = false, gone = false
+  let speed = 1, first: number | null = null, inflight = false
   const sources = new Set<AudioBufferSourceNode>()
   const next = () => {
     if (!rest) return
     const [text, more] = takeChunk(rest, nextChunkMax(Math.max(0, ends - audio.currentTime), msPerChar, sent))
-    rest = more; sent = spokenLength(text); worker.postMessage({type:'speak', id:turn, text})
+    rest = more; sent = spokenLength(text); inflight = true; worker.postMessage({type:'speak', id:turn, text, speed})
   }
 
   worker.onmessage = ({data}: MessageEvent<Out>) => {
@@ -46,13 +49,14 @@ export function createNaturalVoice(on: NaturalEvents): NaturalVoice {
     else if (data.type === 'ready') on.ready()
     else if (data.type === 'error') { if (data.id === undefined || data.id === turn) on.failed(data.message) }
     else if (data.type === 'audio' && data.id === turn) {
+      inflight = false
       const seconds = data.samples.length / data.rate
       if (!checked) { checked = true; if (tooSlow(data.ms, seconds)) { on.slow(); return } }
       if (sent) { const m = data.ms / sent; msPerChar = msPerChar ? msPerChar * 0.5 + m * 0.5 : m }
       const buffer = audio.createBuffer(1, data.samples.length, data.rate)
       buffer.copyToChannel(new Float32Array(data.samples), 0)
       const src = audio.createBufferSource(); src.buffer = buffer; src.connect(audio.destination)
-      const at = Math.max(audio.currentTime + 0.05, ends); src.start(at); ends = at + seconds
+      const at = Math.max(audio.currentTime + 0.05, ends); src.start(at); ends = at + seconds; first ??= at
       sources.add(src); live++; on.speaking(true)
       src.onended = () => { sources.delete(src); if (--live === 0 && !rest) on.speaking(false) }
       next()
@@ -61,14 +65,20 @@ export function createNaturalVoice(on: NaturalEvents): NaturalVoice {
   worker.onerror = () => { if (!gone) on.failed('The voice worker stopped.') }
 
   const stop = () => {
-    turn++; rest = ''; ends = 0; live = 0
+    turn++; rest = ''; ends = 0; live = 0; first = null; inflight = false
     for (const s of sources) { s.onended = null; try { s.stop() } catch { /* not started */ } }
     sources.clear(); on.speaking(false)
   }
   return {
     load: () => worker.postMessage({type:'load'}),
-    speak(text) { stop(); void audio.resume(); rest = text; next() },
+    speak(text, rate = 1) { stop(); void audio.resume(); speed = rate; rest = text; next() },
     stop,
+    pause() { void audio.suspend() },
+    resume() { void audio.resume() },
+    timing() {
+      if (first === null) return {elapsed:0, total:null}
+      return {elapsed:Math.max(0, audio.currentTime - first), total:!rest && !inflight ? ends - first : null}
+    },
     dispose() { if (gone) return; stop(); gone = true; worker.terminate(); void audio.close() },
   }
 }

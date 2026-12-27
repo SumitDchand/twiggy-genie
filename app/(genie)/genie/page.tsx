@@ -12,9 +12,9 @@ import s from './genie.module.css'
 import {OTHER_STARTERS} from '../../../src/agent/starters.ts'
 import {ThemeToggle} from '../../ThemeToggle.tsx'
 import {Icon,type IconName} from '../../icons.tsx'
-import {bestVoice,installedVoices,naturalSupport,recognitionCtor,speakable,voiceAction,VOICE_NOTE,type NaturalSupport,type Recognition} from './voice.ts'
+import {bestVoice,DEFAULT_VOICE_PREFS,installedVoices,naturalSupport,readVoicePrefs,recognitionCtor,speakable,voiceAction,VOICE_NOTE,VOICE_PREFS_KEY,type NaturalSupport,type Recognition,type VoicePrefs} from './voice.ts'
 import {createNaturalVoice,naturalCached,type NaturalVoice} from './naturalVoice.ts'
-import {VoicePanel} from './VoicePanel.tsx'
+import {VoiceOffer,VoicePlaying,VoiceSettings} from './VoicePanel.tsx'
 import {clock as clockTime,friendLines,groupCall,GROUP_LINK_KEY,LINK_MINUTES,readLink,type StoredLink} from '../group/link.ts'
 import type {GroupView} from '../../../src/domain/group.ts'
 
@@ -285,54 +285,121 @@ export default function Genie() {
   const [aloud,setAloud]=useState(false)
   const [voiceNote,setVoiceNote]=useState('')
   // R50: the natural voice (Kokoro, in the browser) after the person agrees to its download; otherwise the device voice.
+  // R55 (designs A–D): the speaker button in the composer opens the first-time offer (C) or the compact settings (D);
+  // the playing strip (B) shows while a reply is read. The choice, speed and "offer seen" stay in this browser only.
   const natural=useSyncExternalStore(noop,()=>naturalSupport(window as never),()=>'no' as NaturalSupport)
-  type VoiceMode={kind:'device'}|{kind:'asking'}|{kind:'loading',loaded:number,total:number,cached:boolean}|{kind:'natural'}
+  type VoiceMode={kind:'device'}|{kind:'loading',loaded:number,total:number,cached:boolean}|{kind:'natural'}
   const [voice,setVoice]=useState<VoiceMode>({kind:'device'})
+  const [panel,setPanel]=useState<'none'|'offer'|'settings'>('none')
+  // Where the offer was opened from: "Not now" turns the standard voice on only after a tap on the speaker itself.
+  const offerFrom=useRef<'speaker'|'settings'>('speaker')
+  const [prefs,setPrefs]=useState<VoicePrefs>(()=>{try {return readVoicePrefs(localStorage.getItem(VOICE_PREFS_KEY))} catch {return DEFAULT_VOICE_PREFS}})
   const [cached,setCached]=useState(false)
   const [talking,setTalking]=useState(false)
+  const [devTalking,setDevTalking]=useState(false)
+  const [held,setHeld]=useState(false)
+  const [played,setPlayed]=useState<{elapsed:number,total:number|null}>({elapsed:0,total:null})
+  const devClock=useRef({start:0,pausedAt:0,pausedFor:0,id:0})
   const engine=useRef<NaturalVoice|null>(null)
   const lastSaid=useRef('')
   const aloudButton=useRef<HTMLButtonElement>(null)
   const recognition=useRef<Recognition|null>(null)
   const voiceTurn=useRef(false)
   const wasBusy=useRef(false)
+  function savePrefs(change:Partial<VoicePrefs>) {
+    setPrefs(p=>{const next={...p,...change};try {localStorage.setItem(VOICE_PREFS_KEY,JSON.stringify(next))} catch {/* private mode */};return next})
+  }
   function speak(text:string) {
     if (!text) return
-    lastSaid.current=text
-    if (voice.kind==='natural'&&engine.current) engine.current.speak(text)
+    lastSaid.current=text;setHeld(false);setPlayed({elapsed:0,total:null})
+    if (voice.kind==='natural'&&engine.current) engine.current.speak(text,prefs.speed)
     else deviceSpeak(text)
   }
   function deviceSpeak(text:string) {
     if (!canSpeak) return
-    const u=new SpeechSynthesisUtterance(text);u.lang='en-IN';u.rate=1.0
+    const u=new SpeechSynthesisUtterance(text);u.lang='en-IN';u.rate=prefs.speed
     // R49: choose the most natural installed English voice (the default is often the robotic one).
     const v=bestVoice(installedVoices(window.speechSynthesis));if (v) {u.voice=v;u.lang=v.lang}
+    // Only the newest utterance may end the playing strip (cancel() ends the previous one late).
+    const id=++devClock.current.id
+    u.onstart=()=>{if (id===devClock.current.id) {devClock.current={...devClock.current,start:performance.now(),pausedFor:0,pausedAt:0};setDevTalking(true)}}
+    u.onend=u.onerror=()=>{if (id===devClock.current.id) setDevTalking(false)}
     window.speechSynthesis.cancel();window.speechSynthesis.speak(u)
   }
-  function hush() {engine.current?.stop();if (canSpeak) window.speechSynthesis.cancel()}
+  function hush() {engine.current?.stop();devClock.current.id++;setDevTalking(false);setHeld(false);if (canSpeak) window.speechSynthesis.cancel()}
+  function togglePause() {
+    const c=devClock.current
+    if (held) {
+      if (talking) engine.current?.resume()
+      else {c.pausedFor+=performance.now()-c.pausedAt;window.speechSynthesis.resume()}
+      setHeld(false)
+    } else {
+      if (talking) engine.current?.pause()
+      else {c.pausedAt=performance.now();window.speechSynthesis.pause()}
+      setHeld(true)
+    }
+  }
+  const playing=talking||devTalking
+  useEffect(()=>{
+    if (!playing) return
+    const tick=setInterval(()=>{
+      if (talking&&engine.current) setPlayed(engine.current.timing())
+      else if (!held) {const c=devClock.current;setPlayed({elapsed:(performance.now()-c.start-c.pausedFor)/1000,total:null})}
+    },250)
+    return ()=>clearInterval(tick)
+  },[playing,talking,held])
+  function stopNatural() {engine.current?.dispose();engine.current=null;setTalking(false);setHeld(false);setVoice({kind:'device'})}
   function dropNatural(note:string) {
-    engine.current?.dispose();engine.current=null;setTalking(false);setVoice({kind:'device'})
+    stopNatural();setPanel(p=>p==='offer'?'none':p)
     setAloud(canSpeak);setVoiceNote(canSpeak?note:note.replace(/,? so Genie (?:is using|switched to) your device’s voice/,''))
   }
   function startNatural(fromCache:boolean) {
     engine.current?.dispose()
     const e=createNaturalVoice({
       progress:(loaded,total)=>setVoice(v=>v.kind==='loading'?{...v,loaded,total}:v),
-      ready:()=>{setVoice({kind:'natural'});setCached(true);setAloud(true);setVoiceNote(fromCache?'':'Natural voice ready. Replies are read on this device.')
+      ready:()=>{setVoice({kind:'natural'});setCached(true);setAloud(true);setPanel(p=>p==='offer'?'none':p)
+        setVoiceNote(fromCache?'':'Natural voice ready. Replies are read on this device.')
         if (!fromCache&&(!document.activeElement||document.activeElement===document.body||document.activeElement.closest('[aria-labelledby="voice-panel-title"]'))) aloudButton.current?.focus()},
       failed:()=>dropNatural('The natural voice couldn’t load, so Genie is using your device’s voice.'),
       slow:()=>{dropNatural('This device is slow with the natural voice, so Genie switched to your device’s voice.');deviceSpeak(lastSaid.current)},
-      speaking:setTalking})
+      speaking:on=>{setTalking(on);if (!on) setHeld(false)}})
     engine.current=e;setVoice({kind:'loading',loaded:0,total:0,cached:fromCache});e.load()
   }
-  function toggleAloud() {
-    if (aloud||voice.kind==='loading') {hush();engine.current?.dispose();engine.current=null;setTalking(false);setVoice({kind:'device'});setAloud(false);return}
-    if (voice.kind==='asking') {setVoice({kind:'device'});return}
-    if (natural==='yes') {if (cached) startNatural(true);else setVoice({kind:'asking'});return}
-    setAloud(true)
-    if (natural==='low-memory') setVoiceNote('Using your device’s voice: the natural voice needs more memory than this device reports.')
+  // Turn voice responses on with the chosen voice. The natural voice needs its download first: that is the offer (C).
+  function turnOn(choice:VoicePrefs['voice']=prefs.voice,from:'speaker'|'settings'='settings') {
+    if (choice==='natural'&&natural==='yes') {
+      if (cached) {startNatural(true);return}
+      offerFrom.current=from;setPanel('offer');return
+    }
+    if (!canSpeak) return
+    stopNatural();setAloud(true)
   }
-  function closePanel() {if (voice.kind==='loading') {engine.current?.dispose();engine.current=null};setVoice({kind:'device'});aloudButton.current?.focus()}
+  function turnOff() {hush();stopNatural();setAloud(false)}
+  function onSpeaker() {
+    if (panel!=='none') {closeVoice();return}
+    // C: the first tap where the natural voice can run, until the offer has been answered once.
+    if (!aloud&&voice.kind!=='loading'&&natural==='yes'&&!cached&&!prefs.offered&&prefs.voice==='natural') {offerFrom.current='speaker';setPanel('offer');return}
+    setPanel('settings')
+  }
+  function chooseVoice(v:VoicePrefs['voice']) {
+    savePrefs({voice:v})
+    if (v==='device') {if (voice.kind!=='device') {stopNatural();if (aloud&&canSpeak) setAloud(true)};return}
+    if (aloud||!cached) turnOn('natural','settings')
+  }
+  function offerLater() {
+    savePrefs({voice:'device',offered:true})
+    if (offerFrom.current==='speaker') {
+      setPanel('none')
+      if (canSpeak) {setAloud(true);setVoiceNote('Using your browser’s voice. You can download the natural voice any time in voice settings.')}
+      aloudButton.current?.focus()
+    } else setPanel('settings')
+  }
+  function offerDownload() {savePrefs({voice:'natural',offered:true});startNatural(false)}
+  function closeVoice() {
+    if (voice.kind==='loading') stopNatural()
+    setPanel(panel==='offer'&&offerFrom.current==='settings'?'settings':'none')
+    if (panel!=='offer'||offerFrom.current!=='settings') aloudButton.current?.focus()
+  }
   useEffect(()=>{if (natural==='yes') void naturalCached().then(setCached)},[natural])
   useEffect(()=>()=>{engine.current?.dispose()},[])
   // A reply is read when read-aloud is on, or when the message itself was spoken.
@@ -451,10 +518,12 @@ export default function Genie() {
             <span>Ordering is paused in this chat. Remove items, view your cart, or start fresh.</span>
             <button type="button" disabled={busy} onClick={newChat}>Start new chat</button>
           </div>}
-          {(voice.kind==='asking'||voice.kind==='loading'&&!voice.cached)&&<VoicePanel mode={voice.kind==='asking'?'asking':'loading'}
+          {playing&&<VoicePlaying paused={held} elapsed={played.elapsed} total={played.total} onPause={togglePause}/>}
+          {panel==='offer'&&<VoiceOffer mode={voice.kind==='loading'?'loading':'asking'}
             loaded={voice.kind==='loading'?voice.loaded:0} total={voice.kind==='loading'?voice.total:0}
-            onProceed={()=>startNatural(false)} onCancel={closePanel}
-            onDevice={()=>{setVoice({kind:'device'});setAloud(true);aloudButton.current?.focus()}}/>}
+            onDownload={offerDownload} onLater={offerLater} onClose={closeVoice}/>}
+          {panel==='settings'&&<VoiceSettings on={aloud||voice.kind==='loading'} prefs={prefs} natural={natural} cached={cached} canDevice={canSpeak}
+            onSwitch={on=>on?turnOn():turnOff()} onVoice={chooseVoice} onSpeed={rate=>{savePrefs({speed:rate});if (playing) {hush();speak(lastSaid.current)}}} onClose={closeVoice}/>}
           <form onSubmit={submit}>
             <div className={s.field}>
               <input aria-label="Message Genie" disabled={busy||!ready?.model} value={message} maxLength={1000}
@@ -467,16 +536,18 @@ export default function Genie() {
             {canListen&&ready?.model&&<button type="button" className={s.mic} disabled={busy&&!listening} aria-pressed={listening}
               aria-label={listening?'Stop listening':'Speak your message'} title={listening?'Stop listening':'Speak your message'} onClick={listen}>
               <Icon name={listening?'square':'mic'} size={18}/></button>}
+            {/* R55 (A): voice responses. A tap opens the offer (first time) or the compact settings; the tooltip says the state. */}
+            {(canSpeak||natural==='yes')&&ready?.model&&<span className={s.tipWrap}>
+              <button type="button" ref={aloudButton} className={s.speaker} data-on={aloud||undefined} data-speaking={playing||undefined}
+                aria-haspopup="dialog" aria-expanded={panel!=='none'} aria-busy={voice.kind==='loading'||undefined}
+                aria-label={'Voice responses, '+(voice.kind==='loading'?'loading':aloud?'on':'off')} onClick={onSpeaker}>
+                <Icon name={aloud||voice.kind==='loading'?'volume':'volumeOff'} size={18}/></button>
+              <span role="tooltip" className={s.tip}>Voice responses ({voice.kind==='loading'?'Loading':aloud?'On':'Off'})</span></span>}
             <button disabled={!message.trim()||busy||!ready?.model} className={s.send} title="Send">
               {busy?<Icon name="loader" size={18} className={s.spin}/>:<Icon name="arrowUp" size={18}/>}<span className={s.sr}>Send</span></button>
           </form>
           <div className={s.under}>
             <div role="status" className={s.notice}>{voiceNote||view.notice}</div>
-            {(canSpeak||natural==='yes')&&ready?.model&&<button type="button" ref={aloudButton} className={s.aloud} aria-pressed={aloud}
-              aria-expanded={voice.kind==='asking'||voice.kind==='loading'&&!voice.cached?true:undefined} data-speaking={talking||undefined}
-              aria-busy={voice.kind==='loading'||undefined} onClick={toggleAloud}>
-              <Icon name={aloud?'volume':'volumeOff'} size={15}/>{voice.kind==='loading'?'Loading voice…':aloud?'Reading replies aloud':'Read replies aloud'}
-              {aloud&&voice.kind==='natural'&&<span className={s.voiceTag}>Natural</span>}</button>}
           </div>
         </div>
       </section>

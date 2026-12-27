@@ -2,7 +2,7 @@
 // waits on it. kokoro-js 1.2.1 (Apache-2.0) is vendored next to this file from the npm tarball (integrity checked);
 // see LICENSE-kokoro-js.txt. Loaded only after the user agrees to the download in the read-aloud panel.
 // The model (Apache-2.0) comes from Hugging Face and the ONNX runtime from jsDelivr; the browser caches both.
-// Messages in:  {type:'load'} | {type:'speak', id, text}
+// Messages in:  {type:'load'} | {type:'speak', id, text, speed?}
 // Messages out: {type:'progress', loaded, total} | {type:'ready', ms} | {type:'audio', id, samples, rate, ms}
 //               | {type:'error', id?, message}
 import {KokoroTTS} from './kokoro-js-1.2.1.web.js'
@@ -44,7 +44,9 @@ async function speak(data) {
   try {
     const tts = await loading
     const t0 = performance.now()
-    const out = await tts.generate(String(data.text).slice(0, 600), {voice:VOICE, speed:1})
+    // R55: the reading speed chosen in voice settings, kept to a sensible range.
+    const speed = Math.min(1.5, Math.max(0.7, Number(data.speed) || 1))
+    const out = await tts.generate(String(data.text).slice(0, 600), {voice:VOICE, speed})
     const samples = out.audio
     self.postMessage({type:'audio', id:data.id, samples, rate:out.sampling_rate, ms:Math.round(performance.now() - t0)}, [samples.buffer])
   } catch (e) {
