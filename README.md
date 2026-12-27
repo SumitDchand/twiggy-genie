@@ -20,7 +20,7 @@ Conversational food ordering over MCP, built for India AI Open Round 2 (AI Engin
 - **All four bonus features, live:** voice in and out (the browser's speech engine, or an optional Kokoro-82M natural voice that runs on the device after a one-time download of about 99 MB), Hinglish, time-of-day and weather suggestions, and group orders.
 - **Preference memory.** Likes, dislikes, spice level and opt-in order history ("your usual from …?"). Restrictions stay in the profile, never in memory.
 
-**Status.** Everything above is live. Five later changes are verified locally and not yet deployed (R63–R67, D-41 to D-44): quieter cart steppers, a shorter greeting, a redesigned Orders page with **Reorder**, plainer wording for the allergen option, and a phone-width fix on Profile. The full feature table is in [docs/reference.md](docs/reference.md#feature-status-moved-from-the-readme).
+**Status.** Everything above is live. The latest five changes (R63–R67, D-41 to D-44) were verified locally and deployed on 27 Dec, but not yet checked by hand on the live site: quieter cart steppers, a shorter greeting, a redesigned Orders page with **Reorder**, plainer wording for the allergen option, and a phone-width fix on Profile. The full feature table is in [docs/reference.md](docs/reference.md#feature-status-moved-from-the-readme).
 
 ## How it works
 
@@ -76,7 +76,7 @@ Live site: https://twiggy-genie-five-ruddy.vercel.app (sign in at `/account`, th
 | Username | Password | Profile |
 |---|---|---|
 | `judge_veg` | `twiggy demo login veg 2026` | Hyderabad · vegetarian · no allergens · ₹1,500 budget |
-| `judge_peanut` | `twiggy demo login peanut 2026` | Bengaluru · vegetarian · peanut allergy, with **Don't ask me before adding a dish** on ("Don't ask me in each chat" on the live site until the next deploy) · ₹1,500 budget |
+| `judge_peanut` | `twiggy demo login peanut 2026` | Bengaluru · vegetarian · peanut allergy, with **Don't ask me before adding a dish** on · ₹1,500 budget |
 
 - Both are synthetic, shared demo accounts. Anyone with these details can edit the profile; if it looks different, restore it on `/account`.
 - **Try on `judge_veg`:** "veg biryani under 300", "add the first one", "make it two", "checkout", then "yes". Also "something mild for lunch", "cake under 300" (not on any menu) and "track my order".
@@ -181,8 +181,8 @@ More: [docs/mcp-server.md](docs/mcp-server.md) and [docs/reference.md](docs/refe
 - **By the owner on the live site (27 Dec 2026 IST).** Reported as working: placing a simulated order from **Review order**, voice ordering with a real microphone and speakers, a weather-based suggestion, the **Increase budget** field, and MCP Inspector against the live `/mcp`.
 - **Group test on the live site (27 Dec 2026 IST), as the owner observed it.** A non-vegetarian friend joined a vegetarian host's group and added Chicken Kathi Roll. The host's review explained that the dish was allowed by the friend's diet, and the host placed the simulated ₹442 order.
 - **Measured on the live site.** The 40 intents and the 19-task MCP harness (26 Dec, [Results](#results)). After the R59–R60 deploy on 27 Dec: pages return 200, `/mcp` returns 401 without a bearer, the group stream refuses signed-out (401) and cross-site (403) requests, the functions answer from sin1, plus the timed turns and group adds above.
-- **Automated, on `main` (R61).** Offline 882/882, Vitest 165/165, PostgreSQL 27/27 (R60), tsc and ESLint clean, build OK. Browser suites on a loopback production build: 50/50, 26/26 and 13/13.
-- **Verified locally, not yet deployed (R63–R67).** Offline 887/887 and Vitest 183/183; browser checks for each change (cart steppers 28/28, greeting 12/12 plus 3/3 at phone width, Orders and Reorder 25/25, allergen wording and Profile layout 22/22), and the suites above pass again.
+- **Automated, for R61.** Offline 882/882, Vitest 165/165, PostgreSQL 27/27 (R60), tsc and ESLint clean, build OK. Browser suites on a loopback production build: 50/50, 26/26 and 13/13.
+- **R63–R67, verified locally before the 27 Dec deploy.** Offline 887/887 and Vitest 183/183; browser checks for each change (cart steppers 28/28, greeting 12/12 plus 3/3 at phone width, Orders and Reorder 25/25, allergen wording and Profile layout 22/22), and the suites above pass again.
 
 All local runs use a disposable PostgreSQL, headless Chromium and synthetic accounts. In full, with the history by round: [docs/reference.md](docs/reference.md#verification-in-full-moved-from-the-readme).
 

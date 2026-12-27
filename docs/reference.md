@@ -475,7 +475,7 @@ Why the 16 non-successes are not hidden failures (default run):
 | Voice | Live | Web Speech API (Chrome or Edge). Optional Kokoro-82M natural voice on the device after a one-time download of about 99 MB. Speech never gives consent by itself |
 | Hinglish, time and weather suggestions | Live | A listed Hinglish vocabulary; weather from Open-Meteo with a time-of-day fallback |
 | Preference memory | Live | Likes, dislikes, spice and opt-in order history; restrictions stay in the profile |
-| Quieter cart steppers, a shorter greeting, a redesigned Orders page with **Reorder**, plainer allergen-option wording and a phone-width fix on Profile (R63–R67) | Verified locally, **not yet deployed** | D-41 to D-44 in the decisions log |
+| Quieter cart steppers, a shorter greeting, a redesigned Orders page with **Reorder**, plainer allergen-option wording and a phone-width fix on Profile (R63–R67) | Live since 27 Dec (verified locally; not yet checked by hand on the live site) | D-41 to D-44 in the decisions log |
 
 ## Environment variables (moved from the README)
 

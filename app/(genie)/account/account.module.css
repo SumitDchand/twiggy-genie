@@ -59,7 +59,9 @@
 .strength strong { font-weight:700; }
 @media (prefers-reduced-motion:reduce) { .bars span { transition:none; } }
 .pair { display:grid; grid-template-columns:1fr 1fr; gap:.8rem; }
-@media(max-width:46rem) { .page section { grid-template-columns:1fr; gap:1rem; } .intro aside { margin:1rem 0; } }
+/* R67: minmax(0,1fr), not 1fr: a 1fr track can't shrink below its content's min-content width, and the Profile section links
+   (one nowrap row that scrolls sideways) widened the whole page to about 595 px on a 390 px phone. */
+@media(max-width:46rem) { .page section { grid-template-columns:minmax(0,1fr); gap:1rem; } .intro aside { margin:1rem 0; } }
 @media(max-width:25rem) { .pair { grid-template-columns:1fr; } }
 /* R32: tag-based ordering acknowledgement */
 .panel label.check { display:flex; align-items:flex-start; gap:.6rem; font-weight:400; line-height:1.45; }

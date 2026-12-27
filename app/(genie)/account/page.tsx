@@ -161,8 +161,9 @@ export default function Account() {
                 <label>Allergens<input name="allergens" maxLength={512} defaultValue={profile?.allergens.join(', ')} placeholder="Peanut, soy"/>
                   <small>Separate with commas. Leave blank only if none. We check menu tags and cannot verify kitchen cross-contact.</small></label>
                 <label className={styles.check}><input type="checkbox" name="allergenAck" value="yes" defaultChecked={profile?.allergenAck}/>
-                  <span><strong>Don’t ask me in each chat</strong> Genie leaves out dishes whose menu tags list my allergens. I understand tags can be
-                    incomplete and don’t cover kitchen cross-contact. Without this, Genie asks me once per chat before adding a dish.</span></label>
+                  <span><strong>Don’t ask me before adding a dish</strong> Genie always leaves out dishes the menu labels with my allergens.
+                    I understand labels can be missing, and Genie can’t check the kitchen for traces, so a dish it shows may still contain them.
+                    When this is off, Genie asks me once in each chat before adding a dish.</span></label>
               </fieldset>
               <button disabled={busy}>{busy?'Please wait…':'Save changes'}</button>
             </>:<fieldset disabled={busy}>
@@ -202,8 +203,9 @@ export default function Account() {
                 <label>Allergens<input name="allergens" maxLength={512} defaultValue={profile?.allergens.join(', ')} placeholder="Peanut, soy"/>
                   <small>Separate with commas. Leave blank only if none. We check menu tags and cannot verify kitchen cross-contact.</small></label>
                 <label className={styles.check}><input type="checkbox" name="allergenAck" value="yes" defaultChecked={profile?.allergenAck}/>
-                  <span><strong>Don’t ask me in each chat</strong> Genie leaves out dishes whose menu tags list my allergens. I understand tags can be
-                    incomplete and don’t cover kitchen cross-contact. Without this, Genie asks me once per chat before adding a dish.</span></label>
+                  <span><strong>Don’t ask me before adding a dish</strong> Genie always leaves out dishes the menu labels with my allergens.
+                    I understand labels can be missing, and Genie can’t check the kitchen for traces, so a dish it shows may still contain them.
+                    When this is off, Genie asks me once in each chat before adding a dish.</span></label>
                 <label>Default budget (₹)<input required type="number" name="budget" min="0" step="1" inputMode="numeric" defaultValue={profile?.budget}/></label>
               </>}
               <button>{busy?'Please wait…':mode==='signup'?'Create account':'Log in'}</button>

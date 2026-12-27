@@ -1941,7 +1941,7 @@ Pushed on 27 Dec 2026, with the owner's approval; not yet checked by hand on the
 - 22 in-context checks on sign-up and Profile at 1280 and 390 px, in both themes. They cover the wording, no safety wording, the checkbox's name, contrast 14.2–15:1, the 390 px layout, clicking the words to tick the box, and the saved setting surviving a reload.
 - R59 50/50, R59b 26/26, offline 887/887, tsc and ESLint clean.
 
-Not pushed.
+Pushed on 27 Dec 2026, with the owner's approval; not yet checked by hand on the live site.
 
 ## Major challenges and how they were handled
 How each major challenge was handled, from this file and the work log. **Observed** is what was seen, and where. **Done** is the response and why. **Evidence** is what shows it works. **Status** says whether it is live, local only, or still open. Group items G1–G6 come from the owner's tests of the **deployed build from before R57**, not of the R57/R58 changes.

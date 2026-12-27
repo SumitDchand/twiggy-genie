@@ -4,9 +4,9 @@ This matrix maps every clause of *India AI Open Round 2: Twiggy Genie* (5 pages)
 
 **Scope.** The clause-by-clause matrix was traced in R34, and its evidence was brought up to date on 27 Dec 2026. The current status is the next section, followed by the clause-by-clause matrix. The dated updates from R47 to R52 are kept at the end, under [History of status updates](#history-of-status-updates-r47r52).
 
-## Current status (27 Dec 2026): R61 on `main`
+## Current status (27 Dec 2026): R67 on `main`
 
-R59–R61 were verified locally, then pushed and checked live; R61 (D-37 to D-40) is deployed, but its changes were not checked by hand on the live site. R63–R67 (D-41 to D-44) are verified locally and not yet deployed. What R59–R60 added:
+R59–R61 were verified locally, then pushed and checked live; R61 (D-37 to D-40) is deployed, but its changes were not checked by hand on the live site. R63–R67 (D-41 to D-44) were verified locally and deployed on 27 Dec, but not yet checked by hand on the live site. What R59–R60 added:
 
 | Brief item | What changed | Evidence |
 |---|---|---|
