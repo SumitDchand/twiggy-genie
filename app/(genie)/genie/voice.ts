@@ -25,7 +25,9 @@ const money = (text: string) => text.replace(/₹\s?([\d,]+)/g, (_, n: string) =
 
 /** Text as it should be read: no ids, rupees in words, no symbols a voice would spell out. */
 export function spoken(text: string): string {
-  return money(friendly(text))
+  // R64 (D-42): a reply's list points are read as one sentence each ("I can help you: Find food… Change your cart…").
+  const lines = text.replace(/:\s*\n\s*•\s*/g, ': ').replace(/\s*\n\s*•\s*/g, '. ').replace(/\s*\n\s*/g, '. ').replace(/\.\s*\./g, '.')
+  return money(friendly(lines))
     .replace(/\s×\s/g, ' times ')
     .replace(/[“”"*_#•·]/g, ' ')
     .replace(/\s+/g, ' ')

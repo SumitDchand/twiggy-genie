@@ -196,6 +196,13 @@ p.warning,div.warning {background:var(--warn-soft);border:1px solid var(--warn-l
 .user,.reply {max-width:min(82%,40rem);padding:.6rem .9rem;margin:0;white-space:pre-line}
 .user {margin-left:auto;width:fit-content;background:var(--user-bubble);color:var(--ink);border:1px solid var(--brand-line);border-radius:var(--radius-xl) var(--radius-xl) var(--radius-sm) var(--radius-xl)}
 .reply {position:relative;width:fit-content;margin-left:2.1rem;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-xl) var(--radius-xl) var(--radius-xl) var(--radius-sm)}
+/* R64 (D-42): a reply with points: short paragraphs and a compact list inside the same bubble. */
+.blocks {white-space:normal}
+.blocks p {margin:0}
+.blocks p + p,.points + p {margin-top:.45rem}
+.points {margin:.3rem 0 0;padding-left:1.15rem}
+.points li {margin:.12rem 0;padding-left:.1rem}
+.points li::marker {color:var(--brand)}
 /* Genie avatar: the sparkles mark, drawn with a CSS mask so it follows the theme's brand colour. */
 .reply::before {content:"";position:absolute;left:-2.1rem;top:.15rem;width:1.6rem;height:1.6rem;border-radius:var(--radius-md);background:var(--brand-soft)}
 .reply::after {content:"";position:absolute;left:-1.75rem;top:.5rem;width:.9rem;height:.9rem;background:var(--brand);

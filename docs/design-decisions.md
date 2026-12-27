@@ -1836,7 +1836,7 @@ Pushed on 27 Dec 2026, with the owner's approval; not yet checked by hand on the
   - both themes, 390 px with no sideways scroll, no page errors.
 - offline tests 887/887, Vitest 175/175, typecheck and lint clean.
 
-Not tested: a real screen reader or real speech output. Not pushed.
+Not tested: a real screen reader or real speech output. Pushed on 27 Dec 2026, with the owner's approval; not yet checked by hand on the live site.
 
 ## D-43 · Orders redesigned to the owner's reference, and Reorder (R65)
 **Request.** Implement the owner's Orders design strictly, and add a Reorder button so a past order can be ordered again from the Orders tab.

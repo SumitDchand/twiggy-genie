@@ -51,6 +51,8 @@ export function newConversation() {
     // need their own yes (hinted lists those dish ids).
     allergyConsent:false,
     hinted:[] as string[],
+    // R64 (D-42): the list of what Genie can do was shown in this chat, so a later greeting is short.
+    toldHelp:false,
   }
 }
 export type Conversation=ReturnType<typeof newConversation>
@@ -183,11 +185,11 @@ const unclearQuestion=(words:string,asked=0)=>{
   return 'Food suggestions are waiting on your answer about '+w+'. Reply “nothing to avoid”, name what to avoid, or say “start new chat”.'
 }
 // R34: no-match reprompts (Google conversation design: a short rapid reprompt, then escalating detail, then exits).
-const noMatch=(words:string[],misses:number)=>{
+const noMatch=(words:string[],misses:number,checkout:boolean)=>{
   const heard=words.length?' “'+words.join(' ')+'”':' that'
   if (misses<=1) return 'Sorry, I didn’t catch'+heard+'. Could you say it another way? For example “paneer under ₹250”, “Chinese restaurants” or “where is my order?”'
-  if (misses===2) return 'I’m still not sure what you need. '+helpText
-  return 'I still couldn’t follow that. Try one of the examples above, or say “start new chat” to begin again.'
+  if (misses===2) return 'I’m still not sure what you need. '+helpList(checkout)
+  return 'I still couldn’t follow that. Try one of the options above, or say “start new chat” to begin again.'
 }
 const nothingNoted='Noted, nothing extra to avoid. What would you like to eat? For example “veg biryani under ₹300” or “what’s on the menu?”'
 const foodQuestion='Is this just a dish search, or is there an ingredient to avoid? Reply “food only” to search without adding or saving a dietary restriction, or “avoid” followed by the ingredient.'
@@ -262,9 +264,13 @@ const cheapWords=/\b(?:cheap|affordable|inexpensive|budget[- ]friendly|low[- ]co
 const mildWords=/^(?:i want |show me |give me |find me |get me )?(?:something |anything |some )?(?:mild|not spicy|non[- ]spicy|less spicy|milder|not too spicy)(?: food| dishes| options| please| for (?:my )?(?:kids?|child|son|daughter))*$/
 const helpWords=/^(?:help|help me|can you help(?: me)?|what can you do|what do you do|how does this work|how (?:do|can) i (?:order|use this)|what are my options|commands)$/
 const outOfScope=/\b(?:weather|joke|news|cricket|score|movie|song|music|cab|taxi|flight|train|hotel|stocks?|bitcoin|homework|poem|translate|capital of|president|prime minister)\b/
-const helpText='I can find dishes and restaurants (“veg biryani under ₹300”, “South Indian rated 4+”), change your cart (“make it two”, '+
-  '“swap the dosa for something less spicy”, “remove the paneer”), check out with your confirmation, track orders (“where is my order?”) '+
-  'and recall your last order.'
+// R64 (D-42): what Genie can do, as short points, one per line after "• ". The page shows them as a list and voice
+// reads one sentence each (view.ts replyBlocks, voice.ts spoken). Checking out and tracking need the checkout tools.
+export function helpList(checkout=true) {
+  const points=['Find food by dish, cuisine or budget','Change your cart: add, remove or change quantities',
+    ...(checkout?['Check out after you review and confirm the order','Track your order or view your last one']:[])]
+  return 'I can help you:'+points.map(p=>'\n• '+p).join('')
+}
 const STATUS:Record<string,string>={PLACED:'placed',ACCEPTED:'accepted by the restaurant',PREPARING:'being prepared',
   OUT_FOR_DELIVERY:'out for delivery',DELIVERED:'delivered',CANCELLED:'cancelled'}
 // Catalogue text is data. Only plain names are echoed; anything else falls back to its id.
@@ -468,7 +474,8 @@ export async function turn(state:Conversation,input:string,opts:Options) {
     if (resumed) {state.misses=0;return say(nothingNoted)}
     const words=vague?[]:unfamiliarWords(message)
     // A vague but understood request ("i'm hungry") first gets the open question; unknown words get a reprompt.
-    return say(state.misses===1&&!words.length?questions.request:noMatch(words,state.misses))
+    if (state.misses===2) state.toldHelp=true
+    return say(state.misses===1&&!words.length?questions.request:noMatch(words,state.misses,tools.checkout))
   }
   // R34: a budget change is acknowledged in the same reply as whatever else the message asked for.
   let preface=''
@@ -684,6 +691,15 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       chatHold?' Ordering is paused in this chat because of a requirement I can’t check against the menu.':
       l.unclear?' Before I suggest food, I still need your answer about “'+l.unclear.words+'”.':''
     const approvalNote=prior?.kind==='place'?' The earlier preview was cancelled; say “checkout” to review it again.':''
+    // R64 (D-42): greeting and help replies are short points, then the real cart and one question. A later greeting in
+    // the same chat skips the list (help still shows it). All of it is code: no model call writes these replies.
+    const cartLine=(count?'Your cart: '+count+' item'+(count===1?'':'s')+', '+rupees(cart.total)+'.':'Your cart is empty.')+
+      waiting+approvalNote+(waiting?' What would you like to do?':count?' What would you like to do next?':' What would you like to eat?')
+    const helpReply=(hello:boolean)=>{
+      state.toldHelp=true
+      return say((hello?'Hi! ':'')+helpList(tools.checkout)+'\n'+cartLine)
+    }
+    const greet=()=>state.toldHelp?say('Hi again! '+cartLine):helpReply(true)
     async function recallOrder(last:boolean) {
       action='track'
       if (!tools.checkout) return say(unavailable)
@@ -720,9 +736,9 @@ export async function turn(state:Conversation,input:string,opts:Options) {
         ' Which dish or restaurant would you like to start with?')
     }
     if (trackWords.test(wording) || lastOrderWords.test(wording)) return await recallOrder(lastOrderWords.test(wording))
-    if (greetWords.test(wording)) return say('Hi! '+helpText+cartNote+waiting+approvalNote+' What would you like?')
+    if (greetWords.test(wording)) return greet()
     if (thanksWords.test(wording)) return say('You’re welcome!'+approvalNote+(cart.items.length&&!cart.blocked&&!waiting?' Say “checkout” when you’re ready, or ask for anything else.':' Anything else?'))
-    if (helpWords.test(wording)) return say(helpText+cartNote+waiting+approvalNote)
+    if (helpWords.test(wording)) return helpReply(false)
     const offTopic=outOfScope.test(wording) && !foodWords.test(wording)
     // R35: an AI planner decides what is off topic (layer 1); the keyword list is only the rule-planner route.
     if (offTopic && !conversational) return say(offTopicText+approvalNote+' What would you like to eat?')
@@ -1096,10 +1112,10 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       // own sentence if it passes checkedReply. Cart and approval notes are always added by code.
       action='reply'
       const own=p.intent==='greeting'||p.intent==='thanks'||p.intent==='chat'?checkedReply(p.text):undefined
-      if (p.intent==='help') return say(helpText+cartNote+waiting+approvalNote)
+      if (p.intent==='help') return helpReply(false)
       if (p.intent==='out_of_scope') return say(offTopicText+approvalNote+' What would you like to eat?')
       if (p.intent==='thanks') return say((own??'You’re welcome!')+approvalNote+(cart.items.length&&!cart.blocked&&!waiting?' Say “checkout” when you’re ready, or ask for anything else.':own?'':' Anything else?'))
-      if (p.intent==='greeting'&&!own) return say('Hi! '+helpText+cartNote+waiting+approvalNote+' What would you like?')
+      if (p.intent==='greeting'&&!own) return greet()
       return say((own??'I’m here to help with food.')+cartNote+waiting+approvalNote+
         (own?'':' Tell me a dish, a cuisine or a budget, or say “surprise me”.'))
     }

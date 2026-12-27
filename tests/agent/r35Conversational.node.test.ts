@@ -74,7 +74,7 @@ test('reply: off-topic and help are always templates, whatever text the planner 
   assert.match(text(out),/I can only help with Twiggy food orders/)
   assert.doesNotMatch(text(out),/chicken/)
   out=await f.send('how do you work, genie',{tool:'reply',intent:'help',text:'I can do anything!'})
-  assert.match(text(out),/I can find dishes and restaurants/)
+  assert.match(text(out),/^I can help you:\n• Find food/)
   assert.equal(f.inputs.length,2)
 })
 

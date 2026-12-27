@@ -222,6 +222,23 @@ export function friendly(text:string):string {
     .replace(/ ?\((?:D\d{4}|R\d{3})\)/g, '')
 }
 
+/** R64 (D-42): a reply split into paragraphs and lists. Lines that start with "• " are list points; consecutive
+ *  points form one list. A reply without line breaks is one paragraph, as before. */
+export type ReplyBlock = {kind:'p', text:string} | {kind:'ul', items:string[]}
+export function replyBlocks(text:string):ReplyBlock[] {
+  const out:ReplyBlock[] = []
+  for (const raw of text.split('\n')) {
+    const line = raw.trim()
+    if (!line) continue
+    const point = /^•\s*(.+)$/.exec(line)
+    const last = out.at(-1)
+    if (point && last?.kind === 'ul') last.items.push(point[1])
+    else if (point) out.push({kind:'ul', items:[point[1]]})
+    else out.push({kind:'p', text:line})
+  }
+  return out
+}
+
 /** A button's command, shown as what the person meant: "add 1 D0801" → "Add Dal Makhani". */
 export function commandLabel(command:string, names:ReadonlyMap<string, string>):string|undefined {
   const name = (id:string) => names.get(id.toUpperCase())

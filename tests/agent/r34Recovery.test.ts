@@ -200,9 +200,9 @@ describe('R34 · unexpected input gets graceful, escalating recovery (no hold, n
     await w.say('')
     await w.say('paneer butter masala')
     await w.say('add the first one')
-    expect((await w.say('hello')).text).toMatch(/^Hi! I can find dishes and restaurants.*Your cart has 1 item/)
+    expect((await w.say('hello')).text).toMatch(/^Hi! I can help you:\n• Find food[\s\S]*\nYour cart: 1 item, ₹[\d,]+\. What would you like to do next\?$/)
     expect((await w.say('thanks!')).text).toMatch(/^You’re welcome! Say “checkout”/)
-    expect((await w.say('can you help me?')).text).toMatch(/^I can find dishes and restaurants/)
+    expect((await w.say('can you help me?')).text).toMatch(/^I can help you:\n• Find food/)
     expect((await w.say('tell me a joke')).text).toMatch(/^I can only help with Twiggy food orders/)
     for (const t of ['hello', 'thanks!', 'can you help me?', 'tell me a joke']) {
       const r = await w.say(t)
@@ -218,7 +218,7 @@ describe('R34 · unexpected input gets graceful, escalating recovery (no hold, n
     const texts = []
     for (let i = 0; i < 3; i++) texts.push((await w.say('asdf qwer zxcv uiop')).text)
     expect(texts[0]).toMatch(/^Sorry, I didn’t catch “asdf qwer zxcv”\. Could you say it another way\?/)
-    expect(texts[1]).toMatch(/^I’m still not sure what you need\. I can find dishes/)
+    expect(texts[1]).toMatch(/^I’m still not sure what you need\. I can help you:\n/)
     expect(texts[2]).toMatch(/start new chat/)
     expect(new Set(texts).size).toBe(3)
     const back = await w.say('veg biryani under 300')

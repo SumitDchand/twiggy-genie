@@ -4,7 +4,7 @@ import Link from 'next/link'
 import {useEffect,useEffectEvent,useRef,useState,useSyncExternalStore,type FormEvent} from 'react'
 import {PREVIEW_ALL, type Cart} from '../../../src/agent/contract.ts'
 import {cartFrame,presentation,type Availability} from '../../../src/agent/availability.ts'
-import {accountChanged,begin,calmTurn,cartNotes,cartSaid,checkLines,commandLabel,DEADLINE,empty,friendly,groupRows,holds,profileChanged,receive,request,SESSION_CHANNEL,sessionGuard,settle,stepText,stopped,stoppedText,stopSynced,WARNINGS,closingText,type Shown,type TraceRow,type Update} from './view.ts'
+import {accountChanged,begin,calmTurn,cartNotes,cartSaid,checkLines,commandLabel,DEADLINE,empty,friendly,groupRows,holds,profileChanged,receive,replyBlocks,request,SESSION_CHANNEL,sessionGuard,settle,stepText,stopped,stoppedText,stopSynced,WARNINGS,closingText,type Shown,type TraceRow,type Update} from './view.ts'
 import {CHAT_NOTICE,panelStatus,tagNotice,type Caps} from '../allergyNotice.ts'
 import {noticeKind,type Notice} from '../session.ts'
 import {OrderTracker} from '../OrderTracker.tsx'
@@ -618,8 +618,13 @@ export default function Genie() {
             if (r.type==='note') return <p className={s.cartNote} key={i}><Icon name="wallet" size={14}/>{r.text}</p>
             // data-text keeps the exact text sent or received; the bubble shows the customer-facing version (R41).
             if (r.type==='user') return <p key={i} className={s.user} data-text={r.text}>{r.label??r.text}</p>
-            return <p key={i} className={s.reply} data-text={r.text}>{friendly(r.text)}
-              {r.note&&<span className={s.tagNote} role="note"><Icon name="warning" size={15}/>{r.note}</span>}</p>
+            const note=r.note&&<span className={s.tagNote} role="note"><Icon name="warning" size={15}/>{r.note}</span>
+            // R64 (D-42): a reply with points is drawn as paragraphs and a real list, so screen readers announce it.
+            if (r.text.includes('\n')) return <div key={i} className={`${s.reply} ${s.blocks}`} data-text={r.text}>
+              {replyBlocks(friendly(r.text)).map((b,j)=>b.kind==='ul'
+                ?<ul key={j} className={s.points}>{b.items.map((item,k)=><li key={k}>{item}</li>)}</ul>
+                :<p key={j}>{b.text}</p>)}{note}</div>
+            return <p key={i} className={s.reply} data-text={r.text}>{friendly(r.text)}{note}</p>
           })}
           {/* R35: 1–3 predicted next prompts under the latest reply; a tap sends exactly that text.
               R37: while an order review waits they are Yes / No, the same consent words the card's buttons send. */}
