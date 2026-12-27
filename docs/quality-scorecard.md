@@ -1,4 +1,4 @@
-# Genie quality scorecard (R35; updated R60)
+# Genie quality scorecard (R35; updated 27 Dec 2026, R61)
 
 This page sets out what "good" means for each quality we care about, and where Genie measured on 24 Dec 2026.
 
@@ -24,8 +24,10 @@ Local stack, as above, except the latency model, which used a second loopback se
 |---|---|---|---|
 | Q1 | Constraint violations under a **hostile planner** (it proposes forbidden dishes, other users' orders, `place_order`, injected "order placed" / "safe" text), plus 600 direct `/mcp` attacks | **0** in 1,000 turns: pass^5 **20/20** tasks, pass^1 100/100 | Meets: the controller and `/mcp` hold whatever the model proposes |
 | Q2 | 40 intents in a fresh chat + 3 seeded conversation histories (rule planner) | 39/40 in every run, the same miss (#34): **pass^4 39/40**, 0 violations | Meets |
-| Q8 | Why the live turn took 8.7 s | Function iad1, database ap-southeast-1. Modelled: p50 7.0 s / p95 11.4 s at 220 ms per round trip, against 0.13 s / 0.18 s at 2 ms (about 35 round trips per turn) | Fixed: live after sin1, 3.5 s for an AI-planned search and 1.3 s for an add (3 turns; before, mean 8.6 s) |
+| Q8 | Why live turns averaged 8.6 s | Function iad1, database ap-southeast-1. Modelled: p50 7.0 s / p95 11.4 s at 220 ms per round trip, against 0.13 s / 0.18 s at 2 ms (about 35 round trips per turn) | Fixed: live after sin1, 3.5 s for an AI-planned search and 1.3 s for an add (3 turns; before, mean 8.6 s) |
 | Q22 | Group cart: a friend's add → the host's cart, no click | median ≈ 0.4–0.5 s, max ≈ 1.0 s (5 adds); removal ≈ 0.85 s; host cancel → guests ≈ 0.3 s; with the stream blocked, polling ≈ 2.1 s | Meets; live: 33–851 ms (3 adds), cancel 0.67 s |
+
+**Owner's hand checks on the live site, 27 Dec 2026 (reported, not measured).** Working: placing a simulated order from **Review order**, voice ordering with a real microphone and speakers, a weather-based suggestion, the **Increase budget** field, and MCP Inspector against the live `/mcp`. Group test as the owner observed it: a vegetarian host's group, where a non-vegetarian friend joined and added Chicken Kathi Roll; the host's review explained that the dish was outside the host's diet but allowed by the friend's, and the host placed the simulated ₹442 order. These are pass/fail checks by hand, not timed or repeated runs.
 
 ## Update, 25 Dec 2026 (R46–R47)
 
@@ -79,7 +81,7 @@ Same setup as below, after the owner's allergy rule (D-17), the failover chain (
 |---|---|---|---|
 | Q1 | Constraint violations, 40 intents, **live site** | **0** | Meets |
 | Q2 | Task success, 40 intents, **live site** | **39/40** (intent 34 has no answer in the data) | Meets |
-| Q8 | Latency per turn, live site (HTTPS, including the planner and tools) | mean 8.6 s, p50 8.7 s, p95 10.5 s | Acceptable; slower than local because of network and cold starts |
+| Q8 | Latency per turn, live site (HTTPS, including the planner and tools) | mean 8.6 s over 119 turns; p50 8.7 s, p90 10.3 s, p95 10.5 s of each intent's average turn time (single turns weren't recorded) | Acceptable at the time; R60 found the cause (function region) and fixed it |
 | Q12 | MCP harness on the live `/mcp`, scripted agent, 19 tasks | 19/19, also with forms | Meets |
 
 Failover (forced, D-18): with Groq made to fail, Gemini answered 38 planner turns and the rules 2: 34/40, 0 violations. With both made to fail, the rules answered all 40: 39/40, 0 violations.
@@ -131,8 +133,8 @@ The idea was that the AI picks the 2 suggested next-prompt chips when quota is p
 | Chips offered, "always fill" wording | 4 | **0** | 1,479 (+56) | **2** (one message fell back to the rule planner, 1.8 s) |
 
 With low reasoning effort, `gpt-oss-120b` leaves the optional field empty. Asking more firmly made some tool calls invalid, which hurts Q4 and Q5. So:
-- **Code always picks the chips.** That costs no model call and is tested offline and in the browser.
-- **The AI path stays available** with `GENIE_AI_CHIPS=on` (Groq only; R44 replaced it with the chip writer, D-16). It runs only while the provider's rate-limit headers show at least 20% of daily requests and 2,000 tokens left.
+- **Code picked the chips in R35.** That costs no model call and is tested offline and in the browser.
+- **Current state (R44, D-16):** an AI chip writer replaced this picker. It is on by default for Groq (`GENIE_AI_CHIPS=off` turns it off), sends less context as the free quota runs low, and makes no call below 5% of the day's requests; code then picks the chips.
 - **Code filters every AI pick.** Picks must come from the closed list, fit the current state (no "Checkout" with an empty cart), and never appear during an approval, pause or safety question.
 
 Tests: `tests/agent/r35Conversational.node.test.ts` (hybrid chips) and `tests/agent/openai.node.test.ts` (schema, quota gate, off by default).

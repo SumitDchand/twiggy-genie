@@ -152,6 +152,7 @@ After each reply, the page can show up to 3 tap-to-send chips, for example "Add 
 - **"Show more"** (R37) appears when a search found more eligible dishes than it showed. It repeats the same search with the same filters and hides dishes already shown.
 - **Chips never appear** during a pause or safety question, or after a failed turn.
 - **Hybrid option (opt-in, `GENIE_AI_CHIPS=on`).** The AI planner may pick the chips while the provider's rate-limit headers show plenty of quota. Code keeps only picks that fit the current state and fills the rest with its own. On Groq `gpt-oss-120b` this gave 0 picks in 7 calls and caused 2 invalid tool calls, so it is off by default ([quality-scorecard.md](quality-scorecard.md#hybrid-next-prompt-chips-owner-idea-measured)).
+- **Update (R44, [D-16](design-decisions.md#d-16--the-ai-writes-the-next-step-chips-and-predicts-your-next-message-r44)).** The hybrid picker above was replaced by an AI chip writer, which is **on by default for Groq** (`GENIE_AI_CHIPS=off` turns it off). Code still checks every chip, sets exactly Yes and No while an order waits for approval, and picks the chips itself when the quota is low.
 
 ## 6. Safety invariants (tested in §8)
 
