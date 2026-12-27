@@ -36,6 +36,30 @@ function reads(db: Query): CommerceReads {
   }
 }
 
+// R59: the group tables are optional (src/db/groups.sql is applied separately). Checked with to_regclass, never by
+// letting a query fail, since a failed statement would abort the caller's transaction. Only "present" is cached.
+let groupTables = false
+async function hasGroupTables(db: Query) {
+  if (groupTables) return true
+  const {rows} = await db.query<{ok:boolean}>("SELECT to_regclass('tg_groups') IS NOT NULL AND to_regclass('tg_group_items') IS NOT NULL AS ok")
+  return groupTables = rows[0]?.ok === true
+}
+
+/**
+ * R59: portions guests (not the host) added to this host's cart through the host's latest group link that was not
+ * closed (closing happens on placement or cancellation; an expired link still counts until the host places the order).
+ */
+async function guestPortions(db: Query, hostId: string): Promise<Record<string, number>> {
+  if (!await hasGroupTables(db)) return {}
+  const {rows} = await db.query<{dish_id:string, quantity:number}>(`
+    SELECT i.dish_id, SUM(i.quantity)::int AS quantity FROM tg_group_items i
+    WHERE i.token_digest = (SELECT g.token_digest FROM tg_groups g WHERE g.host_user_id = $1 AND g.closed_at IS NULL
+                            ORDER BY g.created_at DESC LIMIT 1)
+      AND i.user_id <> $1
+    GROUP BY i.dish_id`, [hostId])
+  return Object.fromEntries(rows.map(r => [r.dish_id, r.quantity]))
+}
+
 // Bind to the caller's transaction connection. Only its owner commits or releases it.
 export function transactionRepo(db: Query): TxRepo {
   const reader = reads(db)
@@ -44,13 +68,24 @@ export function transactionRepo(db: Query): TxRepo {
     await db.query('SELECT version FROM tg_carts WHERE user_id = $1 FOR UPDATE',[userId])
     return reader.getCart(userId)
   }
+  async function profileRow(userId:string, mode:'UPDATE'|'SHARE') {
+    const {rows} = await db.query<{profile:UserContext}>(
+      'SELECT profile FROM tg_users WHERE id = $1 FOR ' + (mode === 'UPDATE' ? 'UPDATE' : 'SHARE'),[userId])
+    const profile = rows[0]?.profile
+    if (!profile) return null
+    // Always computed here, never taken from the stored profile document; present only when guests added something,
+    // so a profile with no group is returned exactly as stored.
+    const {guestPortions: _stored, ...stored} = profile
+    void _stored
+    const guests = await guestPortions(db, userId)
+    return Object.keys(guests).length ? {...stored, guestPortions: guests} : stored
+  }
   return {
     ...reader, lockCart,
-    async lockProfile(userId) {
-      const {rows} = await db.query<{profile:UserContext}>(
-        'SELECT profile FROM tg_users WHERE id = $1 FOR UPDATE',[userId])
-      return rows[0]?.profile ?? null
-    },
+    lockProfile: userId => profileRow(userId, 'UPDATE'),
+    // R59: reads take a shared lock: they still wait for a writer holding the row (so they never see a profile that
+    // is mid-change) but no longer queue behind each other. Every group participant's poll reads the host's row.
+    shareProfile: userId => profileRow(userId, 'SHARE'),
     async saveCart(userId, expected, next) {
       // Also support callers that did not first lockCart, including concurrent first writes.
       const lines = JSON.stringify(next)

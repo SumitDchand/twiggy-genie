@@ -31,3 +31,15 @@
 .confirm {margin:.8rem 0;padding:.75rem .9rem;border:1px solid var(--caution-line);border-radius:var(--radius-md);background:var(--caution-soft);color:var(--caution-ink)}
 .confirm p {margin:0 0 .5rem}
 @media(max-width:52rem){ .wrap{display:flex;flex-direction:column} .join{align-self:stretch} }
+/* R59: the last good view stays on screen while reads fail; this quiet line says so. */
+.stale {margin:.2rem 0 .6rem;padding:.45rem .75rem;border:1px solid var(--caution-line);border-radius:var(--radius-md);background:var(--caution-soft);color:var(--caution-ink);font-size:.88rem}
+.stale[hidden] {display:none}
+/* R59: /group without a link: the host's open group, or how to start one. */
+.hub {grid-column:1/-1;max-width:44rem;justify-self:center;width:100%}
+.steps {list-style:none;margin:1rem 0 1.2rem;padding:0;display:grid;gap:.7rem;counter-reset:step}
+.steps li {display:grid;grid-template-columns:auto 1fr;gap:.7rem;align-items:start;padding:.75rem .9rem;border:1px solid var(--line);border-radius:var(--radius-md);background:var(--sunken)}
+.steps li svg {color:var(--brand);margin-top:.15rem}
+.secondaryLink {display:inline-flex;align-items:center;min-height:var(--control-h);padding:0 1rem;border:1px solid var(--line-strong);border-radius:var(--radius-md);
+  color:var(--ink);font-weight:650;text-decoration:none;background:var(--surface)}
+.secondaryLink:hover {background:var(--sunken)}
+.secondaryLink:focus-visible {outline:2px solid var(--focus);outline-offset:2px}

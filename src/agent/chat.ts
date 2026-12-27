@@ -11,6 +11,13 @@ import {encodeMemory,type MemoryStore} from './memoryStore.ts'
 export type Session = {key:string,profileVersion:number,expires:number,city?:string,userId?:string,open:(signal:AbortSignal)=>Promise<Tools&{close():Promise<void>}>}
 // A turn holds a lease longer than its own 45 s abort, so an instance that dies mid-turn unlocks the session.
 const LEASE_MS=60000
+// R59: the opening chips are a nicety and must never hold back the cart check: four menu searches on a slow database
+// made the page's sync miss its 20 s deadline ("Connection interrupted"). Past this, the page keeps its general chips.
+export const STARTERS_MS=2500
+function within<T>(work:Promise<T>,ms:number):Promise<T|undefined> {
+  let timer:Parameters<typeof clearTimeout>[0]
+  return Promise.race([work,new Promise<undefined>(r=>{timer=setTimeout(()=>r(undefined),ms)})]).finally(()=>clearTimeout(timer))
+}
 interface Options {
   session:(request:Request,origin:string)=>Promise<Session|null>
   origin:string|undefined
@@ -20,6 +27,8 @@ interface Options {
   weather?:WeatherSource
   /** R56: group links are switched on, for Genie's group-order answer. Omitted: follows checkout. */
   groups?:boolean
+  /** R59: the host's open group link (its restaurant), for menu requests during a group order. Throws if unreadable. */
+  activeGroup?:(userId:string)=>Promise<{restaurantId:string}|null>
   /** R43: called once after a turn placed an order (closes the host's group link). Failures are ignored. */
   orderPlaced?:(userId:string)=>Promise<void>
   now?:()=>number
@@ -47,14 +56,16 @@ async function input(req:Request) {
   if (data.size===1&&data.get('refresh')==='cart') return {refresh:true as const}
   const message=data.get('message')?.trim()
   const cursor=data.get('cursor')
-  if (data.size!==2||message===undefined||cursor===null||message.length>1000||cursor.length>64) return
-  return {message,cursor}
+  // R59: from=review marks the review page's own "Review order" button; it is accepted only with the exact checkout command.
+  const review=data.get('from')==='review'&&message==='checkout'
+  if (data.size!==(review?3:2)||message===undefined||cursor===null||message.length>1000||cursor.length>64) return
+  return {message,cursor,review}
 }
 
 const remembered=(s:{tastes:Parameters<typeof encodeMemory>[0]['tastes'],useHistory:boolean,recentOrders:string[]})=>
   encodeMemory({tastes:s.tastes,useHistory:s.useHistory,recentOrders:s.recentOrders})
 
-export function createChat({session,origin,accountConfigured,model,now=Date.now,store=memoryChatStore(),memory,weather,orderPlaced,groups}:Options) {
+export function createChat({session,origin,accountConfigured,model,now=Date.now,store=memoryChatStore(),memory,weather,orderPlaced,groups,activeGroup}:Options) {
   const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff',
     ...(!model?{'X-Genie-Chat':'disabled'}:{})}
   const fail=(status:number)=>new Response(null,{status,headers})
@@ -144,6 +155,8 @@ export function createChat({session,origin,accountConfigured,model,now=Date.now,
           tools=await user.open(signal)
           const city=user.city,source=weather
           await turn(state,data.message,{model,tools,emit,signal,now,profileVersion:user.profileVersion,...(groups===undefined?{}:{groups}),
+            ...(data.review?{reviewPage:true}:{}),
+            ...(activeGroup&&user.userId?{activeGroup:()=>activeGroup(user.userId!)}:{}),
             ...(source&&city?{weather:()=>source(city,signal)}:{})})
           signal.throwIfAborted()
           cursor=randomUUID()
@@ -164,7 +177,7 @@ export function createChat({session,origin,accountConfigured,model,now=Date.now,
         if (placed && orderPlaced && user.userId) await orderPlaced(user.userId).catch(()=>{})
         try {
           // R39: on the read-only sync that opens the page, the intro chips start with a dish this user can order.
-          const starters=cursor&&!data.message&&tools?await starterChips(tools).catch(()=>undefined):undefined
+          const starters=cursor&&!data.message&&tools?await within(starterChips(tools).catch(()=>undefined),STARTERS_MS):undefined
           if (cursor && typeof saved==='number') emit({type:'done',cursor,model:!!model,checkout:tools!.checkout,useHistory:state.useHistory,
             next:state.next??[],...(state.guess&&state.next?.[0]===state.guess?{guess:state.guess}:{}),...(starters?{starters}:{})})
           else if (cursor) emit({type:'text',text:'Connection interrupted. Check your cart before continuing.'})

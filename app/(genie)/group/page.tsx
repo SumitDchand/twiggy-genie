@@ -10,12 +10,15 @@ import {useEffect, useEffectEvent, useRef, useState, useSyncExternalStore, type 
 import s from '../genie/genie.module.css'
 import g from './group.module.css'
 import {ThemeToggle} from '../../ThemeToggle.tsx'
+import {MainNav} from '../MainNav.tsx'
 import {Icon} from '../../icons.tsx'
 import {closesIn, groupCall, groupToken, RETURN_KEY} from './link.ts'
-import {activity, addedBy, GROUP_POLL_MS, type Change} from './live.ts'
+import {readGroupStream, startStream} from './stream.ts'
+import {activity, addedBy, GROUP_READ_TIMEOUT_MS, groupPageStep, pollOutcome, startPolling, staleText, type Change, type PollOutcome} from './live.ts'
 import {Avatar, People, ProfileBadge, Who} from './People.tsx'
 import {BudgetBar, saveBudget} from '../genie/BudgetBar.tsx'
 import {AddedBanner, CancelGroup, NAME_KEY} from '../genie/GroupPanel.tsx'
+import {GroupHub} from './GroupHub.tsx'
 import type {GroupView} from '../../../src/domain/group.ts'
 
 const money = (n:number) => '₹' + n.toLocaleString('en-IN')
@@ -24,7 +27,7 @@ const spiceWord = (n:number) => n <= 0 ? 'Not spicy' : n <= 2 ? 'Mild' : n === 3
 const subscribe = (f:() => void) => { window.addEventListener('hashchange', f); return () => window.removeEventListener('hashchange', f) }
 const JOINED_KEY = 'twiggy-group-joined'
 
-type State = {kind:'loading'} | {kind:'signedOut'} | {kind:'invalid', message:string} | {kind:'ready', view:GroupView}
+type State = {kind:'loading'} | {kind:'retrying'} | {kind:'signedOut'} | {kind:'invalid', message:string} | {kind:'ready', view:GroupView}
 
 export default function Group() {
   const token = useSyncExternalStore(subscribe, () => groupToken(window.location.hash), () => null)
@@ -40,8 +43,16 @@ export default function Group() {
   // Joined in this tab: covers a database without the members table, where the server can't remember the join.
   const [joinedHere, setJoinedHere] = useState<string|null>(() => typeof window === 'undefined' ? null : sessionStorage.getItem(JOINED_KEY))
   const last = useRef<GroupView|null>(null)
+  // R59: consecutive failed reads (shown as "Reconnecting…" over the last good view), and the order requests were
+  // sent in, so an older answer that arrives late never replaces a newer one.
+  const failures = useRef(0)
+  const [lost, setLost] = useState(0)
+  const sent = useRef(0), applied = useRef(0)
 
-  function show(view:GroupView) {
+  function show(view:GroupView, n:number) {
+    if (n < applied.current) return
+    applied.current = n
+    failures.current = 0; setLost(0)
     const changes = activity(last.current, view).filter(c => !c.you)
     last.current = view
     if (changes.length) {
@@ -52,31 +63,50 @@ export default function Group() {
     }
     setState({kind:'ready', view}); setSeenAt(Date.now())
   }
-  async function refresh(t:string) {
-    const {status, data} = await groupCall<GroupView>({action:'view', token:t})
-    if (status === 200) show(data)
-    else if (status === 401) setState({kind:'signedOut'})
+  async function refresh(t:string):Promise<PollOutcome> {
+    const n = ++sent.current
+    const {status, data} = await groupCall<GroupView>({action:'view', token:t}, GROUP_READ_TIMEOUT_MS)
+    const outcome = pollOutcome(status)
+    const step = groupPageStep(!!last.current, outcome)
+    if (step === 'show') { show(data, n); return outcome }
+    if (n < applied.current) return outcome
+    // R59: a failed read used to replace the whole page with "Group orders aren’t available right now" until the next
+    // good one, so a busy moment made the page flip. Now only a definite answer does that.
+    if (step === 'keep' || step === 'retrying') {
+      failures.current++; setLost(failures.current)
+      if (step === 'retrying') setState({kind:'retrying'})
+      return outcome
+    }
+    applied.current = n
+    if (step === 'signedOut') setState({kind:'signedOut'})
     else setState({kind:'invalid', message:data.message ?? 'This group link isn’t available.'})
+    return outcome
   }
   const poll = useEffectEvent((t:string) => refresh(t))
+  const streamed = useEffectEvent((v:GroupView) => show(v, ++sent.current))
   useEffect(() => {
     if (!token) return
-    let live = true
-    const tick = () => { if (live && document.visibilityState === 'visible') void poll(token) }
-    tick()
-    // R58: everyone sees changes within about 3 s; nothing is fetched while the tab is hidden.
-    const id = setInterval(tick, GROUP_POLL_MS)
-    document.addEventListener('visibilitychange', tick)
-    return () => { live = false; clearInterval(id); document.removeEventListener('visibilitychange', tick) }
+    const visible = () => document.visibilityState === 'visible'
+    // R60: changes are pushed (stream.ts): a friend's add shows here in about a second. Nothing runs while the tab is hidden.
+    const stream = startStream((beat, signal) => readGroupStream<GroupView>(token, streamed, beat, signal), visible, () => void polling.now())
+    // R58/R59 polling stays as the watchdog: one read at a time, backing off after failures (3, 6, 12, then 20 s),
+    // and only while the stream is silent or unavailable. Coming back to the tab reads at once.
+    const polling = startPolling(() => poll(token), () => visible() && !stream.live())
+    const shown = () => { if (visible()) void polling.now(); else stream.pause() }
+    document.addEventListener('visibilitychange', shown)
+    return () => { stream.stop(); polling.stop(); document.removeEventListener('visibilitychange', shown) }
   }, [token])
 
   async function act(body:Record<string, unknown>, done:string) {
     if (!token) return false
     setBusy(true); setNote(null)
+    const n = ++sent.current
     const {status, data} = await groupCall<GroupView>({...body, token})
     setBusy(false)
-    if (status === 200) { show(data); setNote({tone:'ok', text:done}); return true }
+    if (status === 200) { show(data, n); setNote({tone:'ok', text:done}); return true }
     if (status === 401) setState({kind:'signedOut'})
+    // R59: no answer doesn't mean nothing happened: the change may have been saved. Never suggest simply repeating it.
+    else if (pollOutcome(status) === 'transient') setNote({tone:'warn', text:'Couldn’t confirm that change. The shared cart updates on its own: check it before trying again.'})
     else setNote({tone:'warn', text:data.message ?? 'That didn’t work. Try again.'})
     return false
   }
@@ -109,14 +139,16 @@ export default function Group() {
   const portions = view?.cart.items.reduce((n, i) => n + i.quantity, 0) ?? 0
   return <main className={s.page}>
     <header><Link href="/" className={s.brand}><span className={s.mark} aria-hidden="true"><Icon name="sparkles" size={16}/></span> <b className={s.name}>Twiggy Genie</b></Link>
-      <div className={s.end}><nav aria-label="Main"><Link href="/genie">Genie</Link><Link href="/account">Delivery profile</Link></nav><ProfileBadge/><ThemeToggle/></div></header>
+      <div className={s.end}><MainNav/><ProfileBadge/><ThemeToggle/></div></header>
     <div className={g.wrap}>
       {!hydrated || (token && state.kind === 'loading') ? <section className={g.panel} aria-busy="true"><p className={g.muted}>Opening the group order…</p></section>
-      : !token ? <section className={g.panel}><h1>Group order</h1><p>This link is incomplete. Ask the host to share it again.</p><Link href="/genie" className={s.cta}>Open Genie</Link></section>
+      : !token ? <GroupHub/>
       : state.kind === 'signedOut' ? <section className={g.panel}><p className={s.label}><Icon name="users" size={13}/> Group order</p>
           <h1>You’re invited to a group order</h1>
           <p>Log in or sign up to see the menu and add your dishes. Your saved diet and allergies are checked for every dish you add.</p>
           <Link href="/account" className={s.cta} onClick={login}>Log in or sign up</Link></section>
+      : state.kind === 'retrying' ? <section className={g.panel} aria-busy="true"><h1>Group order</h1>
+          <p role="status">Couldn’t open the group order yet. Retrying on its own: you don’t need to reload.</p></section>
       : state.kind === 'invalid' ? <section className={g.panel}><h1>Group order</h1><p role="alert">{state.message}</p><Link href="/genie" className={s.cta}>Open Genie</Link></section>
       : view && !inside && view.open ? <section className={g.panel + ' ' + g.join} aria-labelledby="join-title">
           <span className={g.joinArt} aria-hidden="true"><Icon name="users" size={26}/></span>
@@ -143,8 +175,9 @@ export default function Group() {
           <h1 id="group-title">{view.restaurant}</h1>
           <p className={g.muted}>{view.open ? (seenAt ? closesIn(view.expiresAt, seenAt) + ' (open until ' + until + ')' : 'Open until ' + until)
             : 'This group order is closed: the host placed the order, closed the link, or it timed out.'}</p>
+          <p role="status" className={g.stale} hidden={!lost}>{lost ? staleText(seenAt, lost) : ''}</p>
           <p>Dishes go into {view.isHost ? 'your' : 'the host’s'} cart. Only the host can place the order, in Genie, after reviewing it and saying yes. Orders are simulated: nothing is cooked, delivered or charged.</p>
-          {view.isHost && <div className={g.hostActions}><Link href="/genie" className={s.cta}>Review and order in Genie</Link>
+          {view.isHost && <div className={g.hostActions}><Link href="/genie?view=review" className={s.cta}>Review and place order (host only)</Link>
             {view.open && <CancelGroup busy={busy} onConfirm={cancelGroup}/>}</div>}
           {note && <p role={note.tone === 'warn' ? 'alert' : 'status'} className={note.tone === 'warn' ? s.warning : g.ok}>{note.text}</p>}
           <p className={g.small}>Allergen tags come from the menu and may be incomplete. A dish with no tags may still contain allergens, and tags can’t confirm kitchen cross-contact.</p>
@@ -177,7 +210,7 @@ export default function Group() {
             onApply={view.isHost ? async amount => { const problem = await saveBudget(amount); if (!problem && token) await refresh(token); return problem } : undefined}/>
           {feed.length > 0 && <section className={s.groupFeed} aria-label="Group activity"><h3>Activity</h3>
             <ul aria-live="polite">{feed.map((c, k) => <li key={k}>{c.who && <Avatar letter={c.who.letter} tone={c.who.tone} small/>}{c.text}</li>)}</ul></section>}
-          {view.isHost ? <Link href="/genie" className={s.cta}>Review and place order in Genie (host only)</Link>
+          {view.isHost ? <Link href="/genie?view=review" className={s.cta}>Review and place order (host only)</Link>
             : <p className={s.meta}><Icon name="receipt" size={14}/> Only the host can review and place the order.</p>}
           <p className={s.note}>The host’s delivery address, budget and allergy rules apply to the whole order. Prices and availability are checked again when the host reviews it.</p>
         </aside>

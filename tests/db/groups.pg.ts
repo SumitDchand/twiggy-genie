@@ -93,3 +93,118 @@ test('PGG-03 R58 without the new tables (not yet applied): reads fall back, writ
   assert.ok((await repo.get(d))?.closedAt, 'cancel still closes the link')
   assert.equal(await repo.cancelledAt(d), null)
 }))
+
+test('PGG-R59 lockProfile attaches guests’ portions from the host’s latest unclosed link only, never stored', {skip}, () => isolated(async pool => {
+  const {transactionRepo} = await import('../../src/db/postgres.ts')
+  const {activeGroupOf} = await import('../../src/db/groups.ts')
+  const repo = postgresGroups(pool)
+  const lock = async () => {
+    const client = await pool.connect()
+    try { await client.query('BEGIN'); const p = await transactionRepo(client).lockProfile('host'); await client.query('COMMIT'); return p }
+    finally { client.release() }
+  }
+  assert.equal((await lock())?.guestPortions, undefined, 'no group: nothing waived')
+  assert.equal(await activeGroupOf(pool)('host'), null)
+  const d = 'f'.repeat(64)
+  await repo.open({digest:d, hostUserId:'host', restaurantId:'R001', expiresAt:new Date(Date.now() + 3600_000), closedAt:null})
+  await repo.change(d, {userId:'f1', displayName:'Asha', dishId:'D0007'}, 1)
+  await repo.change(d, {userId:'f1', displayName:'Asha', dishId:'D0007'}, 1)
+  await repo.change(d, {userId:'host', displayName:'Host', dishId:'D0008'}, 1)
+  assert.deepEqual((await lock())?.guestPortions, {D0007:2}, 'guests’ portions only; the host’s own are not waived')
+  assert.equal((await activeGroupOf(pool)('host'))?.restaurantId, 'R001', 'the open link’s restaurant, after a refresh too')
+  const {rows} = await pool.query("SELECT profile ? 'guestPortions' AS stored FROM tg_users WHERE id = 'host'")
+  assert.equal(rows[0].stored, false, 'never written into the stored profile')
+  await repo.close('host', new Date())
+  assert.equal((await lock())?.guestPortions, undefined, 'closed (placed or cancelled): the waiver ends')
+  assert.equal(await activeGroupOf(pool)('host'), null)
+}))
+
+test('PGG-R59b reads share the profile lock: polls never queue behind each other, but still wait for a writer', {skip}, () => isolated(async pool => {
+  const {transactionRepo, postgresRepo} = await import('../../src/db/postgres.ts')
+  const {createCommerceService} = await import('../../src/domain/commerce.ts')
+  const {createGroupService} = await import('../../src/domain/group.ts')
+  const restaurants = JSON.parse(read('twiggy_genie_v1/restaurants.json')), dishes = JSON.parse(read('twiggy_genie_v1/dishes.json'))
+  await pool.query("INSERT INTO tg_restaurants (id, data) SELECT r->>'id', r FROM jsonb_array_elements($1::jsonb) r", [JSON.stringify(restaurants)])
+  await pool.query("INSERT INTO tg_dishes (id, restaurant_id, data) SELECT d->>'id', d->>'restaurant_id', d FROM jsonb_array_elements($1::jsonb) d", [JSON.stringify(dishes)])
+  const place = restaurants.find((r:{city:string, is_open:boolean}) => r.city === 'Bengaluru' && r.is_open)
+  const dish = dishes.find((d:{restaurant_id:string, veg_type:string, allergens:string[]}) => d.restaurant_id === place.id && d.veg_type === 'veg' && !d.allergens.length)
+  const commerce = createCommerceService(postgresRepo(pool))
+  const profile = async (id:string) => (await pool.query('SELECT profile FROM tg_users WHERE id = $1', [id])).rows[0].profile
+  const host = await profile('host'), friend = await profile('f1')
+  assert.equal((await commerce.addToCart(host, {dish_id:dish.id, quantity:1, mode:'add'})).ok, true)
+  const groups = createGroupService(postgresGroups(pool), commerce)
+  const made = await groups.create(host); assert.ok(made.ok)
+  const token = made.value.token
+  const within = <T>(p:Promise<T>, ms:number) => Promise.race([p.then(v => ({done:true as const, v})), new Promise<{done:false}>(r => setTimeout(() => r({done:false}), ms))])
+  const hold = async (how:'share'|'lock') => {
+    const c = await pool.connect(); await c.query('BEGIN')
+    const tx = transactionRepo(c)
+    const p = how === 'share' ? await tx.shareProfile!('host') : await tx.lockProfile('host')
+    let open = true
+    return {p, c, tx, end:async () => { if (!open) return; open = false; await c.query('COMMIT'); c.release() }}
+  }
+  // A slow reader holds the host's row (as a group poll on a slow database round trip did).
+  const reader = await hold('share')
+  try {
+    const view = await within(groups.view(token, friend), 3000)
+    assert.ok(view.done && view.v.ok, 'a guest’s group view does not wait for another reader')
+    const cart = await within(commerce.viewCart(host, {}), 3000)
+    assert.ok(cart.done && cart.v.ok, 'nor does the host’s cart check')
+    const adding = commerce.addToCart(host, {dish_id:dish.id, quantity:1, mode:'add'})
+    assert.equal((await within(adding, 400)).done, false, 'a cart change (exclusive lock) still waits for the reader')
+    await reader.end()
+    assert.equal((await adding).ok, true, 'and goes ahead once the reader is done')
+  } finally { await reader.end() }
+  // A writer holds the row and changes the profile: a read waits for it, then sees the new profile, never the old one.
+  const writer = await hold('lock')
+  let late:Promise<unknown>
+  try {
+    await writer.c.query("UPDATE tg_users SET profile = jsonb_set(profile, '{budget}', '3000') WHERE id = 'host'")
+    late = commerce.viewCart(host, {})
+    assert.equal((await within(late, 400)).done, false, 'a read waits while a writer holds the profile')
+  } finally { await writer.end() }
+  const after = await late!
+  assert.ok((after as {ok:boolean, value:{budget:number}}).ok)
+  assert.equal((after as {value:{budget:number}}).value.budget, 3000, 'and reads the committed profile')
+}))
+
+test('PGG-R60 the stream stamp changes on every change others can see (join, add, remove, host cart, close) and only then', {skip}, () => isolated(async pool => {
+  const {postgresRepo} = await import('../../src/db/postgres.ts')
+  const {createCommerceService} = await import('../../src/domain/commerce.ts')
+  const {createGroupService, digestOf} = await import('../../src/domain/group.ts')
+  const {groupStampOf} = await import('../../src/db/groups.ts')
+  const restaurants = JSON.parse(read('twiggy_genie_v1/restaurants.json')), dishes = JSON.parse(read('twiggy_genie_v1/dishes.json'))
+  await pool.query("INSERT INTO tg_restaurants (id, data) SELECT r->>'id', r FROM jsonb_array_elements($1::jsonb) r", [JSON.stringify(restaurants)])
+  await pool.query("INSERT INTO tg_dishes (id, restaurant_id, data) SELECT d->>'id', d->>'restaurant_id', d FROM jsonb_array_elements($1::jsonb) d", [JSON.stringify(dishes)])
+  const place = restaurants.find((r:{city:string, is_open:boolean}) => r.city === 'Bengaluru' && r.is_open)
+  const [a, b] = dishes.filter((d:{restaurant_id:string, veg_type:string, allergens:string[]}) => d.restaurant_id === place.id && d.veg_type === 'veg' && !d.allergens.length)
+  const commerce = createCommerceService(postgresRepo(pool))
+  const profile = async (id:string) => (await pool.query('SELECT profile FROM tg_users WHERE id = $1', [id])).rows[0].profile
+  const host = await profile('host'), friend = await profile('f1')
+  assert.ok((await commerce.addToCart(host, {dish_id:a.id, quantity:1, mode:'add'})).ok)
+  const groups = createGroupService(postgresGroups(pool), commerce)
+  const made = await groups.create(host); assert.ok(made.ok)
+  const token = made.value.token, stamp = groupStampOf(pool)
+  assert.equal(await stamp(digestOf('not a real token')), null, 'an unknown link has no stamp')
+  const seen = [await stamp(digestOf(token))]
+  const step = async (what:string, change:() => Promise<unknown>) => {
+    await change()
+    const now = await stamp(digestOf(token))
+    assert.notEqual(now, seen.at(-1), what + ' changes the stamp')
+    seen.push(now)
+  }
+  assert.equal(await stamp(digestOf(token)), seen[0], 'nothing changed: the same stamp')
+  await groups.view(token, friend)
+  assert.equal(await stamp(digestOf(token)), seen[0], 'reading the view changes nothing')
+  await step('a friend joining', () => groups.join(token, friend, 'Asha'))
+  await step('a friend adding a dish', () => groups.add(token, friend, b.id, 'Asha'))
+  await step('the same friend adding another portion', () => groups.add(token, friend, b.id, 'Asha'))
+  await step('the friend removing a portion', () => groups.remove(token, friend, b.id))
+  await step('the host changing their own cart', async () => {
+    const r = await commerce.addToCart(host, {dish_id:a.id, quantity:1, mode:'add'})
+    assert.ok(r.ok, JSON.stringify(r))
+  })
+  await step('the host cancelling', () => groups.cancel(token, host))
+  assert.match(seen.at(-1)!, /:closed$/)
+  assert.equal(new Set(seen).size, seen.length, 'every stamp in the sequence is distinct')
+}))

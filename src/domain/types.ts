@@ -175,6 +175,14 @@ export interface UserContext {
    * non-empty recognised allergen list and no unrecognised labels (see allergenTagsAcknowledged()).
    */
   allergenTagsAcknowledged?: boolean;
+  /**
+   * R59: group orders. Portions of each dish that guests (not the host) added to this host's cart through the host's
+   * current group link (open, or expired and not yet placed or cancelled), each checked against that guest's own saved
+   * diet when it was added. Attached by the repo when the profile is locked, never stored. A cart line made wholly of
+   * such portions is not held to the host's diet (E4) — a guest eats what they add — but every other rule, the host's
+   * allergens included, still applies to it. See guestDietWaived().
+   */
+  guestPortions?: Readonly<Record<string, number>>;
 }
 
 export interface AuthResolver {
@@ -240,6 +248,11 @@ export interface CartWrites {
 export interface TxRepo extends CommerceReads, CartWrites {
   /** SELECT … FOR UPDATE on the profile row; null if the user doesn't exist. */
   lockProfile(userId: string): Promise<UserContext | null>;
+  /**
+   * R59: SELECT … FOR SHARE on the profile row, for read-only tools (search, menu, cart view). Waits for a writer
+   * holding the row, but readers don't block each other. Optional: without it, reads use lockProfile.
+   */
+  shareProfile?(userId: string): Promise<UserContext | null>;
   /** SELECT … FOR UPDATE on the cart row (created at version 0 if absent). */
   lockCart(userId: string): Promise<CartRecord>;
 }
@@ -526,6 +539,8 @@ export interface CartItemView {
   blocked_reasons: BlockReason[];
   /** R46: as DishView.name_suggests. */
   name_suggests?: Allergen[];
+  /** R59: outside the host's diet, allowed because group guests added every portion (checked against their own diet). */
+  guest_diet?: true;
 }
 
 /** Returned by add_to_cart (success) and view_cart, and inside CART_CONFLICT. */

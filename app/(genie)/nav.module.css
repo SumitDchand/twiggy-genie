@@ -1,0 +1,27 @@
+/* R59: the app navigation (owner's design board). Tokens only (app/global.css), so both themes keep their contrast. */
+.nav ul {list-style:none;margin:0;padding:.2rem;display:flex;gap:.2rem;border-radius:var(--radius-full);
+  background:var(--sunken);border:1px solid var(--line)}
+.nav li {display:flex}
+/* WCAG 2.2 SC 2.5.8 asks for at least 24 x 24 px targets; these are 40 px tall on desktop and 56 px on phones. */
+.tab {display:inline-flex;align-items:center;gap:.4rem;min-height:2.5rem;padding:.35rem .85rem;border-radius:var(--radius-full);
+  color:var(--muted);font-size:.9rem;font-weight:600;text-decoration:none;white-space:nowrap;
+  transition:background-color var(--dur) var(--ease),color var(--dur) var(--ease)}
+.tab:hover {color:var(--ink);background:var(--surface)}
+.tab[aria-current=page] {background:var(--brand);color:var(--on-brand)}
+.tab[aria-current=page]:hover {background:var(--brand-hover);color:var(--on-brand)}
+.tab:focus-visible {outline:var(--focus-width) solid var(--focus);outline-offset:2px}
+@media (max-width:52rem) { .tab {padding:.35rem .6rem} }
+/* Phones: the same <nav> becomes a fixed bottom tab bar, icon over label, respecting the home-indicator safe area. */
+@media (max-width:40rem) {
+  .nav {position:fixed;z-index:20;left:0;right:0;bottom:0;background:var(--surface);border-top:1px solid var(--line-strong);
+    padding:0 0 env(safe-area-inset-bottom)}
+  .nav ul {display:grid;grid-template-columns:repeat(4,1fr);gap:0;padding:.25rem .35rem;border:0;border-radius:0;background:none}
+  .nav li {display:block}
+  .tab {display:flex;flex-direction:column;justify-content:center;gap:.15rem;width:100%;min-height:3.5rem;padding:.3rem .2rem;
+    border-radius:var(--radius-md);font-size:.75rem;background:none}
+  .tab:hover {background:var(--sunken)}
+  .tab[aria-current=page] {background:var(--brand-soft);color:var(--brand-ink)}
+  .tab[aria-current=page]:hover {background:var(--brand-soft);color:var(--brand-ink)}
+  .tab[aria-current=page] svg {color:var(--brand)}
+}
+@media (prefers-reduced-motion:reduce) { .tab {transition:none} }

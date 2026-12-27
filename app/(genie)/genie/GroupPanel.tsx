@@ -14,7 +14,8 @@ import {useEffect, useEffectEvent, useRef, useState, useSyncExternalStore} from 
 import s from './genie.module.css'
 import {Icon} from '../../icons.tsx'
 import {Avatar, People} from '../group/People.tsx'
-import {activity, GROUP_POLL_MS, groupName, leftText, type Change} from '../group/live.ts'
+import {readGroupStream, startStream} from '../group/stream.ts'
+import {activity, GROUP_READ_TIMEOUT_MS, groupName, leftText, pollOutcome, startPolling, type Change, type PollOutcome} from '../group/live.ts'
 import {clock, groupCall, GROUP_LINK_KEY, readLink, type StoredLink} from '../group/link.ts'
 import type {GroupView} from '../../../src/domain/group.ts'
 
@@ -56,34 +57,43 @@ export function useHostGroup({enabled, cartVersion, cartItems, name, onStale, on
   useEffect(() => {
     if (!token || !enabled) return
     let stop = false
-    const tick = async () => {
-      if (document.hidden) return
-      const {status, data} = await groupCall<GroupView>({action:'view', token})
-      if (stop) return
-      if (status === 200 && data.open) {
-        const changes = activity(last.current, data)
-        last.current = data
-        setGroup(data)
-        if (changes.length) said(changes)
-        // R58 (stage 3): a friend's newest addition is announced at the top of the cart and its line is highlighted.
-        const theirs = changes.filter(c => c.kind === 'add' && !c.you)
-        if (theirs.length) {
-          setBanner(theirs.at(-1)!)
-          setFresh(new Set(theirs.map(c => c.dish!)))
-          setTimeout(() => { if (!stop) setFresh(new Set()) }, FRESH_MS)
-        }
-        // Friends (or another tab) changed the cart: refresh this page's cart, no "Update cart" needed.
-        const mine = version()
-        if (mine !== undefined && data.cart.version !== mine) stale()
-        return
+    // R59: one read at a time, and longer waits after failed reads (startPolling): overlapping polls on a slow
+    // connection or a busy server only queue more work behind the same rows. A failed read changes nothing here.
+    const apply = (data:GroupView) => {
+      if (stop || !data.open) return
+      const changes = activity(last.current, data)
+      last.current = data
+      setGroup(data)
+      if (changes.length) said(changes)
+      // R58 (stage 3): a friend's newest addition is announced at the top of the cart and its line is highlighted.
+      const theirs = changes.filter(c => c.kind === 'add' && !c.you)
+      if (theirs.length) {
+        setBanner(theirs.at(-1)!)
+        setFresh(new Set(theirs.map(c => c.dish!)))
+        setTimeout(() => { if (!stop) setFresh(new Set()) }, FRESH_MS)
       }
-      if (status === 404 || status === 410) ended(data.message ?? 'Your group order has ended.')
+      // Friends (or another tab) changed the cart: refresh this page's cart, no "Update cart" needed.
+      const mine = version()
+      if (mine !== undefined && data.cart.version !== mine) stale()
     }
-    void tick()
-    const id = setInterval(() => void tick(), GROUP_POLL_MS)
-    const shown = () => { if (!document.hidden) void tick() }
+    const tick = async ():Promise<PollOutcome> => {
+      const {status, data} = await groupCall<GroupView>({action:'view', token}, GROUP_READ_TIMEOUT_MS)
+      const outcome = pollOutcome(status)
+      if (stop) return outcome
+      if (status === 200) { apply(data); return outcome }
+      if (status === 404 || status === 410) ended(data.message ?? 'Your group order has ended.')
+      return outcome
+    }
+    const visible = () => !document.hidden
+    // R60: friends' changes are pushed (group/stream.ts) and appear here in about a second, with nothing to click.
+    const stream = startStream((beat, signal) => readGroupStream<GroupView>(token, apply, beat, signal), visible, () => void polling.now())
+    // The R59 poll is the watchdog: it reads only while the stream is silent or unavailable.
+    const polling = startPolling(tick, () => visible() && !stream.live())
+    // R59: back in the foreground, the cart is re-read at once, alongside the group view, rather than after it: friends'
+    // adds made while this tab was hidden appear without waiting a full view round trip (read-only; it never runs a turn).
+    const shown = () => { if (!document.hidden) { void polling.now(); stale() } else stream.pause() }
     document.addEventListener('visibilitychange', shown)
-    return () => { stop = true; clearInterval(id); document.removeEventListener('visibilitychange', shown) }
+    return () => { stop = true; stream.stop(); polling.stop(); document.removeEventListener('visibilitychange', shown) }
   }, [token, enabled])
 
   async function create(keep:'cart'|'none') {

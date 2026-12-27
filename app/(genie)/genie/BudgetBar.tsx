@@ -36,7 +36,7 @@ export function BudgetBar({total, budget, onApply, guest, disabled, saved}:Props
   const plus = useRef<HTMLButtonElement>(null)
   const id = useId()
   function start() {
-    setDraft(String(suggestedBudget(total, budget))); setError(''); setDone(null); setOpen(true)
+    setDraft(suggestedBudget(total, budget).toLocaleString('en-IN')); setError(''); setDone(null); setOpen(true)
   }
   function cancel() {
     setOpen(false); setError('')
@@ -53,25 +53,32 @@ export function BudgetBar({total, budget, onApply, guest, disabled, saved}:Props
     if (problem) { setError(problem); return }
     setOpen(false); setDone(read.amount)
   }
-  return <section className={s.budget} aria-label="Budget" data-over={over || undefined} data-reached={reached || undefined}>
+  // R59 (owner's reference design): while increasing, the section is outlined, "Budget reached" moves into the
+  // heading row, and one compact row (label, ₹ field, Cancel, Apply) sits under a divider, with current → new below.
+  const next = parseBudget(draft, budget)
+  return <section className={s.budget} aria-label="Budget" data-over={over || undefined} data-reached={reached || undefined} data-editing={open || undefined}>
     <div className={s.budgetHead}><span><Icon name="wallet" size={16}/> Budget</span>
       <span className={s.budgetEnd}><b className="num">{money(total)} / {money(budget)}</b>
+        {open && reached && <span className={s.reachedPill}>Budget reached</span>}
         {reached && onApply && !open && <button type="button" ref={plus} className={s.budgetPlus} disabled={disabled}
           aria-label="Increase budget" aria-expanded={false} aria-controls={id} title="Increase budget" onClick={start}><Icon name="plus" size={14}/></button>}</span></div>
-    <div className={s.bar} role="meter" aria-label="Budget used" aria-valuemin={0} aria-valuemax={budget} aria-valuenow={Math.min(total, budget)}
+    {!open && <><div className={s.bar} role="meter" aria-label="Budget used" aria-valuemin={0} aria-valuemax={budget} aria-valuenow={Math.min(total, budget)}
       aria-valuetext={money(total) + ' of ' + money(budget) + (over ? ', over budget' : '')}><span style={{width:pct + '%'}}/></div>
     <p className={over ? s.over : s.meta}>{reached && <span className={s.reached}><Icon name="alert" size={13}/> Budget reached</span>}
       {over ? money(total - budget) + ' over budget' : money(budget - total) + ' remaining'}</p>
+    </>}
     {reached && onApply && !open && <p className={s.meta}>Would you like to increase it? Tap + to enter a higher budget.</p>}
     {reached && guest && <p className={s.meta}>Only the host can change the budget.</p>}
     {open && <form id={id} className={s.budgetEdit} onSubmit={e => void apply(e)} onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); cancel() } }}>
-      <label htmlFor={id + '-amount'}><Icon name="wallet" size={15}/> Increase budget</label>
+      <label htmlFor={id + '-amount'}>Increase budget</label>
       <span className={s.rupee}><span aria-hidden="true">₹</span>
         <input id={id + '-amount'} autoFocus inputMode="numeric" autoComplete="off" maxLength={11} value={draft} disabled={saving}
-          aria-invalid={!!error || undefined} aria-describedby={id + '-help'} onChange={e => setDraft(e.target.value)}/></span>
+          aria-invalid={!!error || undefined} aria-describedby={id + '-change ' + id + '-help'} onChange={e => setDraft(e.target.value)}/></span>
       <button type="button" className={s.secondary} disabled={saving} onClick={cancel}>Cancel</button>
       <button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Apply'}</button>
-      <small id={id + '-help'} className={s.budgetHelp}>Changes the budget saved in your delivery profile. Nothing changes until you tap Apply.</small>
+      <p id={id + '-change'} className={s.budgetChange + ' num'}><span>Current: <b>{money(budget)}</b></span><span aria-hidden="true" className={s.budgetArrow}><Icon name="arrowRight" size={14}/></span><span className={s.srOnly}> to </span>
+        <span>New: <b>{next.ok ? money(next.amount) : '—'}</b></span></p>
+      <small id={id + '-help'} className={s.budgetHelp}>Saved to your delivery profile only when you tap Apply.</small>
       {error && <p className={s.warning} role="alert">{error}</p>}
     </form>}
     {(done ?? saved ?? null) !== null && !open && <p className={s.meta} role="status">Budget is now {money((done ?? saved)!)}, saved to your delivery profile.</p>}

@@ -5,7 +5,11 @@
 import type { CartLine, CartRecord, Dish, Restaurant, UserContext } from "../../src/domain/types.ts";
 import type { ChallengeRecord, CheckoutRepo, CheckoutTxRepo, ConfirmationRecord, OrderRecord } from "../../src/domain/checkout-types.ts";
 
-export interface MemorySeed { restaurants: Restaurant[]; dishes: Dish[]; users: UserContext[] }
+export interface MemorySeed {
+  restaurants: Restaurant[]; dishes: Dish[]; users: UserContext[];
+  /** R59: as src/db/postgres.ts lockProfile: guests' portions in this host's current group (attached, never stored). */
+  guestPortions?: (userId: string) => Promise<Record<string, number>>;
+}
 export interface MemoryFaults {
   /** Number of upcoming saveCart calls (inside or outside transactions) that report a CAS failure. */
   casFailures?: number;
@@ -140,7 +144,10 @@ export function makeMemoryRepo(seed: MemorySeed, faults: MemoryFaults = {}): Mem
       const tx: CheckoutTxRepo = {
         ...reads,
         async getCart(u) { return view(u); },
-        async lockProfile(u) { await take(profileLocks, u, "p:"); const p = users.get(u); return p ? clone(p) : null; },
+        async lockProfile(u) {
+          await take(profileLocks, u, "p:"); const p = users.get(u);
+          return p ? { ...clone(p), ...(seed.guestPortions ? { guestPortions: await seed.guestPortions(u) } : {}) } : null;
+        },
         async lockCart(u) { await take(cartLocks, u, "c:"); return view(u); },
         async saveCart(u, expected, next) {
           await take(cartLocks, u, "c:");

@@ -8,10 +8,21 @@ type Options = {
   origin:string|undefined
   user:(req:Request,site:string)=>Promise<UserContext|null>
   service:GroupService|null
+  /** R59: the signed-in person's own open group as host (restaurant and closing time only), for /group without a link. */
+  mine?:(me:UserContext)=>Promise<{restaurant:string, expiresAt:string}|null>
 }
+const ACTIONS = ['create', 'close', 'view', 'join', 'add', 'remove', 'cancel', 'mine'] as const
 const STATUS:Record<string,number> = {NOT_FOUND:404, CLOSED:410, EMPTY_CART:409, NAME:422, NOT_ALLOWED:422, LIMIT:409, NOT_YOURS:403, CONFLICT:409, CART:503}
 
-export function createGroupRoute({origin, user, service}:Options) {
+/** R59: a log-safe failure class: the SQLSTATE for a database error, else whether it was a pool or statement timeout. */
+export function failureClass(error:unknown) {
+  const code = (error as {code?:unknown})?.code
+  if (typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code)) return 'sqlstate ' + code
+  const message = String((error as {message?:unknown})?.message ?? '')
+  return /timeout exceeded when trying to connect/.test(message) ? 'pool wait timeout' : /timeout/i.test(message) ? 'timeout' : 'error'
+}
+
+export function createGroupRoute({origin, user, service, mine}:Options) {
   const json = (status:number, body:unknown) => Response.json(body, {status, headers:{'cache-control':'no-store'}})
   const unavailable = () => json(503, {error:'UNAVAILABLE', message:'Group orders aren’t available right now.'})
   return async (req:Request) => {
@@ -32,6 +43,8 @@ export function createGroupRoute({origin, user, service}:Options) {
     try {
       let result:GroupResult<unknown>
       switch (body.action) {
+        // R59: read-only; the link itself can't be rebuilt (only its digest is stored), so this never returns a token.
+        case 'mine': { const g = mine ? await mine(me) : null; return json(200, g ? {hosting:true, ...g} : {hosting:false}) }
         case 'create': result = await service.create(me, body.minutes ?? 180, body.name, body.keep ?? 'cart'); break
         case 'close': await service.close(me); return json(200, {closed:true})
         case 'view': result = await service.view(body.token, me); break
@@ -42,8 +55,11 @@ export function createGroupRoute({origin, user, service}:Options) {
         default: return json(400, {error:'ACTION', message:'Unknown action.'})
       }
       return result.ok ? json(200, result.value) : json(STATUS[result.error] ?? 400, {error:result.error, message:result.message})
-    } catch {
+    } catch (error) {
       // Includes a database without src/db/groups.sql applied (undefined table): fail closed, change nothing else.
+      // R59: say why in the server log (a class only: no ids, tokens or text), so a busy database can be told apart.
+      const action = ACTIONS.find(a => a === body.action) ?? 'other'
+      console.error('group ' + action + ' failed: ' + failureClass(error))
       return unavailable()
     }
   }

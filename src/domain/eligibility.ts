@@ -25,11 +25,22 @@ export function allergenNote(user: UserContext): string | undefined {
     "or kitchen cross-contact, so an allowed dish may still contain an allergen.";
 }
 
+/**
+ * R59: a cart line outside the host's diet is allowed only when group guests added every portion of it (each checked
+ * against the guest's own diet when added). quantity: the line's portions; extra: a guest portion being added now.
+ * Without a quantity (menus, search) the host's own diet always applies.
+ */
+export function guestDietWaived(user: UserContext, dish: Dish, quantity: number | undefined, extra = 0): boolean {
+  if (quantity === undefined || quantity < 1) return false;
+  const guests = user.guestPortions?.[dish.id] ?? 0;
+  return Number.isSafeInteger(guests) && guests >= 0 && guests + extra >= quantity;
+}
+
 export function blockReasons(
   user: UserContext,
   dish: Dish,
   restaurant: Restaurant,
-  opts: { ignoreClosed?: boolean } = {},
+  opts: { ignoreClosed?: boolean; quantity?: number; guestPortion?: number } = {},
 ): BlockReason[] {
   const out: BlockReason[] = [];
   if (user.unrecognizedAllergens.length > 0) {
@@ -45,7 +56,7 @@ export function blockReasons(
   if (!restaurant.is_open && !opts.ignoreClosed) {
     out.push({ code: "RESTAURANT_CLOSED", message: `${restaurant.id} is closed` });
   }
-  if (!dietAllows(user.diet, dish)) {
+  if (!dietAllows(user.diet, dish) && !guestDietWaived(user, dish, opts.quantity, opts.guestPortion)) {
     const why = dish.veg_type === "veg" ? `${dish.id} is veg but not marked Jain-friendly` : `${dish.id} is ${dish.veg_type}`;
     out.push({ code: "DIET_CONFLICT", message: `${why}; diet is ${user.diet}` });
   }

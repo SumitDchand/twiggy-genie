@@ -6,11 +6,19 @@ export const groupToken = (hash: string) => { const t = hash.replace(/^#/, ''); 
 /** Where to go after logging in: only a group link of the exact expected shape, never an arbitrary URL. */
 export const returnPath = (v: string | null) => v && /^\/group#[A-Za-z0-9_-]{43}$/.test(v) ? v : null
 
-export async function groupCall<T>(body: Record<string, unknown>): Promise<{status: number, data: T & {error?: string, message?: string}}> {
+/**
+ * One call to /api/group. status 0 = no usable answer: the network failed, timeoutMs passed, or the body wasn't JSON
+ * (a proxy's 502/504 page keeps its own status). Reads may pass a timeout; writes don't (a late write may still land).
+ */
+export async function groupCall<T>(body: Record<string, unknown>, timeoutMs?: number): Promise<{status: number, data: T & {error?: string, message?: string}}> {
+  let status = 0
   try {
-    const res = await fetch('/api/group', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(body), cache: 'no-store', redirect: 'error'})
-    return {status: res.status, data: await res.json()}
+    const res = await fetch('/api/group', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(body), cache: 'no-store', redirect: 'error',
+      ...(timeoutMs ? {signal: AbortSignal.timeout(timeoutMs)} : {})})
+    status = res.status
+    return {status, data: await res.json()}
   } catch {
+    if (status >= 500) return {status, data: {error: 'UNAVAILABLE', message: 'Group orders aren’t available right now.'} as T & {error: string, message: string}}
     return {status: 0, data: {error: 'NETWORK', message: 'Couldn’t reach Twiggy. Check your connection and try again.'} as T & {error: string, message: string}}
   }
 }
@@ -31,6 +39,11 @@ export function readLink(raw: string | null): StoredLink | null {
   } catch { /* the pre-R43 plain URL */ }
   const token = raw.includes('#') ? groupToken(raw.slice(raw.indexOf('#'))) : null
   return token ? {url: raw, token, expiresAt: null} : null
+}
+/** R59: this tab's stored host link, if it is still open; expired or unreadable links are ignored. */
+export function liveLink(raw: string | null, now: number) {
+  const link = readLink(raw)
+  return link && (!link.expiresAt || Date.parse(link.expiresAt) > now) ? link : null
 }
 export const clock = (iso: string) => new Date(iso).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})
 /** "Closes in 42 min" / "Closes in 1 h 5 min" / "Closing now". */

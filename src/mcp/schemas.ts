@@ -67,7 +67,9 @@ const cartItem = obj({
   dish_id: str(), name: str(), quantity: int(1, LIMITS.MAX_LINE_QUANTITY), unit_price: int(0), line_total: int(0),
   veg_type: en(VEG_TYPES), allergens: arr(en(ALLERGENS)), prep_minutes: int(0), allowed: bool, blocked_reasons: arr(blockReason),
   name_suggests: arr(en(ALLERGENS)),
-}, ["name_suggests"]);
+  // R59: present (always true) on a group guest's own portion, checked against that guest's diet, not the host's.
+  guest_diet: { type: "boolean", enum: [true] },
+}, ["name_suggests", "guest_diet"]);
 
 export const CART_VIEW_SCHEMA = obj({
   version: int(0), restaurant_id: nullable(str()), restaurant_name: nullable(str()), items: arr(cartItem),

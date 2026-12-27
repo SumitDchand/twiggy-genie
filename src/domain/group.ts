@@ -3,8 +3,10 @@
  *
  * The host opens a link for the restaurant already in their cart. Signed-in friends who open it see that
  * restaurant's menu and add dishes, which go into the HOST's cart through the normal add_to_cart code, so the host's
- * diet, allergen, open-restaurant and one-restaurant rules apply exactly as in chat. Each friend's own saved diet
- * and allergies are checked as well (a friend eats what they add). Only the host can check out, and only through the
+ * allergen, open-restaurant and one-restaurant rules apply exactly as in chat. Each friend's own saved diet and
+ * allergies are checked as well (a friend eats what they add). R59: diet is each person's own: a friend's dish is held
+ * to the friend's diet, not the host's (a non-veg friend can add an egg dish to a vegetarian host's order), while the
+ * host's allergens still apply to every dish (guestDietWaived in eligibility.ts, guestPortions in db/postgres.ts). Only the host can check out, and only through the
  * usual review and "yes" in Genie: a link can never place, cancel or confirm an order.
  *
  * Limits: a link lasts 30 minutes to 3 hours (the host picks) and closes when the host places an order (R43);
@@ -143,8 +145,11 @@ export function createGroupService(repo: GroupRepo, commerce: CommerceService, n
     if (!found.ok) return found
     const g = found.value
     if (!isOpen(g)) return closed(g)
-    const [menu, cart, items, members] = await Promise.all([
-      commerce.getMenu(host(g), {restaurant_id: g.restaurantId}), commerce.viewCart(host(g), {}), repo.items(g.digest), repo.members(g.digest)])
+    // R59: who-added-what is read BEFORE the cart, never alongside it. An add writes the cart first and its record
+    // straight after, so records read first can only be older than the cart, never newer; read in parallel, a slow cart
+    // read after a fresh add met records from before it and credited the new portion to the host for one poll.
+    const [items, members] = await Promise.all([repo.items(g.digest), repo.members(g.digest)])
+    const [menu, cart] = await Promise.all([commerce.getMenu(host(g), {restaurant_id: g.restaurantId}), commerce.viewCart(host(g), {})])
     if (!menu.ok || !cart.ok) return fail('CART', 'The group order couldn’t be read. Try again.')
     const isHost = me.userId === g.hostUserId
     const crowd = people(g, members, items)
@@ -165,10 +170,21 @@ export function createGroupService(repo: GroupRepo, commerce: CommerceService, n
       // The restaurant description is untrusted data and is never sent to this page.
       menu: menu.value.dishes.map(d => ({id: d.id, name: d.name, price: d.price, veg: d.veg_type, spice: d.spice_level,
         allergens: [...d.allergens], eta: d.eta_minutes, hint: groupHint(me, d),
-        blocked: !menu.value.restaurant.is_open ? 'The restaurant is closed right now.' : !d.allowed ? 'Not available for this order (the host’s profile rules it out).' : isHost ? null : friendBlock(me, d)})),
+        blocked: !menu.value.restaurant.is_open ? 'The restaurant is closed right now.' : isHost ? (d.allowed ? null : 'Not available for this order (the host’s profile rules it out).')
+          : hostRules(d) ?? friendBlock(me, d)})),
       cart: {...shared, version: cart.value.version, budget: cart.value.budget},
       people: new Set(items.map(i => i.userId).filter(u => u !== g.hostUserId)).size,
     }}
+  }
+
+  /**
+   * R59: what the host's profile still rules out for a guest's own dish. Diet is the guest's own (friendBlock); the
+   * host's allergens, service area and an unsupported allergy still apply to the whole order.
+   */
+  function hostRules(d: Pick<DishView, 'blocked_reasons'>): string | null {
+    const rest = d.blocked_reasons.filter(r => r.code !== 'DIET_CONFLICT' && r.code !== 'RESTAURANT_CLOSED')
+    // Which rule is never said: a guest must not learn the host’s allergies or other profile details.
+    return rest.length ? 'Not available for this order (the host’s profile rules it out).' : null
   }
 
   /** R58: friends in join order; anyone who added before the members table existed is listed after them. */
@@ -214,19 +230,24 @@ export function createGroupService(repo: GroupRepo, commerce: CommerceService, n
       const mine = items.filter(i => i.userId === me.userId).reduce((n, i) => n + i.quantity, 0)
       if (mine >= GROUP_LIMITS.PORTIONS) return fail('LIMIT', 'You can add up to ' + GROUP_LIMITS.PORTIONS + ' portions to one group order.')
     }
-    // The host's own rules (diet, allergens, open restaurant, one restaurant, line limit) are applied here.
-    const added = await commerce.addToCart(host(g), {dish_id: dishId, quantity: 1, mode: 'add'})
+    // The host's own rules (allergens, open restaurant, service area, one restaurant, line limit) are applied here, and
+    // the host's diet too for the host's own adds. R59: a guest's portion was checked against the guest's own diet above.
+    const added = await commerce.addToCart(host(g), {dish_id: dishId, quantity: 1, mode: 'add'}, {guestPortion: me.userId !== g.hostUserId})
     // R43: a cart race that outlasts commerce's own retry is CONFLICT (409, try again), not a refusal.
     if (!added.ok && added.error.code === 'CART_CONFLICT') return fail('CONFLICT', 'The cart changed at the same moment. Try again.')
     if (!added.ok) return fail('NOT_ALLOWED', added.error.code === 'DIFFERENT_RESTAURANT' ? 'The host’s cart now has another restaurant, so this link can’t add dishes.' :
       'This dish can’t be added for the host’s order.')
+    // R59: record who added it immediately after the cart write (the closed-link check now follows), so no view can see
+    // the new portion without its record for longer than one write.
+    const mineNow = {userId: me.userId, displayName: name.trim(), dishId}
+    await repo.change(g.digest, mineNow, 1)
     // R58: the host may have cancelled or closed the link while this add ran: take the portion back out, record nothing.
     const after = await repo.get(g.digest)
     if (!after || !isOpen(after)) {
       await decrement(g, dishId)
+      await repo.change(g.digest, mineNow, -1)
       return closed(after ?? g)
     }
-    await repo.change(g.digest, {userId: me.userId, displayName: name.trim(), dishId}, 1)
     if (me.userId !== g.hostUserId) await repo.join(g.digest, {userId: me.userId, displayName: name.trim()})
     return view(token, me)
   }

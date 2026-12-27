@@ -5,6 +5,23 @@ import {inTransaction, type Database} from './transaction.ts'
 type Row = {digest:string, host:string, restaurant:string, expires:Date, closed:Date|null}
 const record = (r:Row):GroupRecord => ({digest:r.digest, hostUserId:r.host, restaurantId:r.restaurant, expiresAt:r.expires, closedAt:r.closed})
 
+/**
+ * R59: the host's open group link (not closed, not expired): its restaurant and closing time, or null. A database
+ * without the group tables has no group (42P01 → null); any other failure throws, so callers say so instead of guessing.
+ */
+export function activeGroupOf(db:Database) {
+  return async (hostUserId:string):Promise<{restaurantId:string, expiresAt:Date}|null> => {
+    try {
+      const {rows} = await db.query<{restaurant_id:string, expires_at:Date}>(
+        'SELECT restaurant_id, expires_at FROM tg_groups WHERE host_user_id = $1 AND closed_at IS NULL AND expires_at > clock_timestamp() ORDER BY created_at DESC LIMIT 1', [hostUserId])
+      return rows[0] ? {restaurantId:rows[0].restaurant_id, expiresAt:rows[0].expires_at} : null
+    } catch (e) {
+      if ((e as {code?:unknown}).code === '42P01') return null
+      throw e
+    }
+  }
+}
+
 export function postgresGroups(db:Database):GroupRepo {
   return {
     async open(g) {
@@ -89,3 +106,21 @@ export function postgresGroups(db:Database):GroupRepo {
   }
 }
 const missing = (e:unknown) => (e as {code?:unknown})?.code === '42P01'
+
+/**
+ * R60: a one-query fingerprint of everything a group view shows that others can change: the host's cart version (every
+ * add, remove or quantity change bumps it), who has joined, the attributed portions, and whether the link is still
+ * open. The live stream (src/server/groupStream.ts) re-reads the full view only when this changes. null: no such link.
+ */
+export function groupStampOf(db:Database) {
+  return async (digest:string):Promise<string|null> => {
+    const {rows} = await db.query<{stamp:string}>(
+      `SELECT concat_ws(':',
+         (SELECT c.version FROM tg_carts c WHERE c.user_id = g.host_user_id),
+         (SELECT count(*) FROM tg_group_members m WHERE m.token_digest = g.token_digest),
+         (SELECT count(*) || '/' || coalesce(sum(i.quantity), 0) FROM tg_group_items i WHERE i.token_digest = g.token_digest),
+         CASE WHEN g.closed_at IS NOT NULL OR g.expires_at <= clock_timestamp() THEN 'closed' ELSE 'open' END) AS stamp
+       FROM tg_groups g WHERE g.token_digest = $1`, [digest])
+    return rows[0]?.stamp ?? null
+  }
+}

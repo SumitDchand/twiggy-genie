@@ -9,7 +9,7 @@ import type {
   DishView, DomainError, DomainResult, Dish, GetMenuOutput, Restaurant, RestaurantSummary,
   SearchRestaurantsOutput, UserContext,
 } from "./types.ts";
-import { allergenNote, allergenTagsAcknowledged, blockReasons } from "./eligibility.ts";
+import { allergenNote, allergenTagsAcknowledged, blockReasons, dietAllows, guestDietWaived } from "./eligibility.ts";
 import { nameSuggests } from "./nameHints.ts";
 import { routeTo } from "./eta.ts";
 import { normalizeCity } from "./profile.ts";
@@ -45,17 +45,23 @@ const byRatingPriceId = (a: Dish, b: Dish) => b.rating - a.rating || a.price - b
 export async function buildCartView(reads: CommerceReads, u: UserContext, version: number, lines: readonly CartLine[]): Promise<CartView> {
   const items: CartItemView[] = [];
   let restaurant: Restaurant | null = null;
+  // R59: one read per restaurant per view (a cart is one restaurant, so this was one repeated read per line). The read
+  // still goes through the same reads object, so a transaction still sees its own locked rows.
+  const restaurants = new Map<string, Restaurant | null>();
   for (const line of [...lines].sort((a, b) => (a.dishId < b.dishId ? -1 : 1))) {
     const d = await reads.getDish(line.dishId);
     if (!d) continue; // seed is immutable; a vanished dish is dropped from the view
-    const r = await reads.getRestaurant(d.restaurant_id);
+    if (!restaurants.has(d.restaurant_id)) restaurants.set(d.restaurant_id, await reads.getRestaurant(d.restaurant_id));
+    const r = restaurants.get(d.restaurant_id) ?? null;
     if (!r) continue;
     restaurant ??= r;
-    const reasons = blockReasons(u, d, r);
+    // R59: a line wholly added by group guests is held to their diets (checked when added), not the host's.
+    const reasons = blockReasons(u, d, r, { quantity: line.quantity });
+    const byGuests = !dietAllows(u.diet, d) && guestDietWaived(u, d, line.quantity);
     items.push({
       dish_id: d.id, name: d.name, quantity: line.quantity, unit_price: d.price, line_total: d.price * line.quantity,
       veg_type: d.veg_type, allergens: [...d.allergens], prep_minutes: d.prep_minutes,
-      allowed: reasons.length === 0, blocked_reasons: reasons, ...hints(u, d),
+      allowed: reasons.length === 0, blocked_reasons: reasons, ...hints(u, d), ...(byGuests ? { guest_diet: true as const } : {}),
     });
   }
   const subtotal = items.reduce((s, i) => s + i.line_total, 0);
@@ -88,9 +94,10 @@ type TxOutcome =
 export function createCommerceService(repo: CommerceRepo) {
   // A previously resolved identity may carry stale restrictions. Keep reads on
   // the same connection while the current profile is locked, just as for edits.
+  // R59: a shared lock where the repo offers one. Read-only calls only: every edit still takes lockProfile.
   function withProfile<T>(caller: UserContext, read: (user: UserContext, tx: CommerceReads) => Promise<DomainResult<T>>): Promise<DomainResult<T>> {
     return repo.transaction(async tx => {
-      const user = await tx.lockProfile(caller.userId);
+      const user = await (tx.shareProfile ? tx.shareProfile(caller.userId) : tx.lockProfile(caller.userId));
       return user ? read(user, tx) : err("NOT_FOUND", "Profile no longer exists");
     });
   }
@@ -169,7 +176,12 @@ export function createCommerceService(repo: CommerceRepo) {
     });
   }
 
-  async function addToCart(user: UserContext, input: unknown): Promise<DomainResult<CartView>> {
+  /**
+   * opts is internal (src/domain/group.ts only; the MCP adapter passes user and args): guestPortion marks this add as a
+   * group guest's portion, already checked against the guest's own diet and allergens, so the host's diet (only) is
+   * not applied to it. Every other rule, the host's allergens included, still is.
+   */
+  async function addToCart(user: UserContext, input: unknown, opts: { guestPortion?: boolean } = {}): Promise<DomainResult<CartView>> {
     const v = validateAddToCart(input);
     if (!v.ok) return v;
     const { dish_id, quantity, mode, expected_version } = v.value;
@@ -203,7 +215,8 @@ export function createCommerceService(repo: CommerceRepo) {
 
         const restaurant = await tx.getRestaurant(dish.restaurant_id);
         if (!restaurant) return { kind: "error", error: { code: "NOT_FOUND", message: `Restaurant ${dish.restaurant_id} not found` } };
-        const reasons = blockReasons(profile, dish, restaurant);
+        const newQty = mode === "add" ? (existing?.quantity ?? 0) + quantity : quantity;
+        const reasons = blockReasons(profile, dish, restaurant, { quantity: newQty, guestPortion: opts.guestPortion && mode === "add" ? quantity : 0 });
         if (reasons.length > 0) {
           const first = reasons[0]!;
           const details: NonNullable<DomainError["details"]> = { blocked_reasons: reasons };
@@ -216,7 +229,6 @@ export function createCommerceService(repo: CommerceRepo) {
           const [held] = [...cartRestaurants];
           return { kind: "error", error: { code: "DIFFERENT_RESTAURANT", message: `Cart holds ${held}; ${dish.id} is from ${dish.restaurant_id}` } };
         }
-        const newQty = mode === "add" ? (existing?.quantity ?? 0) + quantity : quantity;
         if (newQty > LIMITS.MAX_LINE_QUANTITY) {
           return { kind: "error", error: { code: "VALIDATION", message: `Line quantity would be ${newQty}; maximum is ${LIMITS.MAX_LINE_QUANTITY}`, details: { field: "quantity", reason: "LINE_LIMIT" } } };
         }
