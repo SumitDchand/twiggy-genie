@@ -4,7 +4,7 @@ import Link from 'next/link'
 import {useEffect,useEffectEvent,useRef,useState,useSyncExternalStore,type FormEvent} from 'react'
 import {PREVIEW_ALL, type Cart} from '../../../src/agent/contract.ts'
 import {cartFrame,presentation,type Availability} from '../../../src/agent/availability.ts'
-import {accountChanged,begin,checkLines,commandLabel,DEADLINE,empty,friendly,groupRows,profileChanged,receive,request,SESSION_CHANNEL,sessionGuard,settle,stepText,stopped,stoppedText,stopSynced,WARNINGS,closingText,type Shown,type TraceRow} from './view.ts'
+import {accountChanged,begin,calmTurn,cartNotes,cartSaid,checkLines,commandLabel,DEADLINE,empty,friendly,groupRows,holds,profileChanged,receive,request,SESSION_CHANNEL,sessionGuard,settle,stepText,stopped,stoppedText,stopSynced,WARNINGS,closingText,type Shown,type TraceRow,type Update} from './view.ts'
 import {CHAT_NOTICE,panelStatus,tagNotice,type Caps} from '../allergyNotice.ts'
 import {noticeKind,type Notice} from '../session.ts'
 import {OrderTracker} from '../OrderTracker.tsx'
@@ -152,6 +152,94 @@ export default function Genie() {
     setBusy(false);setWorking('')
     return result
   }
+  // R63: cart + and −, Refresh cart and the budget's Apply change the cart without adding a chat turn to the screen.
+  // latest: what the newest render showed, for requests that run after a click's render (the debounced flush below).
+  const latest=useRef<{cart:Cart|null,cursor:string,reviewOpen:boolean}>({cart:null,cursor:'',reviewOpen:false})
+  const [cartBusy,setCartBusy]=useState(false)
+  const silent=useRef(false)
+  /** The same exact command or read-only sync as a message, with every server check. Only the cart (and any note from
+   *  cartNotes) appears, unless the turn needs the person (calmTurn): then it is shown like a typed message. */
+  async function quietly(text:string,why:'cart'|'budget',want:((c:Cart|null)=>boolean)|null) {
+    if (text&&!ready?.model) return null
+    const turn=guard.begin()
+    if (!turn) return null
+    const before=latest.current.cart,reviewOpen=latest.current.reviewOpen
+    silent.current=true;setBusy(true);setCartBusy(true)
+    const events:Update[]=[]
+    const result=await request({fetch:(input,init)=>fetch(input,init),message:text,cursor:latest.current.cursor,
+      signal:turn.signal,deadlineMs:text?DEADLINE.message:DEADLINE.sync,current:turn.current,
+      receive:event=>{events.push(event);if (event.type==='cart') setShown(old=>({...old,cart:event.cart,turnCart:event.cart}))}})
+    turn.end()
+    if (!result) {silent.current=false;setBusy(false);setCartBusy(false);return null}
+    const last=events.findLast(e=>e.type==='cart')
+    const after=last?.type==='cart'?last.cart:before
+    const calm=calmTurn(events,result,want)
+    silent.current=calm
+    if (result.kind==='ready') latest.current={...latest.current,cart:after,cursor:result.ready.cursor}
+    if (calm) {
+      setShown(old=>({...old,rows:[...old.rows,...cartNotes(before,after,reviewOpen,why)],warning:text?null:old.warning==='uncertain'?'reloaded':old.warning}))
+      // The chips under the last reply stay, unless they answered a review this change closed.
+      setAvailability(a=>{
+        if (result.kind!=='ready'||!a.ready||reviewOpen) return result
+        const rest={...result.ready};delete rest.next;delete rest.guess
+        return {...result,ready:{...rest,...(a.ready.next?{next:a.ready.next}:{}),...(a.ready.guess?{guess:a.ready.guess}:{})}}
+      })
+    } else {
+      setShown(old=>{
+        let shownNow=text?begin(old,text,commandLabel(text,names)):{...old,from:old.rows.length,turnCart:null}
+        for (const e of events) shownNow=receive(shownNow,e)
+        return settle(shownNow,text,result)
+      })
+      setAvailability(result)
+    }
+    setBusy(false);setCartBusy(false)
+    return {calm,cart:after}
+  }
+  // R63: quantities asked for with + and − that the server hasn't confirmed yet. Clicks less than 400 ms apart become
+  // one request with the final quantity, so repeated clicks are never lost while a request runs.
+  const [wants,setWants]=useState<Record<string,number>>({})
+  const wanted=useRef<Record<string,number>>({})
+  const flushTimer=useRef<ReturnType<typeof setTimeout>|null>(null)
+  const flushing=useRef(false)
+  const resync=useRef(false)
+  const [cartSay,setCartSay]=useState('')
+  const cartTitle=useRef<HTMLHeadingElement>(null)
+  function setWanted(next:Record<string,number>) {wanted.current=next;setWants(next)}
+  function step(dish:string,quantity:number,delta:number) {
+    const next=Math.max(0,Math.min(50,(wanted.current[dish]??quantity)+delta))
+    setWanted({...wanted.current,[dish]:next})
+    if (flushTimer.current) clearTimeout(flushTimer.current)
+    flushTimer.current=setTimeout(()=>{flushTimer.current=null;void flush()},400)
+  }
+  async function flush() {
+    if (flushing.current) return
+    flushing.current=true
+    try {
+      for (;;) {
+        const now=latest.current.cart
+        const has=(dish:string)=>now?.items.find(i=>i.dish_id===dish)?.quantity??0
+        const entry=Object.entries(wanted.current).find(([dish,q])=>has(dish)!==q)
+        if (!entry) {if (Object.keys(wanted.current).length) setWanted({});return}
+        const [dish,quantity]=entry
+        const name=now?.items.find(i=>i.dish_id===dish)?.name??'Item'
+        const r=await quietly(quantity>0?'set '+dish+' to '+quantity:'remove '+dish,'cart',holds(dish,quantity))
+        if (!r) return // another request holds the session: the effect below sends this when it ends
+        // A removed line takes its buttons with it: focus goes to the cart heading, not to the page body.
+        if (!r.cart?.items.some(i=>i.dish_id===dish)) requestAnimationFrame(()=>{const a=document.activeElement;if (!a||a===document.body) cartTitle.current?.focus()})
+        const {[dish]:sent,...rest}=wanted.current
+        // The server said something (a question, a refusal): it is in the chat, and the cart shows the server's answer.
+        if (!r.calm) {setWanted(rest);setCartSay('');continue}
+        if (sent===quantity) setWanted(rest) // otherwise a newer click is waiting, and the loop sends it
+        setCartSay(cartSaid(r.cart,dish,name))
+      }
+    } finally {flushing.current=false}
+  }
+  const afterBusy=useEffectEvent(()=>{
+    if (resync.current) {resync.current=false;void quietly('','budget',null);return}
+    if (!flushTimer.current&&Object.keys(wanted.current).length) void flush()
+  })
+  useEffect(()=>{if (!busy) afterBusy()},[busy])
+  function refreshQuietly() {void quietly('','cart',null)}
   function stopTurn() {
     if (!working||stopping.current) return
     stopping.current=true;quiet.current=true
@@ -208,7 +296,8 @@ export default function Genie() {
   const [budgetSaved,setBudgetSaved]=useState<number|null>(null)
   async function applyBudget(amount:number) {
     const problem=await saveBudget(amount)
-    if (!problem) { setBudgetSaved(amount); void send('') }
+    // R63: a quiet resync (new cursor and cart for the new profile version) that keeps the conversation on screen.
+    if (!problem) { setBudgetSaved(amount); if (!await quietly('','budget',null)) resync.current=true }
     return problem
   }
   // An account change or a saved profile (same account) both invalidate anything shown or in flight (R21, R25).
@@ -367,6 +456,7 @@ export default function Genie() {
   // voice is only started while voice responses are on.)
   const speakTurn=useEffectEvent(()=>{
     if (quiet.current) return // R59: a stopped turn (and its resync) is not read aloud
+    if (silent.current) {silent.current=false;return} // R63: a quiet cart change has nothing new to read
     if (aloud) speak(speakable(rows.slice(shown.from)))
   })
   useEffect(()=>{if (wasBusy.current&&!busy) speakTurn();wasBusy.current=busy},[busy])
@@ -402,7 +492,7 @@ export default function Genie() {
     void send('start new chat')
   }
   const lastPreview=rows.findLastIndex(r=>r.type==='preview')
-  const previewOpen=lastPreview>=0 && !rows.slice(lastPreview+1).some(r=>r.type==='user')
+  const previewOpen=lastPreview>=0 && !rows.slice(lastPreview+1).some(r=>r.type==='user'||(r.type==='note'&&r.closes))
   const canChat=!busy && !!ready?.model
   // R59: Review order (?view=review). Opened by the cart's button (openedAt: the row where that press starts) or by any
   // review the chat streams (a typed "checkout"); "Back to chat" closes it at the current row (closedAt), so only a
@@ -413,6 +503,8 @@ export default function Genie() {
   const reviewFrom=openedAt!==null&&openedAt>=closedFrom?openedAt:lastPreview>=closedFrom&&ready?.checkout?lastPreview:null
   const reviewing=reviewFrom!==null&&!!ready?.model
   const review=reviewing?reviewState(rows,reviewFrom,cart,busy):null
+  // An open review is one that can still be placed (a review this page already closed shows "Review latest").
+  useEffect(()=>{latest.current={cart,cursor:ready?.cursor??'',reviewOpen:previewOpen||review?.kind==='ready'}})
   function openReview() {
     if (!canChat) return
     setOpenedAt(rows.length)
@@ -449,6 +541,11 @@ export default function Genie() {
   // R44: the predicted next message, shown greyed in the empty message box; Tab (or →) puts it in the box to edit or send.
   const guess=chipsShown&&ready?.guess&&ready.next?.[0]===ready.guess?ready.guess:null
   const count=cart?.items.reduce((n,i)=>n+i.quantity,0)??0
+  // R63: the quantity a line shows: the one asked for with + or −, until the server confirms it.
+  const qty=(item:{dish_id:string,quantity:number})=>wants[item.dish_id]??item.quantity
+  const cartPending=cartBusy||Object.entries(wants).some(([dish,q])=>(cart?.items.find(i=>i.dish_id===dish)?.quantity??0)!==q)
+  // + and − wait only while a typed message or a sync runs; during their own request a click is queued.
+  const stepLocked=!ready?.model||(busy&&!cartBusy)
   // R58: group mode turns this cart into the group's cart (at once, before the link exists).
   const groupMode=!!(ready?.model&&ready.checkout&&group.mode==='group')
   const shared=groupMode&&!!group.link&&!!group.group
@@ -517,6 +614,8 @@ export default function Genie() {
                 {ready.checkout&&<button type="button" className={s.secondary} onClick={()=>{setOpenedAt(null);setClosedAt(0)}}>Open review</button>}
               </div>}
             </article>
+            // R63: a short line after a quiet cart or budget change that matters (budget reached, a review closed).
+            if (r.type==='note') return <p className={s.cartNote} key={i}><Icon name="wallet" size={14}/>{r.text}</p>
             // data-text keeps the exact text sent or received; the bubble shows the customer-facing version (R41).
             if (r.type==='user') return <p key={i} className={s.user} data-text={r.text}>{r.label??r.text}</p>
             return <p key={i} className={s.reply} data-text={r.text}>{friendly(r.text)}
@@ -534,7 +633,7 @@ export default function Genie() {
           {shown.warning && <p role="alert" className={s.warning}>{WARNINGS[shown.warning]}</p>}
         </div>
         {/* R61: a faint halo around the composer only while Genie works on a reply, reads one aloud, or listens. */}
-        <div className={s.composer} data-active={busy||playing||listening||undefined}>
+        <div className={s.composer} data-active={busy&&!cartBusy||playing||listening||undefined}>
           {ready?.model&&cart?.restrictions.chat.unverified&&!cart.restrictions.chat.clarifyRequest&&<div className={s.paused} role="note">
             <span>Ordering is paused in this chat. Remove items, view your cart, or start fresh.</span>
             <button type="button" disabled={busy} onClick={newChat}>Start new chat</button>
@@ -569,7 +668,7 @@ export default function Genie() {
             {busy&&working?<button type="button" className={s.stopButton} onClick={stopTurn} aria-label="Stop Genie’s response" title="Stop (Esc)">
               <Icon name="square" size={15}/>Stop</button>
             :<button disabled={!message.trim()||busy||!ready?.model} className={s.send} title="Send">
-              {busy?<Icon name="loader" size={18} className={s.spin}/>:<Icon name="arrowUp" size={18}/>}<span className={s.sr}>Send</span></button>}
+              {busy&&!cartBusy?<Icon name="loader" size={18} className={s.spin}/>:<Icon name="arrowUp" size={18}/>}<span className={s.sr}>Send</span></button>}
           </form>
           <div className={s.under}>
             <div role="status" className={s.notice}>{voiceNote||view.notice}</div>
@@ -577,10 +676,10 @@ export default function Genie() {
         </div>
       </section>
       <aside className={s.cart} aria-label="Server cart" id="cart">
-        <div className={s.cartHead}><h2><Icon name={groupMode?'users':'cart'} size={18}/> {groupMode?'Group cart':'Your cart'}</h2>
+        <div className={s.cartHead}><h2 ref={cartTitle} tabIndex={-1}><Icon name={groupMode?'users':'cart'} size={18}/> {groupMode?'Group cart':'Your cart'}</h2>
           {count>0&&<span className={s.count}>{count} {count===1?'item':'items'}</span>}
           {availability.kind!=='signedOut'&&availability.kind!=='origin'&&
-            <button type="button" className={s.iconButton} disabled={busy} onClick={()=>void send('')} aria-label="Refresh cart" title="Refresh cart"><Icon name="refresh" size={16}/></button>}</div>
+            <button type="button" className={s.iconButton} disabled={busy} onClick={refreshQuietly} aria-label="Refresh cart" title="Refresh cart"><Icon name="refresh" size={16}/></button>}</div>
         {group.cancelled&&!groupMode&&<CancelledNote done={group.cancelled} onClose={group.clearCancelled}/>}
         {groupMode&&<GroupDetails link={group.link} group={group.group} note={group.note} failed={group.failed} hasItems={!!cart?.items.length} onRetry={group.retry}/>}
         {groupMode&&group.banner&&<AddedBanner change={group.banner} onClose={group.dismiss}/>}
@@ -596,15 +695,18 @@ export default function Genie() {
           {cart.items.map(item=><div className={s.line} key={item.dish_id} data-fresh={shared&&group.fresh.has(item.dish_id)||undefined}>
             <span className={s.item}>{item.name}<small className="num">{money(item.unit_price)} each{itemsBlocked&&cart.restrictions.blockedItems.includes(item.dish_id)&&<b className={s.flag}> · can’t be ordered</b>}</small>
               {shared&&group.group&&(line=>line&&line.added.length>0&&<small className={s.addedBy}>{line.added.map(a=><Who key={a.key} view={group.group!} person={a}/>)}{addedBy(line,group.group!)}</small>)(group.group.cart.items.find(l=>l.dish_id===item.dish_id))}</span>
+            {/* R63: + and − change the cart directly (step, flush): no chat message. The quantity shows at once; the line's
+                price follows it, and the total and budget are the server's once it confirms. */}
             {ready?.model?<span className={s.stepper}>
-              <button type="button" disabled={!canChat} aria-label={(item.quantity>1?'Decrease ':'Remove ')+item.name}
-                onClick={()=>void send(item.quantity>1?'set '+item.dish_id+' to '+(item.quantity-1):'remove '+item.dish_id)}><Icon name="minus" size={14}/></button>
-              <output aria-label={'Quantity of '+item.name}>{item.quantity}</output>
-              <button type="button" disabled={!canChat||item.quantity>=50} aria-label={'Increase '+item.name}
-                onClick={()=>void send('set '+item.dish_id+' to '+(item.quantity+1))}><Icon name="plus" size={14}/></button>
+              <button type="button" disabled={stepLocked||qty(item)<1} aria-label={(qty(item)>1?'Decrease ':'Remove ')+item.name}
+                onClick={()=>step(item.dish_id,item.quantity,-1)}><Icon name="minus" size={14}/></button>
+              <output aria-label={'Quantity of '+item.name}>{qty(item)}</output>
+              <button type="button" disabled={stepLocked||qty(item)>=50} aria-label={'Increase '+item.name}
+                onClick={()=>step(item.dish_id,item.quantity,1)}><Icon name="plus" size={14}/></button>
             </span>:<span>× {item.quantity}</span>}
-            <strong className="num">{money(item.line_total)}</strong></div>)}
-          {cart.items.length>0&&<div className={s.total}><span>Total</span><b className="num">{money(cart.total)}</b></div>}
+            <strong className="num">{money(qty(item)===item.quantity?item.line_total:item.unit_price*qty(item))}</strong></div>)}
+          {cart.items.length>0&&<div className={s.total}><span>Total{cartPending&&<small className={s.updating}> · Updating…</small>}</span><b className="num">{money(cart.total)}</b></div>}
+          <p role="status" className={s.sr}>{cartSay}</p>
           <BudgetBar total={cart.total} budget={cart.budget} disabled={busy} saved={budgetSaved===cart.budget?budgetSaved:null} onApply={ready?.model||availability.kind==='ready'?applyBudget:undefined}/>
           {ready?.model&&ready.checkout&&cart.items.length>0&&<button type="button" className={cart.blocked?s.ghost:s.primary} disabled={!canChat} onClick={openReview}><Icon name="receipt" size={16}/>{groupMode?'Review and place order (host only)':'Review order'}</button>}
           {shared&&<CancelGroup busy={busy} onConfirm={group.cancel}/>}

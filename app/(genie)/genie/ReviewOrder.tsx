@@ -49,8 +49,8 @@ export function ReviewOrder({state, cart, group, canAct, addedBy, closing, onPla
 
     {state.kind === 'changed' && <div className={r.changed} role="alert">
       <Icon name="alert" size={18}/>
-      <div><strong>Your cart was updated</strong>
-        <p>{group ? 'Someone in the group changed the cart' : 'The cart changed'} after this review, so it can’t be placed. Review the latest cart before placing the order.</p></div>
+      <div><strong>{state.budget ? 'Your budget was updated' : 'Your cart was updated'}</strong>
+        <p>{state.budget ? 'Your budget changed after this review, so it can’t be placed. Review again with the new budget before placing the order.' : (group ? 'Someone in the group changed the cart' : 'The cart changed') + ' after this review, so it can’t be placed. Review the latest cart before placing the order.'}</p></div>
       <button type="button" className={s.primary} disabled={!canAct} onClick={onReviewAgain}><Icon name="refresh" size={16}/>Review latest</button>
     </div>}
 

@@ -8,7 +8,7 @@ export type ReviewState =
   | {kind:'preparing'}
   | {kind:'ready', summary:Summary, checks:Checks|null, again:boolean}
   /** The cart differs from the reviewed one (a friend added a dish, another tab changed it): review again first. */
-  | {kind:'changed', summary:Summary, checks:Checks|null}
+  | {kind:'changed', summary:Summary, checks:Checks|null, budget?:true}
   | {kind:'placing', summary:Summary, checks:Checks|null}
   | {kind:'placed', summary:Summary|null, orderId:string}
   /** No review to show: Genie's own words say why (empty cart, a limit, a paused chat, an expired review, a "no"). */
@@ -45,6 +45,9 @@ export function reviewState(rows:readonly Row[], from:number, cart:Cart|null, bu
     if (busy) return {kind:'preparing'}
     return {kind:'problem', text:lastText()}
   }
-  if (!cartMatches(preview.summary, cart)) return {kind:'changed', summary:preview.summary, checks:preview.checks}
+  // R63: a quiet cart or budget change after the review (the page's note says which) ends it too.
+  const closed = after.findLast(r => r.type === 'note' && r.closes)
+  if (closed?.type === 'note' && /budget/.test(closed.text) && cartMatches(preview.summary, cart)) return {kind:'changed', summary:preview.summary, checks:preview.checks, budget:true}
+  if (closed || !cartMatches(preview.summary, cart)) return {kind:'changed', summary:preview.summary, checks:preview.checks}
   return {kind:'ready', summary:preview.summary, checks:preview.checks, again:preview.again}
 }

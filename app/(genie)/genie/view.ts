@@ -8,6 +8,7 @@
 import type {Cart, Event, Summary} from '../../../src/agent/contract.ts'
 import type {Allergen, Diet} from '../../../src/domain/types.ts'
 import {readChat, type Availability, type Update} from '../../../src/agent/availability.ts'
+import {budgetReached} from '../group/live.ts'
 
 /** Server-backed facts behind a preview. Never a safety claim; see checkLines. */
 export type Checks = {diet:Diet, allergens:Allergen[], chatOnly:boolean, guestDiet?:number}
@@ -17,6 +18,9 @@ export type Row = Exclude<Event, {type:'done'|'cart'|'preview'}> | (Preview & {c
   | {type:'group', text:string}
   /** R59: the person pressed Stop. synced: the cart was re-read from the server afterwards (null while it is being re-read). */
   | {type:'stopped', synced:boolean|null}
+  /** R63: a short line the page adds after a quiet cart or budget change that matters (crossing the budget, or an open
+   *  review that no longer applies). closes: the review above it can no longer be placed. */
+  | {type:'note', text:string, closes?:true}
 export type Warning = 'uncertain'|'reloaded'|'profile'
 /** from: index of this turn's first row. turnCart: the cart streamed in this turn, if any. */
 export type Shown = {rows:Row[], cart:Cart|null, warning:Warning|null, from:number, turnCart:Cart|null}
@@ -260,4 +264,47 @@ export function stepText(step:TraceRow):string {
   const t = STEP_TEXT[step.tool]
   if (!t) return step.tool
   return step.status === 'calling' ? t.running : step.status === 'ok' ? t.done : step.status === 'refused' ? t.refused : t.running + ': not confirmed'
+}
+
+// R63: cart + and − and the budget's Apply change the cart without a chat turn on screen. The server still runs the same
+// exact command ("set D#### to N", "remove D####") or the read-only sync, with every check; the page shows only the
+// cart, unless the turn needs the person: a question (an approval waiting for yes or no), a refusal, a review, an order
+// or anything else unexpected. Then the turn is shown like a typed message, so nothing the server said is hidden.
+
+/** The turn changed only the cart, as asked, and asked nothing. want: the expected cart (null: any). */
+export function calmTurn(events:readonly Update[], result:Availability, want:((cart:Cart|null) => boolean)|null):boolean {
+  if (result.kind !== 'ready') return false
+  if (events.some(e => e.type === 'preview' || e.type === 'choices' || e.type === 'order' || (e.type === 'trace' && (e.status === 'refused' || e.status === 'unknown')))) return false // 'calling' precedes each 'ok'
+  const next = result.ready.next ?? []
+  if (next.includes('Yes') && next.includes('No')) return false // an approval is waiting: it must be seen
+  const cart = events.findLast(e => e.type === 'cart')
+  if (want && (!cart || cart.type !== 'cart' || !want(cart.cart))) return false
+  return true
+}
+
+/** The cart holds this dish at this quantity (0: not in the cart). */
+export const holds = (dish:string, quantity:number) => (cart:Cart|null) =>
+  !!cart && (cart.items.find(i => i.dish_id === dish)?.quantity ?? 0) === quantity
+
+const rupees = (n:number) => '₹' + n.toLocaleString('en-IN')
+
+/** The lines worth a chat entry after a quiet change: a review it closed, and a cart that has just reached the budget. */
+export function cartNotes(before:Cart|null, after:Cart|null, reviewOpen:boolean, why:'cart'|'budget'):Row[] {
+  const notes:Row[] = []
+  if (reviewOpen) notes.push({type:'note', closes:true, text:why === 'budget'
+    ? 'Your budget changed, so the order review above no longer applies. Review the order again before placing it.'
+    : 'Your cart changed, so the order review above no longer applies. Review the new cart before placing it.'})
+  if (why === 'cart' && before && after && !budgetReached(before.total, before.budget) && budgetReached(after.total, after.budget))
+    notes.push({type:'note', text:after.total > after.budget
+      ? 'Your cart is now ' + rupees(after.total) + ', ' + rupees(after.total - after.budget) + ' over your ' + rupees(after.budget) + ' budget. Lower a quantity, or raise the budget with + in the cart.'
+      : 'Your cart is now ' + rupees(after.total) + ', your whole ' + rupees(after.budget) + ' budget.'})
+  return notes
+}
+
+/** What a screen reader hears once a quiet change is confirmed (the cart's status line). */
+export function cartSaid(cart:Cart|null, dish:string, name:string):string {
+  if (!cart) return ''
+  const line = cart.items.find(i => i.dish_id === dish)
+  const total = cart.items.length ? 'Cart total ' + rupees(cart.total) + '.' : 'Your cart is empty.'
+  return (line ? name + ': ' + line.quantity + '. ' : name + ' removed. ') + total + (budgetReached(cart.total, cart.budget) ? ' Budget reached.' : '')
 }

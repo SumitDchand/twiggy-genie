@@ -1782,7 +1782,7 @@ Pushed on 27 Dec 2026, with the owner's approval.
 - earlier browser suites on the same build, unchanged: R59 50/50, R59b 26/26, R60 13/13;
 - offline tests 887/887, Vitest 165/165, typecheck and lint clean.
 
-Not pushed (the owner asked not to deploy this request), so the live site still shows the old behaviour.
+Pushed on 27 Dec 2026, with the owner's approval; not yet checked by hand on the live site.
 
 ## D-42 · Greetings and help as short points; a second greeting doesn't repeat them (R64)
 **Request.** On the live site, "Hello" and then "Hi there" each got the same long paragraph of what Genie can do, full of quoted examples and brackets. Replies should be short, clear and easy to scan, with points when there are several things. That is a general style, not a rule to force bullets into every reply. A greeting should give the points, then a short summary of the real cart, then one question. The owner also asked why the paragraph repeats, and whether each repeat uses model tokens.

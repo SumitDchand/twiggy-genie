@@ -499,6 +499,11 @@ details.activity .stepList {border-top:1px solid var(--line)}
 .groupNote {align-self:center;display:inline-flex;align-items:center;gap:.4rem;margin:.1rem auto;padding:.3rem .75rem;border-radius:var(--radius-full);
   background:var(--sunken);border:1px solid var(--line);color:var(--muted);font-size:.84rem}
 .groupNote svg {color:var(--brand)}
+/* R63: a note after a quiet cart or budget change (budget reached, a review that no longer applies). Tokens only. */
+.cartNote {align-self:flex-start;display:flex;gap:.45rem;align-items:flex-start;max-width:42rem;margin:.2rem 0;padding:.5rem .8rem;border-radius:var(--radius-md);
+  background:var(--sunken);border:1px solid var(--line);color:var(--ink);font-size:.88rem;line-height:1.45}
+.cartNote svg {flex:none;margin-top:.15rem;color:var(--brand)}
+.updating {color:var(--muted);font-weight:400;font-size:.8rem}
 .groupPill {align-self:center;display:inline-flex;align-items:center;gap:.4rem;margin:0 auto .3rem;padding:.25rem .8rem;border-radius:var(--radius-full);
   background:var(--brand-soft);color:var(--brand-ink);border:1px solid var(--brand-line);font-size:.82rem;font-weight:650}
 .groupFeed {margin-top:.9rem;font-size:.84rem}
