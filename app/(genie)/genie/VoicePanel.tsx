@@ -30,7 +30,7 @@ export function VoiceOffer({mode,loaded,total,onDownload,onLater,onClose}:{mode:
       {mode==='asking'?<p className={s.voiceMeta}>
         <span><Icon name="download" size={13}/><b className="num">{NATURAL_DOWNLOAD_MB} MB</b></span>
         <span>One-time download</span>
-        <span><Icon name="shield" size={13}/>Runs on this device</span>
+        <span><Icon name="shield" size={13}/>Stored on this device</span>
       </p>:<div className={s.voiceProgress}>
         <div className={s.bar} role="progressbar" aria-label="Voice download" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}><span style={{width:pct+'%'}}/></div>
         <small className="num" aria-live="polite">{loaded>0?`${pct}% · ${mb(loaded)} of about ${NATURAL_DOWNLOAD_MB} MB`:'Starting the download…'}</small>
@@ -56,38 +56,62 @@ export function VoiceSettings({on,prefs,natural,cached,canDevice,onSwitch,onVoic
   const naturalOk=natural==='yes'
   const chosen=naturalOk&&(prefs.voice==='natural'||!canDevice)?'natural':'device'
   const why=natural==='low-memory'?'Needs more memory than this device reports':natural==='no'?'Not available in this browser':''
-  return <section className={s.voiceSettings} role="dialog" aria-modal="false" aria-labelledby="voice-settings-title" onKeyDown={escape(onClose)}>
-    <div className={s.voiceRow}>
-      <Icon name="volume" size={18}/>
-      <h3 id="voice-settings-title" ref={title} tabIndex={-1}>Voice responses</h3>
+  // R59: the owner's redesign. One integrated panel above the composer: title row with the on/off switch, two
+  // side-by-side voice cards (the chosen one has the green border and a filled radio), the natural voice's facts,
+  // then the expandable "Voice settings" row. Choosing the natural voice before it is downloaded still opens the
+  // download offer (nothing is fetched without "Download natural voice"); the standard voice needs no download.
+  return <section className={s.voicePanel} role="dialog" aria-modal="false" aria-labelledby="voice-settings-title" aria-describedby="voice-settings-sub"
+    onKeyDown={escape(onClose)}>
+    <div className={s.vpHead}>
+      <span className={s.vpArt} aria-hidden="true"><Icon name="audioLines" size={24}/></span>
+      <div className={s.vpTitles}>
+        <h3 id="voice-settings-title" ref={title} tabIndex={-1}>Voice responses</h3>
+        <p id="voice-settings-sub">Choose how Genie’s replies sound</p>
+      </div>
+      <svg className={s.vpAccent} viewBox="0 0 160 40" aria-hidden="true" focusable="false">
+        <path d="M0 30 C 30 30, 48 30, 62 26 S 76 6, 86 6 S 100 24, 114 28 S 140 30, 160 30" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
+      </svg>
       <button type="button" role="switch" aria-checked={on} aria-labelledby="voice-settings-title" className={s.switch}
         onClick={()=>onSwitch(!on)}><span/></button>
     </div>
-    <div role="radiogroup" aria-label="Voice" className={s.voiceChoices}>
-      <label className={s.voiceChoice} data-disabled={!naturalOk||undefined}>
+    <div role="radiogroup" aria-label="Voice" className={s.vpOptions}>
+      <label className={s.vpOption} data-selected={chosen==='natural'||undefined} data-disabled={!naturalOk||undefined}>
         <input type="radio" name="genie-voice" checked={chosen==='natural'} disabled={!naturalOk} onChange={()=>onVoice('natural')}/>
-        <span>Natural voice (Kokoro-82M)</span>
-        {naturalOk?<em className={s.voiceBadgeText} data-ready={cached||undefined}>{cached?'Downloaded':NATURAL_DOWNLOAD_MB+' MB'}</em>:<small>{why}</small>}
+        <Icon name="audioLines" size={22} className={s.vpOptionIcon}/>
+        <span className={s.vpOptionText}><strong>Natural voice (Kokoro-82M)</strong><small>{naturalOk?'More natural and expressive':why}</small></span>
+        {naturalOk&&<em className={s.voiceBadgeText} data-ready={cached||undefined}>{cached?'Downloaded':NATURAL_DOWNLOAD_MB+' MB'}</em>}
       </label>
-      <label className={s.voiceChoice} data-disabled={!canDevice||undefined}>
+      <label className={s.vpOption} data-selected={chosen==='device'||undefined} data-disabled={!canDevice||undefined}>
         <input type="radio" name="genie-voice" checked={chosen==='device'} disabled={!canDevice} onChange={()=>onVoice('device')}/>
-        <span>Standard voice (Browser)</span>
+        <Icon name="volume" size={22} className={s.vpOptionIcon}/>
+        <span className={s.vpOptionText}><strong>Standard voice (Browser)</strong><small>{canDevice?'Lightweight, system voice':'Not available in this browser'}</small></span>
       </label>
     </div>
+    {naturalOk&&<ul className={s.vpCues} aria-label="About the natural voice">
+      <li><Icon name="download" size={16}/>{cached?'Downloaded once':'One-time download'}</li>
+      <li><Icon name="laptop" size={16}/>Works offline</li>
+      <li><Icon name="shield" size={16}/>Stored on this device</li>
+    </ul>}
     <button type="button" className={s.voiceMore} aria-expanded={more} aria-controls="voice-speed" onClick={()=>setMore(v=>!v)}>
-      <Icon name="settings" size={16}/>Voice settings<Icon name="chevronDown" size={14}/></button>
-    {more&&<div id="voice-speed" role="radiogroup" aria-label="Reading speed" className={s.voiceSpeed}>
-      {VOICE_SPEEDS.map(v=><button type="button" role="radio" key={v.label} aria-checked={prefs.speed===v.rate} onClick={()=>onSpeed(v.rate)}>{v.label}</button>)}
+      <Icon name="settings" size={17}/>Voice settings<Icon name="chevronDown" size={16}/></button>
+    {more&&<div id="voice-speed" className={s.vpMore}>
+      <div role="radiogroup" aria-label="Reading speed" className={s.voiceSpeed}>
+        {VOICE_SPEEDS.map(v=><button type="button" role="radio" key={v.label} aria-checked={prefs.speed===v.rate} onClick={()=>onSpeed(v.rate)}>{v.label}</button>)}
+      </div>
+      {naturalOk&&<small className={s.voiceSource}>After its one-time download, the natural voice makes speech on this device without a connection (Genie’s chat itself still needs one). Kokoro-82M model (Apache-2.0) from Hugging Face; runtime from jsDelivr.</small>}
     </div>}
   </section>
 }
 
-export function VoicePlaying({paused,elapsed,total,onPause}:{paused:boolean,elapsed:number,total:number|null,onPause():void}) {
+export function VoicePlaying({paused,elapsed,total,onPause,onClose}:{paused:boolean,elapsed:number,total:number|null,onPause():void,onClose():void}) {
   return <div className={s.playing} role="group" aria-label="Genie’s reply audio">
     <span className={s.wave} data-paused={paused||undefined} aria-hidden="true"><i/><i/><i/><i/><i/></span>
     <span className={s.playingText}>{paused?'Paused':'Playing Genie’s reply…'}</span>
     <span className="num" aria-hidden="true">{playClock(elapsed)}{total!==null?' / '+playClock(total):''}</span>
     <button type="button" className={s.playingButton} aria-label={paused?'Resume reading':'Pause reading'} onClick={onPause}>
       <Icon name={paused?'play':'pause'} size={14}/></button>
+    {/* R59: closes the player and stops this reply. Voice responses stay as they are (on), and the chat is untouched. */}
+    <button type="button" className={s.playingClose} aria-label="Stop and close the reply player" title="Stop and close" onClick={onClose}>
+      <Icon name="x" size={14}/></button>
   </div>
 }

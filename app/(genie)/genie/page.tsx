@@ -2,15 +2,18 @@
 
 import Link from 'next/link'
 import {useEffect,useEffectEvent,useRef,useState,useSyncExternalStore,type FormEvent} from 'react'
-import type {Cart} from '../../../src/agent/contract.ts'
+import {PREVIEW_ALL, type Cart} from '../../../src/agent/contract.ts'
 import {cartFrame,presentation,type Availability} from '../../../src/agent/availability.ts'
-import {accountChanged,begin,checkLines,commandLabel,DEADLINE,empty,friendly,groupRows,profileChanged,receive,request,SESSION_CHANNEL,sessionGuard,settle,stepText,WARNINGS,closingText,type Shown,type TraceRow} from './view.ts'
+import {accountChanged,begin,checkLines,commandLabel,DEADLINE,empty,friendly,groupRows,profileChanged,receive,request,SESSION_CHANNEL,sessionGuard,settle,stepText,stopped,stoppedText,stopSynced,WARNINGS,closingText,type Shown,type TraceRow} from './view.ts'
 import {CHAT_NOTICE,panelStatus,tagNotice,type Caps} from '../allergyNotice.ts'
 import {noticeKind,type Notice} from '../session.ts'
-import type {TrackFrame} from '../../../src/agent/tracking.ts'
+import {OrderTracker} from '../OrderTracker.tsx'
+import {ReviewOrder} from './ReviewOrder.tsx'
+import {reviewState} from './review.ts'
 import s from './genie.module.css'
 import {OTHER_STARTERS} from '../../../src/agent/starters.ts'
 import {ThemeToggle} from '../../ThemeToggle.tsx'
+import {MainNav} from '../MainNav.tsx'
 import {Icon,type IconName} from '../../icons.tsx'
 import {bestVoice,DEFAULT_VOICE_PREFS,installedVoices,naturalSupport,readVoicePrefs,recognitionCtor,speakable,voiceAction,VOICE_NOTE,VOICE_PREFS_KEY,type NaturalSupport,type Recognition,type VoicePrefs} from './voice.ts'
 import {createNaturalVoice,naturalCached,type NaturalVoice} from './naturalVoice.ts'
@@ -30,48 +33,6 @@ const stepIcon:Record<TraceRow['tool'],IconName>={search_restaurants:'search',ge
 const spiceWord=(n:number)=>n<=0?'Not spicy':n<=2?'Mild':n===3?'Medium':'Spicy'
 const labels={veg:'Vegetarian',nonveg:'Non-vegetarian',egg:'Contains egg',eggetarian:'Eggetarian',jain:'Jain'}
 const tags=(values:string[])=>values.map(v=>v.replaceAll('_',' ')).join(', ')
-
-const STEPS=['PLACED','ACCEPTED','PREPARING','OUT_FOR_DELIVERY','DELIVERED'] as const
-const stepLabel:Record<string,string>={PLACED:'Placed',ACCEPTED:'Accepted',PREPARING:'Preparing',OUT_FOR_DELIVERY:'On the way',DELIVERED:'Delivered',CANCELLED:'Cancelled'}
-const clock=(iso:string|null)=>iso&&Number.isFinite(Date.parse(iso))?new Date(iso).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}):null
-
-// R31 (G3): live status pushed by /api/track (Server-Sent Events). Display only; order actions still go through chat.
-function OrderTracker({id}:{id:string}) {
-  const [frame,setFrame]=useState<TrackFrame|null>(null)
-  // Rendered only after a chat turn in the browser, so the capability check runs client-side.
-  const [note,setNote]=useState(()=>typeof EventSource==='undefined'?'Live tracking is unavailable here. Ask Genie to track the order.':'Connecting to live tracking…')
-  useEffect(()=>{
-    if (typeof EventSource==='undefined') return
-    const source=new EventSource('/api/track?order='+encodeURIComponent(id))
-    source.addEventListener('status',e=>{
-      try {
-        const next=JSON.parse((e as MessageEvent<string>).data) as TrackFrame
-        if (next.order_id===id && typeof next.status==='string' && Array.isArray(next.timeline)) {setFrame(next);setNote('Live')}
-      } catch {/* ignore a malformed frame */}
-    })
-    source.addEventListener('end',()=>{setNote('Final status');source.close()})
-    source.addEventListener('problem',e=>{
-      let message='Live tracking stopped. Ask Genie to track the order.'
-      try {const m=JSON.parse((e as MessageEvent<string>).data).message;if (typeof m==='string') message=m} catch {/* keep default */}
-      setNote(message);source.close()
-    })
-    source.onerror=()=>setNote(n=>n==='Final status'?n:'Reconnecting…')
-    return ()=>source.close()
-  },[id])
-  const status=frame?.status
-  const reached=new Set(frame?.timeline.filter(t=>t.reached).map(t=>t.status))
-  const eta=clock(frame?.estimated_delivery_at??null)
-  return <article className={s.tracker} aria-label="Live tracking for your order">
-    <div className={s.cardHead}><Icon name="package" size={18}/><h2>Your order</h2>
-      <span className={s.badge} data-status={status??'PENDING'}>{status?stepLabel[status]??status:'Waiting'}</span></div>
-    {status==='CANCELLED'?<p>This order was cancelled.</p>:<ol className={s.steps}>
-      {STEPS.map(step=><li key={step} data-reached={reached.has(step)||undefined} aria-current={status===step?'step':undefined}>{stepLabel[step]}</li>)}
-    </ol>}
-    <small aria-live="polite">{note}{eta&&status!=='DELIVERED'&&status!=='CANCELLED'?' · Estimated arrival '+eta:''} · Simulated order</small>
-    {/* The order id is internal; it stays reachable (for "track <id>") but folded away. */}
-    <details className={s.ref}><summary>Order reference</summary><code>{id}</code></details>
-  </article>
-}
 
 // R33: the cart panel shows at most one status card (the most important), then a compact list of what is applied.
 // Full explanations are folded into native <details>, which are keyboard and screen-reader accessible.
@@ -155,17 +116,23 @@ export default function Genie() {
   // One request at a time per session epoch (CX-29). An account change or unmount aborts the request in flight,
   // and its late result or events are never displayed.
   const [guard]=useState(sessionGuard)
-  async function send(text:string,label?:string) {
-    if (text && !ready?.model) return
+  // R59: Stop. working: the message in flight (Stop shows only for a message, never for the read-only sync); stopping
+  // marks that this request was aborted by Stop, so its end resyncs instead of being ignored.
+  const [working,setWorking]=useState('')
+  const stopping=useRef(false)
+  const quiet=useRef(false)
+  /** keep: a read-only resync that keeps the transcript (after Stop); a busy server answer is returned, not shown. */
+  async function send(text:string,label?:string,from?:'review',keep=false) {
+    if (text && !ready?.model) return null
     const turn=guard.begin()
-    if (!turn) return
-    setBusy(true)
-    setShown(old=>begin(old,text,label??commandLabel(text,names)))
-    setMessage('')
-    if (!text) setAvailability({kind:'checking',ready:null})
+    if (!turn) return null
+    setBusy(true);setWorking(text)
+    setShown(old=>keep?{...old,from:old.rows.length,turnCart:null}:begin(old,text,label??commandLabel(text,names)))
+    if (!keep) setMessage('')
+    if (!text&&!keep) setAvailability({kind:'checking',ready:null})
     // Bounded: a stream that never ends settles as interrupted. A failed message keeps only this turn's
     // streamed outcome and warns; account failures clear everything. Nothing is retried.
-    const result=await request({fetch:(input,init)=>fetch(input,init),message:text,cursor:ready?.cursor??'',
+    const result=await request({fetch:(input,init)=>fetch(input,init),message:text,cursor:ready?.cursor??'',...(from?{from}:{}),
       signal:turn.signal,deadlineMs:text?DEADLINE.message:DEADLINE.sync,current:turn.current,
       receive:event=>{
         // R43: the server closes the host's group link when an order is placed; forget it in this tab too.
@@ -173,12 +140,39 @@ export default function Genie() {
         setShown(old=>receive(old,event))
       }})
     turn.end()
-    if (!result) return
+    if (!result) {
+      if (stopping.current) {stopping.current=false;setBusy(false);setWorking('');void afterStop()}
+      return null
+    }
+    // A resync that met the stopped turn still finishing (409) or a dropped connection is retried by afterStop.
+    if (keep&&result.kind!=='ready') {setBusy(false);setWorking('');return result}
     setShown(old=>settle(old,text,result))
     if (result.kind==='ready'&&result.ready.starters?.length) setStarters(result.ready.starters)
     setAvailability(result)
-    setBusy(false)
+    setBusy(false);setWorking('')
+    return result
   }
+  function stopTurn() {
+    if (!working||stopping.current) return
+    stopping.current=true;quiet.current=true;voiceTurn.current=false
+    if (!guard.stop()) {stopping.current=false;return}
+    hush()
+  }
+  // After Stop: what streamed stays, a running step shows as not confirmed, and the cart and session are re-read from
+  // the server (the stopped turn may still be finishing there, so a busy answer is retried a few times).
+  async function afterStop() {
+    setShown(old=>stopped(old))
+    for (const wait of [250,600,1200,2500,4000]) {
+      await new Promise(r=>setTimeout(r,wait))
+      const r=await send('',undefined,undefined,true)
+      if (r?.kind==='ready') {setShown(old=>stopSynced(old,true));quiet.current=false;return}
+      if (r&&r.kind!=='stale'&&r.kind!=='interrupted') break
+    }
+    setShown(old=>stopSynced(old,false));quiet.current=false
+  }
+  // Escape stops too (the message box is disabled while Genie works, so this listens on the window).
+  const onEscape=useEffectEvent((e:KeyboardEvent)=>{if (e.key==='Escape'&&working&&!e.defaultPrevented) stopTurn()})
+  useEffect(()=>{if (!working) return;const f=(e:KeyboardEvent)=>onEscape(e);window.addEventListener('keydown',f);return ()=>window.removeEventListener('keydown',f)},[working])
   const sync=useEffectEvent(()=>void send(''))
   // R58: while a group link is open, friends' changes refresh this cart on their own (a read-only request that never
   // runs a turn or touches options and approvals) and appear in the chat as short activity lines.
@@ -365,6 +359,7 @@ export default function Genie() {
   // A reply is read when read-aloud is on, or when the message itself was spoken.
   const speakTurn=useEffectEvent(()=>{
     const spokenTurn=voiceTurn.current;voiceTurn.current=false
+    if (quiet.current) return // R59: a stopped turn (and its resync) is not read aloud
     if (aloud||spokenTurn) speak(speakable(rows.slice(shown.from)))
   })
   useEffect(()=>{if (wasBusy.current&&!busy) speakTurn();wasBusy.current=busy},[busy])
@@ -402,6 +397,47 @@ export default function Genie() {
   const lastPreview=rows.findLastIndex(r=>r.type==='preview')
   const previewOpen=lastPreview>=0 && !rows.slice(lastPreview+1).some(r=>r.type==='user')
   const canChat=!busy && !!ready?.model
+  // R59: Review order (?view=review). Opened by the cart's button (openedAt: the row where that press starts) or by any
+  // review the chat streams (a typed "checkout"); "Back to chat" closes it at the current row (closedAt), so only a
+  // newer review opens it again. Derived from rows, so no effect has to copy state around.
+  const [openedAt,setOpenedAt]=useState<number|null>(null)
+  const [closedAt,setClosedAt]=useState(0)
+  const closedFrom=closedAt<=rows.length?closedAt:0 // a new chat or account change empties the rows
+  const reviewFrom=openedAt!==null&&openedAt>=closedFrom?openedAt:lastPreview>=closedFrom&&ready?.checkout?lastPreview:null
+  const reviewing=reviewFrom!==null&&!!ready?.model
+  const review=reviewing?reviewState(rows,reviewFrom,cart,busy):null
+  function openReview() {
+    if (!canChat) return
+    setOpenedAt(rows.length)
+    void send('checkout','Review order','review')
+  }
+  function closeReview() {
+    setOpenedAt(null);setClosedAt(rows.length)
+  }
+  // The address bar follows the view, so Back on a phone leaves the review and a reload or link can open it.
+  const wasReviewing=useRef(false)
+  useEffect(()=>{
+    const url=new URL(window.location.href),here=url.searchParams.get('view')==='review'
+    if (reviewing&&!wasReviewing.current) {
+      if (!here) {url.searchParams.set('view','review');window.history.pushState({review:true},'',url)}
+      document.getElementById('review-title')?.focus()
+    } else if (!reviewing&&wasReviewing.current&&here) {url.searchParams.delete('view');window.history.replaceState(null,'',url)}
+    wasReviewing.current=reviewing
+  },[reviewing])
+  const onPop=useEffectEvent(()=>{if (reviewing&&new URLSearchParams(window.location.search).get('view')!=='review') closeReview()})
+  useEffect(()=>{window.addEventListener('popstate',onPop);return ()=>window.removeEventListener('popstate',onPop)},[])
+  // From the group page's "Review and place order" (/genie?view=review): open the review once the session is ready.
+  const [askedReview,setAskedReview]=useState(()=>typeof window!=='undefined'&&new URLSearchParams(window.location.search).get('view')==='review')
+  const startAsked=useEffectEvent(()=>{
+    if (!askedReview||busy||availability.kind==='checking') return
+    setAskedReview(false)
+    if (ready?.model&&ready.checkout&&cart?.items.length) openReview()
+    else {const url=new URL(window.location.href);url.searchParams.delete('view');window.history.replaceState(null,'',url)}
+  })
+  useEffect(()=>{const id=setTimeout(()=>startAsked(),0);return ()=>clearTimeout(id)},[availability,busy,askedReview])
+  // While the review is open, re-read the cart (read-only) so a change elsewhere, such as a friend's dish, shows at once.
+  const reviewPoll=useEffectEvent(()=>{if (document.visibilityState==='visible') void refreshCart()})
+  useEffect(()=>{if (!reviewing) return;const id=setInterval(()=>reviewPoll(),5000);return ()=>clearInterval(id)},[reviewing])
   const chipsShown=canChat&&!shown.warning&&rows.at(-1)?.type!=='user'&&rows.some(r=>r.type==='user')&&(ready?.next?.length??0)>0
   // R44: the predicted next message, shown greyed in the empty message box; Tab (or →) puts it in the box to edit or send.
   const guess=chipsShown&&ready?.guess&&ready.next?.[0]===ready.guess?ready.guess:null
@@ -416,10 +452,17 @@ export default function Genie() {
   const suggestions=starters??[...OTHER_STARTERS]
   return <main className={s.page}>
     <header><Link href="/" className={s.brand}><span className={s.mark} aria-hidden="true"><Icon name="sparkles" size={16}/></span> <b className={s.name}>Twiggy Genie</b></Link>
-      <div className={s.end}><nav aria-label="Main"><Link href="/genie" aria-current="page">Genie</Link><Link href="/account">Delivery profile</Link></nav>
+      <div className={s.end}><MainNav/>
         <ProfileBadge/><ThemeToggle/></div></header>
-    <div className={s.workspace}>
-      <section className={s.chat} aria-label="Chat with Genie">
+    <div className={s.workspace} data-review={reviewing||undefined}>
+      {review&&<ReviewOrder state={review} cart={cart} group={groupMode} canAct={canChat}
+        addedBy={shared&&group.group?dishId=>(line=>line&&line.added.length>0&&<small className={s.addedBy}>{line.added.map(a=><Who key={a.key} view={group.group!} person={a}/>)}{addedBy(line,group.group!)}</small>)(group.group!.cart.items.find(l=>l.dish_id===dishId)):undefined}
+        closing={'summary' in review&&review.summary?.closing?<ClosingNote closing={review.summary.closing}/>:undefined}
+        onPlace={again=>void send('yes',again?'Yes, confirm again':'Place order')}
+        onReviewAgain={openReview} onBack={closeReview}
+        onCancel={()=>{closeReview();void send('no','Cancel the review')}}/>}
+      {/* Kept mounted while reviewing (hidden), so the conversation, the message box and voice keep their state. */}
+      <section className={s.chat} aria-label="Chat with Genie" hidden={reviewing}>
         {cart&&<a href="#cart" className={s.cartJump}><Icon name="cart" size={16}/> Cart{count?' · '+count+(count===1?' item':' items')+' · '+money(cart.total):' · empty'}</a>}
         <div ref={log} role="log" aria-live="polite" className={s.log}>
           {!rows.some(r=>r.type==='user') && <div className={s.intro}>
@@ -437,6 +480,7 @@ export default function Genie() {
             const {row:r,key:i}=item
             if (r.type==='order') return <OrderTracker key={i} id={r.order_id}/>
             if (r.type==='group') return <p className={s.groupNote} key={i}><Icon name="users" size={14}/>{r.text}</p>
+            if (r.type==='stopped') return <p className={s.stopped} key={i} data-synced={r.synced===null?undefined:String(r.synced)}><Icon name="square" size={13}/>{stoppedText(r.synced)}</p>
             if (r.type==='trace') return null
             if (r.type==='choices') return <ol className={s.choices} key={i}>{r.choices.map(c=>
               <li key={c.id} data-dish={c.id}>
@@ -463,6 +507,7 @@ export default function Genie() {
               {i===lastPreview&&previewOpen&&ready?.model&&<div className={s.actions}>
                 <button type="button" disabled={!canChat} onClick={()=>void send('yes',r.again?'Yes, confirm again':'Place order')}>{r.again?'Confirm again':'Place order'} · {money(r.summary.total)}</button>
                 <button type="button" className={s.secondary} disabled={!canChat} onClick={()=>void send('no','Cancel the review')}>Cancel</button>
+                {ready.checkout&&<button type="button" className={s.secondary} onClick={()=>{setOpenedAt(null);setClosedAt(0)}}>Open review</button>}
               </div>}
             </article>
             // data-text keeps the exact text sent or received; the bubble shows the customer-facing version (R41).
@@ -474,7 +519,9 @@ export default function Genie() {
           {/* R44: when the AI wrote them, the first chip is its prediction of your next message (also shown in the box). */}
           {chipsShown&&
             <div className={s.chips} aria-label="Suggested next">{ready!.next!.map(text=>
-              <button type="button" key={text} className={text===guess?s.likely:undefined} onClick={()=>void send(text)}>
+              <button type="button" key={text} className={text===guess?s.likely:undefined}
+                // R59: "Preview all items" opens Review order (every line and price, then Place order), not a chat card.
+                onClick={()=>{if (text===PREVIEW_ALL&&ready?.checkout&&cart?.items.length) openReview(); else void send(text)}}>
                 {text===guess&&<Icon name="sparkles" size={13}/>}{text}</button>)}</div>}
           {shown.warning && <p role="alert" className={s.warning}>{WARNINGS[shown.warning]}</p>}
         </div>
@@ -483,7 +530,8 @@ export default function Genie() {
             <span>Ordering is paused in this chat. Remove items, view your cart, or start fresh.</span>
             <button type="button" disabled={busy} onClick={newChat}>Start new chat</button>
           </div>}
-          {playing&&<VoicePlaying paused={held} elapsed={played.elapsed} total={played.total} onPause={togglePause}/>}
+          {playing&&<VoicePlaying paused={held} elapsed={played.elapsed} total={played.total} onPause={togglePause}
+            onClose={()=>{hush();setVoiceNote(aloud?'Stopped reading this reply. Voice responses are still on.':'Stopped reading this reply.');aloudButton.current?.focus()}}/>}
           {panel==='offer'&&<VoiceOffer mode={voice.kind==='loading'?'loading':'asking'}
             loaded={voice.kind==='loading'?voice.loaded:0} total={voice.kind==='loading'?voice.total:0}
             onDownload={offerDownload} onLater={offerLater} onClose={closeVoice}/>}
@@ -508,8 +556,11 @@ export default function Genie() {
                 aria-label={'Voice responses, '+(voice.kind==='loading'?'loading':aloud?'on':'off')} onClick={onSpeaker}>
                 <Icon name={aloud||voice.kind==='loading'?'volume':'volumeOff'} size={18}/></button>
               <span role="tooltip" className={s.tip}>Voice responses ({voice.kind==='loading'?'Loading':aloud?'On':'Off'})</span></span>}
-            <button disabled={!message.trim()||busy||!ready?.model} className={s.send} title="Send">
-              {busy?<Icon name="loader" size={18} className={s.spin}/>:<Icon name="arrowUp" size={18}/>}<span className={s.sr}>Send</span></button>
+            {/* R59: while Genie works on a message, Send becomes Stop (Escape works too). */}
+            {busy&&working?<button type="button" className={s.stopButton} onClick={stopTurn} aria-label="Stop Genie’s response" title="Stop (Esc)">
+              <Icon name="square" size={15}/>Stop</button>
+            :<button disabled={!message.trim()||busy||!ready?.model} className={s.send} title="Send">
+              {busy?<Icon name="loader" size={18} className={s.spin}/>:<Icon name="arrowUp" size={18}/>}<span className={s.sr}>Send</span></button>}
           </form>
           <div className={s.under}>
             <div role="status" className={s.notice}>{voiceNote||view.notice}</div>
@@ -524,6 +575,11 @@ export default function Genie() {
         {group.cancelled&&!groupMode&&<CancelledNote done={group.cancelled} onClose={group.clearCancelled}/>}
         {groupMode&&<GroupDetails link={group.link} group={group.group} note={group.note} failed={group.failed} hasItems={!!cart?.items.length} onRetry={group.retry}/>}
         {groupMode&&group.banner&&<AddedBanner change={group.banner} onClose={group.dismiss}/>}
+        {/* R59: where the group is ordering from, and its menu in the chat (adds go into this shared cart, host rules apply). */}
+        {shared&&group.group&&<div className={s.groupFrom}>
+          <span><Icon name="utensils" size={15}/> Ordering from <strong>{group.group.restaurant}</strong></span>
+          {ready?.model&&<button type="button" className={s.secondary} disabled={!canChat} onClick={()=>{closeReview();void send('browse group menu','Browse menu')}}>
+            <Icon name="search" size={15}/>Browse menu</button>}</div>}
         {!cart?<div className={s.empty}>{availability.kind==='checking'&&<div className={s.skeleton} aria-hidden="true"><span/><span/></div>}<p>{view.cart||'Checking your cart…'}</p></div>:<>
           {groupMode&&<p className={s.sharedHead}>Shared cart ({count} {count===1?'item':'items'})</p>}
           {ready?.model&&ready.checkout&&!group.link&&<ModeSwitch mode={group.mode} busy={busy} onChoose={group.choose}/>}
@@ -541,7 +597,7 @@ export default function Genie() {
             <strong className="num">{money(item.line_total)}</strong></div>)}
           {cart.items.length>0&&<div className={s.total}><span>Total</span><b className="num">{money(cart.total)}</b></div>}
           <BudgetBar total={cart.total} budget={cart.budget} disabled={busy} saved={budgetSaved===cart.budget?budgetSaved:null} onApply={ready?.model||availability.kind==='ready'?applyBudget:undefined}/>
-          {ready?.model&&ready.checkout&&cart.items.length>0&&<button type="button" className={cart.blocked?s.ghost:s.primary} disabled={!canChat} onClick={()=>void send('checkout')}><Icon name="receipt" size={16}/>{groupMode?'Review and place order (host only)':'Review order'}</button>}
+          {ready?.model&&ready.checkout&&cart.items.length>0&&<button type="button" className={cart.blocked?s.ghost:s.primary} disabled={!canChat} onClick={openReview}><Icon name="receipt" size={16}/>{groupMode?'Review and place order (host only)':'Review order'}</button>}
           {shared&&<CancelGroup busy={busy} onConfirm={group.cancel}/>}
           <Status cart={cart} caps={{chat:!!ready?.model,checkout:!!ready?.model&&!!ready.checkout}}/>
           <Restrictions cart={cart}/>

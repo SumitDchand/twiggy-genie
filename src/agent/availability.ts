@@ -55,8 +55,8 @@ function validLines(items:unknown,total:unknown) {
 function validCart(c:unknown) {
   if (!record(c)||!amount(c.version)||!amount(c.budget)||typeof c.blocked!=='boolean'||
       !validLines(c.items,c.total)||!record(c.restrictions)) return false
-  const {saved,chat,blockedItems}=c.restrictions
-  return Array.isArray(blockedItems)&&blockedItems.every(dish)&&
+  const {saved,chat,blockedItems,guestDiet}=c.restrictions
+  return Array.isArray(blockedItems)&&blockedItems.every(dish)&&(guestDiet===undefined||(Array.isArray(guestDiet)&&guestDiet.every(dish)))&&
     record(saved)&&member(DIETS,saved.diet)&&tags(ALLERGENS,saved.allergens)&&typeof saved.unknown==='boolean'&&
     record(chat)&&tags(DIETS,chat.diets)&&tags(ALLERGENS,chat.allergens)&&typeof chat.unverified==='boolean'&&
     (chat.clarifyFood===undefined||text(chat.clarifyFood))&&(chat.clarifyRequest===undefined||chat.clarifyRequest===true)&&(chat.etaMinutes===undefined||amount(chat.etaMinutes))
@@ -82,7 +82,7 @@ function validFrame(e:unknown):e is Event {
       const p=e.summary
       return typeof e.again==='boolean'&&record(p)&&Array.isArray(p.items)&&p.items.length>0&&
         validLines(p.items,p.total)&&text(p.address)&&amount(p.eta)&&text(p.expires)&&Number.isFinite(Date.parse(p.expires))&&
-        tags(['ABOVE_2000','OVER_BUDGET'],p.reasons)&&
+        tags(['ABOVE_2000','OVER_BUDGET'],p.reasons)&&(p.restaurant===undefined||text(p.restaurant))&&
         (p.closing===undefined||(record(p.closing)&&text(p.closing.restaurant)&&typeof p.closing.at==='string'&&
           /^\d{2}:\d{2}$/.test(p.closing.at)&&amount(p.closing.minutes)&&p.closing.minutes>=1&&p.closing.minutes<=60))
     }

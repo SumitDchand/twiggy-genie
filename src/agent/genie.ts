@@ -3,6 +3,7 @@ import {fitsTaste,frequent,preferenceTurn,rank,tastes,updateTastes,usual as usua
 import type {OrderView} from '../domain/checkout-types.ts'
 import type {CartView,DishView,GetMenuOutput,SearchRestaurantsInput,SearchRestaurantsOutput,ToolName} from '../domain/types.ts'
 import type {Cart,Choice,Event,GenieModel,ModelInput,Proposal,Summary,Tools,WriterInput} from './contract.ts'
+import {PREVIEW_ALL} from './contract.ts'
 import {weatherCuisine,weatherReason,type Weather} from './weather.ts'
 import {GENERAL_CHIPS,generalPair,LOW_MOOD,mergeChips,ORDER_TALK,type SuggestInput} from './suggest.ts'
 import {budgetChange,cartData,coverAllergens,eligible,foodOnly,limits,lines,nonnegative,normalizeLexicon,nothingToAvoid,pausesForAllergy,requestedConflict,restrict,tagBanned,unfamiliarWords} from './safety.ts'
@@ -83,6 +84,9 @@ function suggestInput(level:'full'|'lean',state:Conversation,cart:Cart,said:stri
     pastOrders:state.useHistory?state.recentOrders.length:0,ordered:!!state.lastOrder}
 }
 type ChipContext={model:boolean,checkout:boolean,failed:boolean,mildShown:boolean,said?:string,hour?:number}
+/** R59: code's chips while the "preview all items" question is open; an AI never replaces them. */
+export const REVIEW_CHIPS=[PREVIEW_ALL,'Show my cart'] as const
+const reviewPending=(state:Conversation,cart:Cart,checkout:boolean)=>!!state.reviewAll&&cart.items.length>1&&checkout&&!cart.blocked
 export function nextOptions(state:Conversation,cart:Cart|undefined,o:ChipContext):{defaults:string[],allowed:string[]} {
   const l=state.limits
   const none={defaults:[],allowed:[]}
@@ -90,6 +94,9 @@ export function nextOptions(state:Conversation,cart:Cart|undefined,o:ChipContext
   if (state.pending) return {defaults:['Yes','No'],allowed:['Yes','No']}
   if (cart.restrictions.saved.unknown) return none
   if (state.quantityFor) return {defaults:['1','2'],allowed:['1','2']}
+  // R59: Genie just asked to keep every item before a review (R42). The first chip continues to that review: a preview
+  // only (the review page in the browser); placing still needs its own Place order / yes against an unchanged cart.
+  if (reviewPending(state,cart,o.checkout)) return {defaults:[...REVIEW_CHIPS],allowed:[...REVIEW_CHIPS]}
   const empty=!cart.items.length
   const canCheckout=!empty&&o.checkout&&!cart.blocked
   const track=o.checkout&&state.lastOrder?['Where is my order?']:[]
@@ -125,7 +132,22 @@ type Options = {
   weather?:()=>Promise<Weather|null>
   /** R56: group links are switched on (checkout on and TWIGGY_GROUPS not off). Omitted: follows checkout. */
   groups?:boolean
+  /**
+   * R59: this "checkout" came from the review page's button, which shows every line, its quantity and price before the
+   * Place order button. That page is the "keep every item" choice R42 asks for in chat, so its question is skipped; a
+   * typed "checkout" still gets it. Placement still needs its own yes, against an unchanged cart.
+   */
+  reviewPage?:boolean
+  /**
+   * R59: the signed-in host's open group link, read from the server (survives a refresh), or null when there is none.
+   * Throws when it can't be read. A menu request during a group order shows that link's restaurant.
+   */
+  activeGroup?:()=>Promise<{restaurantId:string}|null>
 }
+// R59: a menu request ("what's on the menu", "add more dishes") and the group cart's own "Browse menu" button.
+const menuWords=/\b(?:menu|browse|add (?:more |some )?(?:dishes|items|food)|what (?:else )?(?:can|could) (?:i|we) (?:add|order|get))\b/
+const groupMenuWords=/^browse (?:the )?group menu$/
+const groupLost='I couldn’t restore your group order’s restaurant, so I won’t guess one. Open your group cart to check the group order, or name a restaurant.'
 const validId=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(v)
 const dishId=(v:unknown):v is string=>typeof v==='string'&&/^D\d{4}$/.test(v)
 const restaurantId=(v:unknown):v is string=>typeof v==='string'&&/^R\d{3}$/.test(v)
@@ -380,7 +402,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
   // A single available menu item must not turn a request for an alternative into an add.
   const wording=message.normalize('NFKC').toLowerCase().trim().replace(/\s+/g,' ')
     .replace(/[.!?]+$/,'').replace(/^please,? /,'').replace(/,? please$/,'')
-  const command=/^(?:add \d+ d\d{4}|set d\d{4} to \d+|remove d\d{4}|yes|no|checkout|start new chat|use order history|stop using order history|reset tastes)?$/.test(wording)
+  const command=/^(?:add \d+ d\d{4}|set d\d{4} to \d+|remove d\d{4}|yes|no|checkout|start new chat|use order history|stop using order history|reset tastes|browse group menu)?$/.test(wording)
   const weather=opts.weather&&!command?await opts.weather().catch(()=>null):null
   // R34: an offered swap is used only by the very next turn; anything else withdraws it.
   let replacing=state.replace
@@ -676,7 +698,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       if (!(opts.groups??tools.checkout)) return say('Group orders aren’t available on this site right now. You can still order for everyone yourself: ask for the dishes and portions, for example “2 veg biryani”.'+split+approvalNote)
       const place=plainName(raw.restaurant_name,'')
       if (cart.items.length) return say('You can start one now: tap Group order in the cart panel and share the invite link that appears. '+
-        'Friends sign in, join with their name and add dishes'+(place?' from '+place:'')+'; their own diet and allergy tags are checked too, and you see who added what. '+
+        'Friends sign in, join with their name and add dishes'+(place?' from '+place:'')+'; each friend’s dishes are checked against their own saved diet and allergies, your allergy rules still apply to the whole order, and you see who added what. '+
         'Only you review and place the order, which closes the link; you can also cancel the group order early.'+split+approvalNote)
       return say('Here’s how a group order works: tap Group order in the cart panel and add one dish (the group orders from that restaurant), then share the invite link that appears. '+
         'Friends sign in, join with their name and add dishes, and you see who added what. Only you review and place the order.'+split+approvalNote+
@@ -947,6 +969,8 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       step&&cart.items.some(i=>i.dish_id===step[1].toUpperCase())?{tool:'add_to_cart',mode:'set',quantity:Number(step[2]),dish_id:step[1].toUpperCase()}:
       corrected?{tool:'add_to_cart',mode:'set',quantity:corrected.quantity,dish_id:corrected.id}:
       reviewWords.test(message)?{tool:'preview_order'}:
+      // R59: the group cart's "Browse menu" button; the restaurant comes from the active group below, never from a guess.
+      groupMenuWords.test(wording)?{tool:'clarify',slot:'restaurant'}:
       // R35: exact commands need no planner call (they are what any planner proposes for them). Each still goes
       // through selection, quantity, menu, limit and consent checks below.
       // The rule planner keeps its R34 path (it is free, and its tests exercise proposal validation on these words).
@@ -1035,6 +1059,23 @@ export async function turn(state:Conversation,input:string,opts:Options) {
     // suggestion, "didn't catch that") gets the app's fixed explanation. A named dish or cuisine still searches.
     if (groupQuestion.test(wording)&&!comparison&&!swapRequest&&(p.tool==='reply'||p.tool==='clarify'||
         (p.tool==='suggest'&&!p.query&&!p.cuisine)||(p.tool==='search_restaurants'&&!p.args.query&&!p.args.cuisine))) return groupAnswer()
+    // R59: during a group order a menu request shows the group's restaurant, read from the server, so it still works
+    // after a refresh (when no restaurant was chosen in this chat). A named dish or cuisine still searches; a specific
+    // restaurant the planner resolved is kept. If the group can't be read, or the cart is from another restaurant, say
+    // so rather than guess. Adding from the menu is the ordinary add (the host's rules), into the shared cart.
+    const groupMenu=groupMenuWords.test(wording)
+    let groupFrom=false
+    if (opts.activeGroup&&!comparison&&!swapRequest&&(groupMenu||(menuWords.test(wording)&&(p.tool==='clarify'||p.tool==='reply'||
+        (p.tool==='suggest'&&!p.query&&!p.cuisine)||(p.tool==='search_restaurants'&&!p.args.query&&!p.args.cuisine)||
+        (p.tool==='get_menu'&&!restaurantId(p.restaurant_id)))))) {
+      let active:{restaurantId:string}|null
+      try {active=await opts.activeGroup()} catch {signal.throwIfAborted();return say(groupLost)}
+      if (active) {
+        if (!restaurantId(active.restaurantId)||(raw.restaurant_id&&raw.restaurant_id!==active.restaurantId)) return say(groupLost)
+        p={tool:'get_menu',restaurant_id:active.restaurantId}
+        groupFrom=true
+      } else if (groupMenu) return say('You don’t have an active group order, so there’s no group menu to open. Ask for a dish, a cuisine or a restaurant instead.')
+    }
     if (p.tool==='reply') {
       // R35: talk without acting. Help and off-topic replies are always templates; small talk may use the planner's
       // own sentence if it passes checkedReply. Cart and approval notes are always added by code.
@@ -1110,7 +1151,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       // Preexisting partial carts are indistinguishable from deliberate multi-line carts.
       // Require a fresh choice derived from server state.
       // This authorizes only a preview. Placement still requires its own explicit yes.
-      if (cart.items.length>1 && !reviewWords.test(message)) {
+      if (cart.items.length>1 && !reviewWords.test(message) && !(opts.reviewPage && message==='checkout')) {
         clearChoices()
         state.reviewAll=snapshot
         // R42: names, not dish ids (group orders make multi-item carts common). Catalogue names are checked by plainName.
@@ -1137,8 +1178,10 @@ export async function turn(state:Conversation,input:string,opts:Options) {
         Number.isSafeInteger(soon.minutes_left)&&(soon.minutes_left as number)>=1&&(soon.minutes_left as number)<=60&&
         typeof preview.restaurant_name==='string'&&/^[\p{L}\p{N} &'(),.-]{1,60}$/u.test(preview.restaurant_name)?
         {restaurant:preview.restaurant_name,at:soon.closes_at,minutes:soon.minutes_left as number}:undefined
+      // R59: the review page names the restaurant, when the server's name is a plain name.
+      const restaurant=typeof preview.restaurant_name==='string'&&/^[\p{L}\p{N} &'(),.-]{1,60}$/u.test(preview.restaurant_name)?preview.restaurant_name:undefined
       const summary={items:cart.items,total:cart.total,eta:preview.eta_minutes,address:preview.delivery_address.label,
-        expires:preview.expires_at,reasons,...(closing?{closing}:{})}
+        expires:preview.expires_at,reasons,...(restaurant?{restaurant}:{}),...(closing?{closing}:{})}
       state.pending={kind:'place',confirmation:preview.confirmation_id,snapshot,preview:summary,deadline}
       action='preview'
       emit({type:'preview',summary,again:false})
@@ -1378,7 +1421,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       const from=[...new Set(state.choices.map(c=>c.restaurant))].flatMap(id=>seen.has(id)?[{id,...seen.get(id)!}]:[])
       const named=(filters.cuisine!==undefined||filters.min_rating!==undefined||/\brestaurants?\b/.test(wording))&&from.length>0
       const kind=filters.cuisine?plainName(filters.cuisine,'')+' ':''
-      const where=named?' from '+from.length+' '+kind+'restaurant'+(from.length===1?'':'s')+(filters.min_rating!==undefined?' rated '+filters.min_rating+'+':'')+': '+
+      const where=groupFrom?' from your group order’s restaurant (dishes you add go into the shared cart)':named?' from '+from.length+' '+kind+'restaurant'+(from.length===1?'':'s')+(filters.min_rating!==undefined?' rated '+filters.min_rating+'+':'')+': '+
         from.slice(0,4).map(r=>r.name+' ('+r.rating.toFixed(1)+'★'+(kind?'':', '+r.cuisine)+')').join(', ')+(from.length>4?' and '+(from.length-4)+' more':''):''
       // R35: the search also matches restaurant names, so say when no shown dish is itself what was asked for.
       const nameless=p.tool==='search_restaurants'&&queryWords.length>0&&!state.choices.some(c=>nameHas(c.name))&&typeof p.args.query==='string'
@@ -1571,7 +1614,8 @@ export async function turn(state:Conversation,input:string,opts:Options) {
     // R44: the AI writes the chips and predicts the next message, unless code must decide them (an approval or a
     // quantity question, any pause or safety question, a failed turn) or quota is nearly gone (suggest.ts).
     const suggester=model?.suggester
-    const level=suggester&&latestCart&&!syncTurn&&!signal.aborted&&!failed&&state.next.length&&!state.pending&&!state.quantityFor?
+    const level=suggester&&latestCart&&!syncTurn&&!signal.aborted&&!failed&&state.next.length&&!state.pending&&!state.quantityFor&&
+      !reviewPending(state,latestCart,tools.checkout)?
       suggester.tier():'off'
     if (suggester&&latestCart&&level!=='off') {
       const input=suggestInput(level,state,latestCart,message,action,{meal:mealFor(now()).meal,weather:weather?.kind,more:!!state.more?.left})

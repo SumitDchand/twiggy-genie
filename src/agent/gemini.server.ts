@@ -1,7 +1,7 @@
 // Unwired Node-only candidate. No environment lookup, implicit fetch, default model or SDK.
 import {Buffer} from 'node:buffer'
 import {versions} from 'node:process'
-import {CONSENT_PROMPTS,NEXT_PROMPTS,type GenieModel,type ModelInput,type NextPrompt,type Proposal} from './contract.ts'
+import {CODE_ONLY_PROMPTS,NEXT_PROMPTS,type GenieModel,type ModelInput,type NextPrompt,type Proposal} from './contract.ts'
 import {CUISINES} from '../domain/types.ts'
 import {modelError} from './failover.ts'
 
@@ -23,7 +23,7 @@ const cuisine:Field={type:'string',maxLength:40}
 const money=integer(1000000)
 // R35 hybrid chips: optional, only on the three actions that end with a reply the user can follow up.
 // R37: never the consent answers (Yes, No): only code offers those, and only while an approval is pending.
-const next:Field={type:'array',items:{type:'string',enum:NEXT_PROMPTS.filter(p=>!(CONSENT_PROMPTS as readonly string[]).includes(p))},maxItems:2}
+const next:Field={type:'array',items:{type:'string',enum:NEXT_PROMPTS.filter(p=>!(CODE_ONLY_PROMPTS as readonly string[]).includes(p))},maxItems:2}
 export const actions:Record<Proposal['tool'],Action>={
   clarify:{description:'Ask one question if the request is ambiguous.',
     properties:{slot:choice('dish','quantity','restaurant','request')},required:['slot']},

@@ -11,6 +11,8 @@ export type Cart = {
     saved:{diet:Diet,allergens:Allergen[],unknown:boolean,acknowledged:boolean},
     chat:{diets:Diet[],allergens:Allergen[],unverified:boolean,clarifyFood?:string,clarifyRequest?:true,etaMinutes?:number},
     blockedItems:string[],
+    /** R59: group-order lines outside the host's diet, allowed because guests added them (held to the guest's own diet). */
+    guestDiet?:string[],
   },
 }
 export type Choice = {
@@ -21,6 +23,7 @@ export type Choice = {
 }
 // R37: closing is present only when the restaurant's listed hours end within 60 minutes (from preview_order).
 export type Summary = {items:Line[],total:number,eta:number,address:string,expires:string,reasons:string[],
+  restaurant?:string, // R59: the restaurant's plain name, for the review page
   closing?:{restaurant:string,at:string,minutes:number}}
 export type Event =
   | {type:'trace',tool:ToolName,status:'calling'|'ok'|'refused'|'unknown'}
@@ -39,10 +42,16 @@ export type Event =
 /** R35: the closed list of suggested next prompts. Each is a command the controller handles without guessing. */
 export const NEXT_PROMPTS=['Add the first one','Something mild','Surprise me','Checkout','Show my cart','Where is my order?','1','2','Yes','No','Show more',
   // R44: code's mood, history and rotating general chips (suggest.ts GENERAL_CHIPS).
-  'Something sweet','Something spicy','Healthy options','Chinese food','My usual'] as const
+  'Something sweet','Something spicy','Healthy options','Chinese food','My usual',
+  // R59: only while Genie's "keep every item?" question is open (genie.ts REVIEW_CHIPS); never an AI pick.
+  'Preview all items'] as const
 /** R37: answers to a pending approval. Only code offers them, only while that approval is pending; an AI planner can
  *  never pick them (they are not in its chip list). */
 export const CONSENT_PROMPTS=['Yes','No'] as const
+/** R59: chips only code offers (an AI planner's chip list leaves these out, like CONSENT_PROMPTS). */
+export const CODE_ONLY_PROMPTS=['Yes','No','Preview all items'] as const
+/** R59: the chip that continues Genie's "keep every item?" question; in the browser it opens Review order. */
+export const PREVIEW_ALL='Preview all items'
 export type NextPrompt=typeof NEXT_PROMPTS[number]
 
 // The model proposes one next action. Only the controller can authorize a placement or cancellation.

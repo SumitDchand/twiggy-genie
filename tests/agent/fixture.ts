@@ -85,16 +85,18 @@ export function fixture(qty=0,budget=2000) {
     }
   }}
   const state=newConversation()
+  // R59: extra turn options a test sets (reviewPage, activeGroup).
+  const options:Partial<Parameters<typeof turn>[2]>={}
   async function send(message:string,p?:Proposal) {
     // A deterministic guard can resolve this turn without consulting the model.
     // Never apply the skipped proposal to the next user message.
     if (p) queue.push(p)
     const start=events.length
     await turn(state,message,{model,tools,now:()=>stats.time,signal:new AbortController().signal,
-      emit:event=>events.push(event),profileVersion:stats.profile})
+      emit:event=>events.push(event),profileVersion:stats.profile,...options})
     if (p && queue.at(-1)===p) queue.pop()
     return events.slice(start)
   }
   const argsFor=(name:ToolName)=>calls.filter(c=>c.tool===name).map(c=>c.args)
-  return {send,state,queue,events,inputs,tools,model,argsFor,stats,dishes,cart,previewExtra,searchExtra}
+  return {send,state,queue,events,inputs,tools,model,argsFor,stats,dishes,cart,previewExtra,searchExtra,options}
 }

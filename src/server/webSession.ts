@@ -21,6 +21,16 @@ export function webUser(store:ReturnType<typeof postgresAccounts>) {
   }
 }
 
+/** R59: the signed-in person for read-only pages (/api/orders): their user id and login name only, or null. */
+export function webAccount(store:ReturnType<typeof postgresAccounts>) {
+  return async (req:Request,site:string)=>{
+    const bearer=cookieBearer(req,site)
+    if (!bearer) return null
+    const current=await store.current(createHash('sha256').update(bearer).digest('hex'))
+    return current?{userId:current.profile.userId,name:current.username??'You'}:null
+  }
+}
+
 export function webSession(store:ReturnType<typeof postgresAccounts>,checkout:boolean) {
   return async (req:Request,site:string)=>{
     const bearer=cookieBearer(req,site)

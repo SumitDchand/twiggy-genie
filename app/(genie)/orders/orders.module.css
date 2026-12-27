@@ -1,0 +1,53 @@
+/* R59: Orders. Composes the Genie tokens; no raw colours. Two columns on wide screens (list, details), one on phones. */
+.wrap {width:min(93%,76rem);margin:auto;padding:1.25rem 0 2rem}
+.head h1 {font-size:clamp(1.6rem,3vw,2.2rem);line-height:1.15;letter-spacing:-.03em;margin:.4rem 0 .2rem}
+.muted {color:var(--muted);margin:.2rem 0 .6rem}
+.small {font-size:.82rem;color:var(--muted)}
+.panel {background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-xl);box-shadow:var(--shadow);padding:clamp(1rem,2.6vw,1.5rem);min-width:0}
+.panel > svg {color:var(--brand)}
+.panel h2 {margin:.2rem 0 .4rem}
+.inline {width:auto}
+.filters {display:flex;flex-wrap:wrap;gap:.5rem;margin:.6rem 0 1rem}
+.filters button {min-height:2.75rem;padding:.4rem 1rem;border-radius:var(--radius-full);border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);
+  font:inherit;font-weight:600;cursor:pointer}
+.filters button:hover {border-color:var(--brand)}
+.filters button[aria-pressed=true] {background:var(--brand);border-color:var(--brand);color:var(--on-brand)}
+.filters button:focus-visible,.row:focus-visible {outline:2px solid var(--focus);outline-offset:2px}
+.layout {display:grid;grid-template-columns:minmax(0,1fr) minmax(20rem,42%);gap:1.25rem;align-items:start}
+.lists {display:grid;gap:1rem;min-width:0}
+.group h2 {display:flex;align-items:center;gap:.5rem;font-size:1rem;margin:0 0 .5rem}
+.count {display:inline-grid;place-items:center;min-width:1.5rem;padding:0 .4rem;border-radius:var(--radius-full);background:var(--sunken);color:var(--muted);font-size:.78rem;font-weight:700}
+.list {list-style:none;margin:0;padding:0;display:grid;gap:.5rem}
+.row {position:relative;display:grid;gap:.3rem;width:100%;text-align:left;font:inherit;color:var(--ink);cursor:pointer;
+  background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-lg);padding:.8rem 2.4rem .8rem 1rem;min-height:3rem}
+.row:hover {border-color:var(--line-strong)}
+.row[aria-current=true] {border:2px solid var(--brand);background:var(--brand-soft);padding:calc(.8rem - 1px) calc(2.4rem - 1px) calc(.8rem - 1px) calc(1rem - 1px)}
+.rowTop {display:flex;justify-content:space-between;gap:.75rem;min-width:0}
+.rowTop strong {overflow-wrap:anywhere}
+.rowMeta {display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .7rem;color:var(--muted);font-size:.82rem}
+.rowMeta > span:first-child {margin-left:0}
+.rowItems {color:var(--muted);font-size:.85rem;overflow-wrap:anywhere}
+.type {display:inline-flex;align-items:center;gap:.25rem;font-weight:600}
+.type[data-type=group] {color:var(--brand)}
+.chev {position:absolute;right:.8rem;top:50%;transform:translateY(-50%);color:var(--muted)}
+.note {display:flex;gap:.4rem;align-items:flex-start;color:var(--muted);font-size:.85rem;margin:0}
+.note svg {flex:none;margin-top:.15rem}
+.details {position:sticky;top:5rem}
+.details:focus {outline:none}
+.details h2 {font-size:1.35rem;margin:.5rem 0 .7rem}
+.details article {margin:0 0 .8rem;max-width:none;box-shadow:none}
+.steps {display:grid;gap:.5rem;margin-bottom:.8rem}
+.steps > span {justify-self:start;margin:0}
+.steps p {margin:0}
+.facts {display:grid;grid-template-columns:auto 1fr;gap:.45rem 1rem;margin:0 0 .9rem;padding:.8rem 1rem;border:1px solid var(--line);border-radius:var(--radius-md);background:var(--sunken)}
+.facts dt {display:flex;align-items:center;gap:.4rem;color:var(--muted)}
+.facts dt svg {color:var(--brand)}
+.facts dd {margin:0;font-weight:600;overflow-wrap:anywhere}
+.people {display:flex;flex-wrap:wrap;gap:.4rem .8rem;margin:0 0 .8rem}
+.person {display:inline-flex;align-items:center;gap:.35rem;font-size:.88rem}
+.itemsTitle {display:flex;align-items:center;gap:.5rem;font-size:1rem;margin:.4rem 0}
+.items {list-style:none;margin:0;padding:0}
+.items li {display:flex;justify-content:space-between;gap:.75rem;padding:.45rem 0;border-bottom:1px solid var(--line)}
+.items li > span {min-width:0;overflow-wrap:anywhere}
+.items small {display:block;color:var(--muted);font-size:.8rem}
+@media(max-width:52rem){ .layout{grid-template-columns:1fr} .details{position:static;scroll-margin-top:1rem} }

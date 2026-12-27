@@ -4,10 +4,11 @@ import { inspectCatalog } from '@/db/seed-input'
 import styles from './preview.module.css'
 import Link from 'next/link'
 import { ThemeToggle } from '../ThemeToggle.tsx'
+import { MainNav } from './MainNav.tsx'
 
 const features = [
   ['Ask in plain words', 'English or a little Hinglish: “veg biryani under ₹300”, “kam teekha paneer”. Genie asks when something is unclear.'],
-  ['You approve every order', 'Genie shows a preview with items, total and ETA. Nothing is placed until you say yes, and orders above ₹2,000 need a second yes.'],
+  ['You approve every order', 'Preview items, total and estimated delivery time (ETA). Nothing is ordered until you approve; over ₹2,000 needs a second yes.'],
   ['Your restrictions come first', 'Diet and allergen tags from your profile filter results. Menu tags cannot verify every ingredient, so Genie never calls a dish safe.'],
   ['Works with other assistants', 'The same tools are available over MCP, with the same confirmation rules.'],
 ]
@@ -20,7 +21,7 @@ export default function Home() {
       <header className={styles.bar}>
         <Link href="/" className={styles.brand}><span aria-hidden="true">✳</span> <b className={styles.name}>Twiggy Genie</b></Link>
         <div className={styles.end}>
-          <nav aria-label="Main"><Link href="/genie">Genie</Link><Link href="/account">Delivery profile</Link></nav>
+          <MainNav />
           <ThemeToggle />
         </div>
       </header>

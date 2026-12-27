@@ -381,6 +381,7 @@ export function cartData(raw:CartView,l:Limits):Cart {
   const banned=tagBanned(profile,l)
   const blockedItems=raw.items.filter(i=>allergy||i.allowed!==true||restrictedLine(i,l)||
     !Array.isArray(i.allergens)||i.allergens.some(a=>banned.includes(a))).map(i=>i.dish_id)
+  const guestDiet=raw.items.filter(i=>i.guest_diet===true&&i.allowed===true).map(i=>i.dish_id)
   const chatAllergens=ALLERGENS.filter(a=>l.allergens.has(a)||((l.covered??[]).includes(a)&&!profile.allergens.includes(a)))
   return {items,version:raw.version,total:raw.total,budget:raw.budget,
     restrictions:{
@@ -390,6 +391,7 @@ export function cartData(raw:CartView,l:Limits):Cart {
         ...(l.unclear?{clarifyRequest:true as const}:{}),
         ...(l.etaMinutes!==undefined?{etaMinutes:l.etaMinutes}:{})},
       blockedItems,
+      ...(guestDiet.length?{guestDiet}:{}),
     },
     // R34: an open question (Limits.unclear) is not a restriction, but checkout still waits for the answer.
     blocked:raw.checkout_blocked||allergy||l.hold||!!l.amount||!!l.unclear||blockedItems.length>0}

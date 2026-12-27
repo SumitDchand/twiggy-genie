@@ -38,7 +38,7 @@ test('with a dish in the cart: start now, from that restaurant, no question', as
   f.model.conversational=true
   const out=text(await f.send('I want to order as a group',{tool:'reply',intent:'help'}))
   assert.match(out,/^You can start one now: tap Group order in the cart panel and share the invite link that appears\./)
-  assert.match(out,/their own diet and allergy tags are checked too, and you see who added what/)
+  assert.match(out,/each friend’s dishes are checked against their own saved diet and allergies, your allergy rules still apply to the whole order, and you see who added what/)
   assert.match(out,/cancel the group order early/)
   assert.equal(questions(out),0)
   assert.deepEqual(writes(f),[])

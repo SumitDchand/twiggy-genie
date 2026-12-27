@@ -7,10 +7,7 @@
 .page a { color:inherit; }
 .bar { position:sticky; top:0; z-index:5; display:flex; justify-content:space-between; align-items:center; gap:1rem;
   padding:.85rem max(4%,calc((100% - 62rem)/2)); background:var(--header-bg); backdrop-filter:blur(10px); border-bottom:1px solid var(--line); }
-.bar nav { display:flex; gap:1.1rem; font-size:.92rem; align-items:center; }
 .bar .end { display:flex; align-items:center; gap:1rem; }
-.bar nav a { text-decoration:none; color:var(--muted); font-weight:600; white-space:nowrap; }
-.bar nav a:hover { color:var(--ink); }
 .brand { display:flex; align-items:center; gap:.5rem; font-size:1.12rem; font-weight:750; letter-spacing:-.02em; text-decoration:none; }
 .brand .name { font-weight:inherit; }
 .brand span { display:grid; place-items:center; width:1.9rem; height:1.9rem; border-radius:.6rem; background:var(--brand); color:var(--on-brand); }
@@ -31,7 +28,7 @@
 .secondary:hover { border-color:var(--brand); background:var(--brand-soft); }
 .features { list-style:none; padding:0; margin:0 0 2.6rem; display:grid; grid-template-columns:repeat(auto-fit,minmax(13rem,1fr)); gap:.8rem; }
 .features li { background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-xl); padding:1rem 1.1rem;
-  box-shadow:var(--shadow); }
+  box-shadow:var(--shadow); min-width:0; overflow-wrap:break-word; }
 .features strong { display:block; margin-bottom:.3rem; }
 .features p { margin:0; color:var(--muted); font-size:.92rem; }
 .sheet table { width:100%; border-collapse:separate; border-spacing:0; font-variant-numeric:tabular-nums; background:var(--surface);
@@ -45,4 +42,4 @@
 .sheet tfoot th, .sheet tfoot td { border-bottom:0; }
 .fine { color:var(--muted); font-size:.85rem; margin-top:.8rem; }
 /* R38: phones keep the header on one row (see genie.module.css). */
-@media(max-width:34rem){ .bar .name{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap} .bar nav{gap:.7rem;font-size:.85rem} .bar .end{gap:.7rem} }
+@media(max-width:34rem){ .bar .name{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap} .bar .end{gap:.7rem} }

@@ -10,11 +10,13 @@ import type {Allergen, Diet} from '../../../src/domain/types.ts'
 import {readChat, type Availability, type Update} from '../../../src/agent/availability.ts'
 
 /** Server-backed facts behind a preview. Never a safety claim; see checkLines. */
-export type Checks = {diet:Diet, allergens:Allergen[], chatOnly:boolean}
+export type Checks = {diet:Diet, allergens:Allergen[], chatOnly:boolean, guestDiet?:number}
 type Preview = Extract<Event, {type:'preview'}>
 export type Row = Exclude<Event, {type:'done'|'cart'|'preview'}> | (Preview & {checks:Checks|null}) | {type:'user', text:string, label?:string}
   /** R58: a friend's change to a shared group cart ("Aman added Veg Manchurian."), added by the page, never by Genie. */
   | {type:'group', text:string}
+  /** R59: the person pressed Stop. synced: the cart was re-read from the server afterwards (null while it is being re-read). */
+  | {type:'stopped', synced:boolean|null}
 export type Warning = 'uncertain'|'reloaded'|'profile'
 /** from: index of this turn's first row. turnCart: the cart streamed in this turn, if any. */
 export type Shown = {rows:Row[], cart:Cart|null, warning:Warning|null, from:number, turnCart:Cart|null}
@@ -50,8 +52,9 @@ export function checksFor(cart:Cart|null, summary:Summary):Checks|null {
   if (!cart || cart.blocked || cart.restrictions.saved.unknown || cart.restrictions.blockedItems.length) return null
   if (cart.total !== summary.total || !same(cart.items, summary.items)) return null
   const {saved, chat} = cart.restrictions
+  const guests = cart.restrictions.guestDiet?.length ?? 0
   return {diet:saved.diet, allergens:[...saved.allergens],
-    chatOnly:chat.diets.length > 0 || chat.allergens.length > 0 || chat.etaMinutes !== undefined}
+    chatOnly:chat.diets.length > 0 || chat.allergens.length > 0 || chat.etaMinutes !== undefined, ...(guests ? {guestDiet:guests} : {})}
 }
 
 const diets:Record<Diet, string> = {veg:'vegetarian', nonveg:'non-vegetarian', eggetarian:'eggetarian', jain:'Jain'}
@@ -61,7 +64,11 @@ export function checkLines(checks:Checks|null):string[] {
   const limit = 'Allergen tags come from the menu and may be incomplete. A dish with no tags may still contain allergens, and tags cannot verify kitchen cross-contact.'
   if (!checks) return ['Restriction check details aren’t available for this review.', limit]
   return [
-    'Checked by the server for this review: no item conflicts with your saved diet (' + diets[checks.diet] + ').',
+    // R59: in a group order a guest's dish is held to that guest's diet; the line says so instead of claiming it fits yours.
+    checks.guestDiet ? 'Checked by the server for this review: your own dishes fit your saved diet (' + diets[checks.diet] + '). ' +
+      (checks.guestDiet === 1 ? '1 dish your group added is' : checks.guestDiet + ' dishes your group added are') +
+      ' outside it, allowed because the person who added it is checked against their own saved diet.'
+      : 'Checked by the server for this review: no item conflicts with your saved diet (' + diets[checks.diet] + ').',
     checks.allergens.length ? 'No item has a menu tag for your saved allergens: ' + checks.allergens.map(a => a.replaceAll('_', ' ')).join(', ') + '.'
       : 'You have no saved allergens, so no allergen tags were checked.',
     ...(checks.chatOnly ? ['Limits you gave only in this chat are applied by Genie, not by this server check.'] : []),
@@ -116,12 +123,42 @@ export function sessionGuard() {
         end() { if (active === controller) active = null }}
     },
     change() { epoch++; active?.abort(); active = null },
+    /**
+     * R59: Stop. Aborts only the request in flight (its late events are never shown, as for any aborted request); the
+     * epoch stays, so the page can resync in the same session. Whatever the server already committed stays committed.
+     */
+    stop() { if (!active) return false; active.abort(); return true },
   }
+}
+
+/** R59: what the page says after Stop. It never claims that something already done was undone. */
+export function stoppedText(synced:boolean|null) {
+  const stands = 'Anything Genie had already finished, such as a cart change or an order, still stands'
+  if (synced === null) return 'Stopped. ' + stands + '. Checking your cart…'
+  return synced ? 'Stopped. ' + stands + ': your cart shows the latest from the server, and Orders lists any order.'
+    : 'Stopped. ' + stands + '. Your cart couldn’t be re-read: refresh it before continuing, and check Orders.'
+}
+
+/**
+ * R59: the rows after Stop. This turn's rows stay (what streamed before Stop is real); a step still marked as running is
+ * shown as not confirmed, since it may or may not have finished; the stop note is added once.
+ */
+export function stopped(s:Shown):Shown {
+  const rows = s.rows.map(r => r.type === 'trace' && r.status === 'calling' ? {...r, status:'unknown' as const} : r)
+  return {...s, rows:[...rows, {type:'stopped', synced:null}], turnCart:null}
+}
+/** R59: the outcome of the resync after Stop, on the latest stop note. */
+export function stopSynced(s:Shown, synced:boolean):Shown {
+  const at = s.rows.findLastIndex(r => r.type === 'stopped')
+  if (at < 0) return s
+  return {...s, rows:s.rows.map((r, i) => i === at ? {type:'stopped', synced} : r)}
 }
 
 type Request = {
   fetch:typeof fetch, message:string, cursor:string, signal:AbortSignal,
   deadlineMs:number, current:()=>boolean, receive:(event:Update)=>void,
+  /** R59: the review page's own "Review order" button (sent only with the exact checkout command). */
+  from?:'review',
 }
 /**
  * One bounded chat request. Returns null if the caller aborted it or the session changed (current() false):
@@ -141,7 +178,7 @@ export async function request(o:Request):Promise<Availability|null> {
   try {
     result = await Promise.race([stopped, (async () => {
       const response = await o.fetch('/api/chat', {method:'POST', redirect:'error', cache:'no-store',
-        body:new URLSearchParams({message:o.message, cursor:o.cursor}), signal})
+        body:new URLSearchParams({message:o.message, cursor:o.cursor, ...(o.from ? {from:o.from} : {})}), signal})
       return readChat(response, event => { if (!signal.aborted && o.current()) o.receive(event) })
     })()])
   } catch {

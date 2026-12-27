@@ -39,3 +39,17 @@ test('the meter is sign-up only, accessible, and never sends or stores the passw
   const mod = fs.readFileSync(new URL('../../app/(genie)/passwordStrength.ts', import.meta.url), 'utf8')
   assert.doesNotMatch(mod, /fetch|localStorage|sessionStorage|console\.|document\.cookie/)
 })
+
+test('R59 sign-up can show the password: masked by default, a labelled toggle, masked again on submit and mode switch', () => {
+  const page = fs.readFileSync(new URL('../../app/(genie)/account/page.tsx', import.meta.url), 'utf8')
+  assert.match(page, /const \[showPassword,setShowPassword\]=useState\(false\)/, 'masked by default')
+  assert.match(page, /type=\{mode==='signup'&&showPassword\?'text':'password'\}/, 'only sign-up can unmask; log-in stays masked')
+  assert.match(page, /<label htmlFor="account-password">Password<\/label>/, 'the field keeps its visible label')
+  assert.match(page, /<button type="button" className=\{styles\.reveal\} aria-controls="account-password"/, 'a real button that does not submit')
+  assert.match(page, /aria-label=\{showPassword\?'Hide password':'Show password'\}/, 'its name says what it does')
+  assert.match(page, /aria-live="polite">\{showPassword\?'Your password is shown\.':'Your password is hidden\.'\}/, 'the state change is announced')
+  assert.match(page, /spellCheck=\{false\}/, 'shown text is not sent to a spelling service')
+  assert.match(page, /if \(busy\) return\n    setShowPassword\(false\)/, 'masked again on submit')
+  assert.match(page, /setDraft\(\{username:'',password:''\}\);setShowPassword\(false\)/, 'masked again when switching to log-in')
+  assert.match(page, /aria-describedby=\{mode==='signup'\?'password-strength':undefined\}/, 'the strength meter stays attached')
+})

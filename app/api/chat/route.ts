@@ -7,7 +7,7 @@ import {postgresPreferenceStore} from '../../../src/agent/memoryStore.ts'
 import {modelFromEnv} from '../../../src/server/model.server.ts'
 import {checkoutEnabled} from '../../../src/server/features.ts'
 import {openMeteo} from '../../../src/agent/weather.ts'
-import {postgresGroups} from '../../../src/db/groups.ts'
+import {activeGroupOf,postgresGroups} from '../../../src/db/groups.ts'
 
 export const runtime='nodejs'
 const origin=process.env.APP_ORIGIN || (process.env.NODE_ENV==='development'?'http://127.0.0.1:3000':undefined)
@@ -32,4 +32,6 @@ export const POST=createChat({
   ...(process.env.TWIGGY_WEATHER==='off'?{}:{weather:openMeteo(globalThis.fetch)}),
   // R43: placing an order closes the host's open group link (best effort; chat ignores failures, e.g. no tg_groups table).
   orderPlaced:userId=>postgresGroups(database).close(userId,new Date()),
+  // R59: a menu request during a group order shows the group's restaurant (read from tg_groups, so it survives a refresh).
+  ...(checkout&&process.env.TWIGGY_GROUPS!=='off'?{activeGroup:activeGroupOf(database)}:{}),
 })
