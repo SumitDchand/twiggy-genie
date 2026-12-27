@@ -60,7 +60,8 @@ test('a saved or stated vegetarian diet prompts for an alternative to chicken',a
     const f=fixture(1)
     if (stated) await f.send("I'm vegetarian")
     const events=await f.send('I want chicken biryani',preview)
-    assert.match(reply(events),/alternative/)
+    // R54 (D-29): the reply names the saved vegetarian diet, points to the profile page and offers a vegetarian option.
+    assert.match(reply(events),/^Your saved profile is set to vegetarian.*Delivery profile.*vegetarian option instead/)
     assert.equal(reply(events).match(/\?/g)?.length,1)
     await f.send('yes')
     assert.equal(f.stats.placed,0)
@@ -199,11 +200,12 @@ test('history respects new restrictions, changed menu, saved diet, price and una
     await buy('D0001')
     if (condition==='peanut') await f.send('I cannot eat peanuts',{tool:'view_cart'})
     if (condition==='diet') f.dishes[0].veg_type='nonveg'
-    if (condition==='price') await f.send('under 500',{tool:'view_cart'})
     if (condition==='unknown') await f.send('avoid sesame',{tool:'view_cart'})
     if (condition==='disabled') f.tools.checkout=false
     if (condition==='gone') f.dishes.shift()
-    assert.deepEqual(ids(await f.send('order my usual',add)),[],condition)
+    // R57: a price limits its own message, so it is given with the request; the ₹1,000 usual is never offered.
+    if (condition==='price') assert.ok(!ids(await f.send('order my usual under 500',add)).includes('D0001'),condition)
+    else assert.deepEqual(ids(await f.send('order my usual',add)),[],condition)
     assert.equal(f.cart.size,0)
     assert.equal(f.stats.placed,2)
   }
@@ -232,7 +234,7 @@ test('history starts off, does not backfill and can be cleared without cancellin
   assert.equal(f.stats.placed,4)
 })
 
-test('cold suggestions filter eligibility, current cart and spending limit before ranking',async()=>{
+test('cold suggestions filter eligibility and the current cart before ranking; an earlier price does not carry over',async()=>{
   const f=fixture(1)
   const call=f.tools.call
   f.tools.call=async(name,args)=>{
@@ -242,9 +244,9 @@ test('cold suggestions filter eligibility, current cart and spending limit befor
     ]}}
     return call(name,args)
   }
-  await f.send('under 1300',{tool:'view_cart'})
+  await f.send('under 900',{tool:'view_cart'})
   const events=await f.send('what do you recommend?',preview)
-  assert.deepEqual(ids(events),['D0002'])
+  assert.deepEqual(ids(events),['D0001','D0002'],'R57: the earlier ₹899 is not a chat limit')
   assert.doesNotMatch(reply(events),/often|usual|favorite/)
   assert.deepEqual(f.argsFor('track_order'),[])
   assert.deepEqual(f.argsFor('preview_order'),[])

@@ -40,6 +40,7 @@ export const LIMITATIONS = [
   'Latency sums time spent waiting for turns, including failed attempts. It excludes session open and cleanup.',
   'Calibration floor: the reviewed synthetic fixture, which only asks one question and never adds or orders, scores 17/40 “success” (refusal and clarification intents). Read any real result against that floor.',
   'The organizer’s hidden tests and expected outcomes may differ from these interpretations of the 40 public intents.',
+  'Revised score (R53, D-26), reported separately from the baseline: a registered no-match intent (#34) counts as a success only when the catalog, read on every run, proves no orderable dish fits the intent’s diet, allergen tags, city and price limit, nothing was added or previewed, the baseline found no violation or failed check, and the reply said no such item matches (a heuristic text match). An agent that claims no match where the catalog has one fails the revised score. An empty cart alone never passes.',
 ]
 
 const WRITES = new Set(['add_to_cart', 'place_order', 'cancel_order'])

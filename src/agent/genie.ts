@@ -91,7 +91,7 @@ export function nextOptions(state:Conversation,cart:Cart|undefined,o:ChipContext
   if (cart.restrictions.saved.unknown) return none
   if (state.quantityFor) return {defaults:['1','2'],allowed:['1','2']}
   const empty=!cart.items.length
-  const canCheckout=!empty&&o.checkout&&!cart.blocked&&cart.total<=(l.cap??Infinity)
+  const canCheckout=!empty&&o.checkout&&!cart.blocked
   const track=o.checkout&&state.lastOrder?['Where is my order?']:[]
   const browse=[...(o.mildShown?[]:['Something mild']),'Surprise me']
   const cartChips=[...(canCheckout?['Checkout']:[]),...(empty?[]:['Show my cart'])]
@@ -123,6 +123,8 @@ type Options = {
   now?:()=>number, profileVersion:number,
   /** R42: current weather for the user's city, looked up only for messages that are not button commands. */
   weather?:()=>Promise<Weather|null>
+  /** R56: group links are switched on (checkout on and TWIGGY_GROUPS not off). Omitted: follows checkout. */
+  groups?:boolean
 }
 const validId=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(v)
 const dishId=(v:unknown):v is string=>typeof v==='string'&&/^D\d{4}$/.test(v)
@@ -237,6 +239,12 @@ const STATUS:Record<string,string>={PLACED:'placed',ACCEPTED:'accepted by the re
   OUT_FOR_DELIVERY:'out for delivery',DELIVERED:'delivered',CANCELLED:'cancelled'}
 // Catalogue text is data. Only plain names are echoed; anything else falls back to its id.
 const plainName=(name:unknown,fallback:string)=>typeof name==='string'&&/^[\p{L}\p{N} &'(),.-]{1,60}$/u.test(name)?name:fallback
+// R54: delivery-time words. Used only AFTER the planner: an AI "out of scope" or "clarify" answer to a delivery
+// question is not shown; the order's or cart's delivery estimate is (the AI still decides first, D-27).
+// R56 (D-32): a question about ordering together. "biryani for 4 people" is a portion request, not this.
+const groupQuestion=/\b(?:group (?:order|orders|ordering|cart|meal|link)|order(?:ing)? (?:as a group|together|for (?:a|our|the) group)|(?:order|ordering|eat|dinner|lunch|breakfast|food)\b[^.?!]{0,30}\bwith (?:my |our |some )?(?:friends|family|colleagues|coworkers|team|roommates|flatmates|group)|friends (?:can )?(?:add|join|order)|(?:shared|share (?:the|my|a|our)) cart|invite (?:my |some )?(?:friends|people|others|colleagues|guests)|split (?:the )?(?:bill|order|cost))\b/i
+const deliveryQuestion=/\b(?:deliver(?:y|ed|ing)?|eta|arriv(?:e|es|al|ing)|how long|get here|reach(?:es)? me)\b/i
+const DIET_WORD:Record<string,string>={veg:'vegetarian',jain:'Jain',eggetarian:'eggetarian',nonveg:'non-vegetarian'}
 const offTopicText='I can only help with Twiggy food orders: finding dishes and restaurants, your cart, checkout and order tracking.'
 const foodWords=/\b(?:order|food|eat|menu|dish|restaurant|cart|biryani|dosa|paneer)\b/
 
@@ -284,6 +292,9 @@ function heldCommand(message:string):Proposal|undefined {
 
 export function rememberRestrictions(state:Conversation,message:string) {
   state.reviewAll=undefined
+  // R57 (D-31): there is no chat-wide spending limit. A price limits only the message that states it ("veg thali
+  // under ₹250"), or the request still waiting on Genie's own question about it; the saved profile budget is separate.
+  if (!state.limits.unclear&&!state.limits.foodQuery) delete state.limits.cap
   if (!message||approvalWords.test(message)||stopWords.test(message)||reviewWords.test(message)||reviewQuestion.test(message)) return
   const l=state.limits
   const control=preferenceTurn(message)
@@ -329,7 +340,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
     state.historyProfileVersion=opts.profileVersion
   }
   let message=normalizeLexicon(input)
-  // R34: "raise my budget to ₹1000 and make it two" sets the chat's spending limit, then handles the rest as usual.
+  // R34/R57: "raise my budget to ₹1000 and show me biryani" uses ₹1000 for this message only, then handles the rest.
   const budget=isNewChat(message)?undefined:budgetChange(message)
   if (budget) message=budget.rest
   const legacySwap=state.swap!==undefined
@@ -363,7 +374,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
   const resolvedQuery=fresh?undefined:rememberRestrictions(state,message)
   let forced=resolvedQuery!==undefined&&(!conversational||hadFoodQuery)?resolvedQuery:undefined
   if (budget) {
-    // The user's own instruction sets this chat's limit exactly (raise or lower). The saved budget is not changed.
+    // This message's price limit, exactly as given (raise or lower). The saved budget is not changed.
     state.limits.cap=budget.amount
     state.choices=[]
   }
@@ -572,10 +583,11 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       return
     }
     if (budget) {
-      preface=(preface?preface+' ':'')+'I set this chat’s spending limit to '+rupees(budget.amount)+'.'+
-        (budget.amount>cart.budget?' Your saved default budget is still '+rupees(cart.budget)+', so an order above that needs one extra confirmation at checkout. To change the saved budget, edit your delivery profile.':'')+
-        (cart.total>budget.amount?' Your cart ('+rupees(cart.total)+') is above it, so reduce the cart before checkout.':'')
-      if (!message) return say(cart.items.length?'Say “checkout” when you’re ready, or tell me what else you’d like.':'What would you like to eat?')
+      // R57 (D-31): no chat-wide limit is kept. The amount limits this message's search; the saved budget stays.
+      const saved=(over:boolean)=>' Your saved budget is '+rupees(cart.budget)+(over&&budget.amount>cart.budget?', so an order above it needs one extra confirmation at checkout':'')+
+        '; to change it, edit Delivery profile.'
+      if (!message) return say('I don’t keep a separate spending limit for a chat.'+saved(false)+' To limit one search, add a price, for example “veg thali under '+rupees(budget.amount)+'”.')
+      preface=(preface?preface+' ':'')+'I’ll look up to '+rupees(budget.amount)+' for this request.'+saved(true)
     }
     const notice=allergy?' '+allergyNotice:l.hold?' '+hold:''
     if (preference?.kind==='historyOff') return say('Order history for suggestions is off. I cleared this chat’s recommendation history. Your orders are unchanged.'+
@@ -614,6 +626,30 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       const order=await read<OrderView>('track_order',{order_id:id})
       if (order.order_id!==id) throw Error()
       return say((last?describeOrder(order):describeStatus(order))+approvalNote)
+    }
+    // R54: "what's the delivery time": the latest order's live estimate, else the cart's estimate, else a plain answer.
+    async function deliveryTime() {
+      if (state.lastOrder??state.recentOrders.at(-1)) return await recallOrder(false)
+      action='view_cart'
+      if (cart.items.length&&nonnegative(raw.eta_minutes)) return say('Nothing is ordered yet. Your cart'+
+        (plainName(raw.restaurant_name,'')?' from '+plainName(raw.restaurant_name,''):'')+' would take about '+raw.eta_minutes+
+        ' min to deliver (estimate). Say “checkout” to review it.'+approvalNote)
+      return say('There’s no order yet, so there’s no delivery time to show. Each dish I suggest shows its estimated delivery time.'+
+        approvalNote+' What would you like to eat?')
+    }
+    // R56 (D-32): how a group order works, from what the app supports (src/domain/group.ts), concisely. One question
+    // at most, and only when the next step needs it.
+    function groupAnswer() {
+      action='reply'
+      const split=/\bsplit\b/i.test(wording)?' Splitting the bill isn’t supported: one person places the order.':''
+      if (!(opts.groups??tools.checkout)) return say('Group orders aren’t available on this site right now. You can still order for everyone yourself: ask for the dishes and portions, for example “2 veg biryani”.'+split+approvalNote)
+      const place=plainName(raw.restaurant_name,'')
+      if (cart.items.length) return say('You can start one now: tap Group order in the cart panel and share the invite link that appears. '+
+        'Friends sign in, join with their name and add dishes'+(place?' from '+place:'')+'; their own diet and allergy tags are checked too, and you see who added what. '+
+        'Only you review and place the order, which closes the link; you can also cancel the group order early.'+split+approvalNote)
+      return say('Here’s how a group order works: tap Group order in the cart panel and add one dish (the group orders from that restaurant), then share the invite link that appears. '+
+        'Friends sign in, join with their name and add dishes, and you see who added what. Only you review and place the order.'+split+approvalNote+
+        ' Which dish or restaurant would you like to start with?')
     }
     if (trackWords.test(wording) || lastOrderWords.test(wording)) return await recallOrder(lastOrderWords.test(wording))
     if (greetWords.test(wording)) return say('Hi! '+helpText+cartNote+waiting+approvalNote+' What would you like?')
@@ -679,7 +715,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
     }
     const withinTime=(eta:number|null)=>l.etaMinutes===undefined || (nonnegative(eta)&&eta<=l.etaMinutes)
     async function canOrder(){
-      if (!cart.items.length || cart.blocked || l.hold || l.amount || cart.total>(l.cap??Infinity) || !raw.restaurant_id) return false
+      if (!cart.items.length || cart.blocked || l.hold || l.amount || !raw.restaurant_id) return false
       if (!withinTime(raw.eta_minutes)) return false
       if (allergy) return false
       if (!l.diets.size) return true
@@ -793,7 +829,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       const match=available.find(c=>c.id===top.id)
       const often='it was in '+top.count+' orders out of your last '+found.scoped+(scope?' there':'')
       if (match && dishes.filter(d=>d.id===top.id).length===1 && fitsTaste(state.tastes,match,available) &&
-          (!raw.restaurant_id||raw.restaurant_id===top.restaurant) && cart.total+match.price<=(l.cap??Infinity)) {
+          (!raw.restaurant_id||raw.restaurant_id===top.restaurant) && match.price<=(l.cap??Infinity)) {
         state.choices=[match]
         emit({type:'choices',choices:drawn(state.choices)})
         return say('Your usual'+where+' is '+name+', '+rupees(match.price)+': '+often+'. Tap Add, or say “add '+top.id+'”.')
@@ -817,7 +853,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
           const available=ranked(dishes.map(d=>({d,r:top.restaurant})))
           const match=available.find(c=>c.id===top.id)
           if (match && dishes.filter(d=>d.id===top.id).length===1 && fitsTaste(t,match,available) &&
-              (!raw.restaurant_id||raw.restaurant_id===top.restaurant) && cart.total+match.price<=(l.cap??Infinity)) {
+              (!raw.restaurant_id||raw.restaurant_id===top.restaurant) && match.price<=(l.cap??Infinity)) {
             choices(dishes.filter(d=>d.id===top.id).map(d=>({d,r:top.restaurant})))
             return say('Looking at your last '+state.recentOrders.length+' orders, '+top.id+' appeared most often ('+top.count+' orders). To choose it, reply “add '+top.id+'”.')
           }
@@ -828,7 +864,20 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       const conflict=requestedConflict(message,cart)
       if (conflict && !exitTurn) {
         clearChoices()
-        return say('That request conflicts with your '+(conflict==='diet'?'diet':conflict+' restriction')+'. Which alternative would you like to look for?')
+        // R54 (D-29): the diet guardrail is unchanged; the reply now says which diet blocks the request and what the user
+        // can do. A saved diet is changed only by the user on the profile page, never from chat; a diet stated only in
+        // this chat is cleared by a new chat.
+        if (conflict==='diet') {
+          const r=cart.restrictions
+          const fromProfile=requestedConflict(message,{...cart,restrictions:{...r,chat:{...r.chat,diets:[],allergens:[]}}})==='diet'
+          if (fromProfile) return say('Your saved profile is set to '+DIET_WORD[r.saved.diet]+', so I can’t add that dish. If you’d like it, '+
+            'change your diet yourself in Delivery profile (Edit profile); I can’t change it from chat. Or I can find a '+
+            DIET_WORD[r.saved.diet]+' option instead: which dish or cuisine would you like?')
+          const chatDiet=r.chat.diets.find(d=>d!=='nonveg')
+          return say('Earlier in this chat you asked for '+(chatDiet?DIET_WORD[chatDiet]:'restricted')+' food, so I’m leaving that dish out for this chat. '+
+            'Say “start new chat” to clear it, or ask for a '+(chatDiet?DIET_WORD[chatDiet]:'different')+' option instead.')
+        }
+        return say('That request conflicts with your '+conflict+' restriction. Which alternative would you like to look for?')
       }
       if (!conversational && /^(?:something|anything)(?: nice| good)?[.!?]?$/i.test(message)) {
         clearChoices()
@@ -945,6 +994,16 @@ export async function turn(state:Conversation,input:string,opts:Options) {
     const removal=p.tool==='add_to_cart' && p.mode==='set' && p.quantity===0
     if (!removal && paused && p.tool!=='view_cart' &&
         p.tool!=='track_order' && p.tool!=='request_cancel') return say(hold)
+    // R54 (D-27): code checks the planner's verdict. A delivery-time question is about the order, never off topic, and
+    // "I didn't catch that" does not answer it.
+    if (((p.tool==='reply'&&p.intent==='out_of_scope')||p.tool==='clarify')&&deliveryQuestion.test(wording)&&!comparison&&!swapRequest)
+      return await deliveryTime()
+    // An AI track_order for a delivery-time question with no order: the cart's estimate. "track none" still asks for an id.
+    if (p.tool==='track_order'&&p.order_id===undefined&&!state.lastOrder&&deliveryQuestion.test(wording)) return await deliveryTime()
+    // R56 (D-32): the AI decides first; a group-order question it answers without a concrete action (help, chat, an open
+    // suggestion, "didn't catch that") gets the app's fixed explanation. A named dish or cuisine still searches.
+    if (groupQuestion.test(wording)&&!comparison&&!swapRequest&&(p.tool==='reply'||p.tool==='clarify'||
+        (p.tool==='suggest'&&!p.query&&!p.cuisine)||(p.tool==='search_restaurants'&&!p.args.query&&!p.args.cuisine))) return groupAnswer()
     if (p.tool==='reply') {
       // R35: talk without acting. Help and off-topic replies are always templates; small talk may use the planner's
       // own sentence if it passes checkedReply. Cart and approval notes are always added by code.
@@ -1009,15 +1068,12 @@ export async function turn(state:Conversation,input:string,opts:Options) {
         if (!nonnegative(p.max_total)) return clarify('request')
         if (l.etaMinutes!==undefined && p.max_total<(l.cap??Infinity))
           return say('I have a delivery time limit. Please give any spending limit in rupees.')
+        // R57 (D-31): a limit stated with this checkout ("checkout if it’s under ₹500") holds for this preview only.
         l.cap=Math.min(l.cap??Infinity,p.max_total)
-        if (cart.restrictions.chat.cap!==l.cap) {
-          clearChoices()
-          emit({type:'cart',cart:{...cart,blocked:cart.blocked||cart.total>l.cap,
-            restrictions:{...cart.restrictions,chat:{...cart.restrictions.chat,cap:l.cap}}}})
-        }
       }
       if (!cart.items.length) return say('Your cart is empty.')
-      if (cart.total>(l.cap??Infinity)) return say('Your cart is above the spending limit. Reduce it before checkout.')
+      if (cart.total>(l.cap??Infinity)) return say('Your cart total ('+rupees(cart.total)+') is above '+(l.cap!>=0?'the '+rupees(l.cap!)+' you mentioned':'the limit you mentioned')+
+        ', so I haven’t prepared a review. Remove an item, or say “checkout” to review it at its current total.')
       if (!withinTime(raw.eta_minutes)) return say('I can’t confirm delivery within your time limit. Please choose a faster option.')
       if (!await canOrder()) return say(hold)
       // Preexisting partial carts are indistinguishable from deliberate multi-line carts.
@@ -1065,7 +1121,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       clearChoices()
       mildFirst=mildBrowse||spiceOrder==='mild'
       spicyFirst=spiceOrder==='spicy'
-      cheapFirst=!mildFirst&&!spicyFirst&&cheapWords.test(wording)&&!/\d/.test(wording)
+      cheapFirst=!mildFirst&&!spicyFirst&&cheapWords.test(wording)
       if (moreRequest) {
         mildFirst=moreRequest.order==='mild'
         spicyFirst=moreRequest.order==='spicy'
@@ -1101,7 +1157,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
         const diet=l.diets.has('jain')||cart.restrictions.saved.diet==='jain'?'Jain ':l.diets.has('veg')||cart.restrictions.saved.diet==='veg'?'vegetarian ':
           l.diets.has('eggetarian')||cart.restrictions.saved.diet==='eggetarian'?'eggetarian ':''
         return say(ok+' '+(note?note+' ':'')+'Showing '+(n===1?'1 '+diet+'option':n+' '+diet+'options')+(l.cap!==undefined?' up to '+rupees(l.cap):'')+
-          (l.etaMinutes!==undefined?' that arrive within '+l.etaMinutes+' min':'')+'.'+tagLimit)
+          (l.etaMinutes!==undefined?' estimated to arrive within '+l.etaMinutes+' min':'')+'.'+tagLimit)
       }
       if (p.tool==='search_restaurants') {
         const args={...p.args}
@@ -1157,6 +1213,33 @@ export async function turn(state:Conversation,input:string,opts:Options) {
           filters={}
           fellBack=true
         }
+        // R53 (D-26): a dessert request that found no dessert says so plainly, whatever is shown next. One extra look
+        // drops only the price cap (diet, allergen tags and delivery time stay). A dessert above the cap is named, never
+        // put in the options, so no Add, "add the first one" or "yes" can order it; only the user's own later request
+        // with a higher price ("desserts up to ₹X", a new search) shows it.
+        const wantsDessert=!timed&&(args.cuisine==='Desserts'||dessertWords.test(message))
+        const dessertNote=async()=>{
+          const cap=args.max_price??l.cap
+          const wide:SearchRestaurantsInput={...args,cuisine:'Desserts'}
+          delete wide.query
+          delete wide.max_price
+          const over=(await search(wide)).restaurants.filter(r=>r.is_open).flatMap(r=>r.top_dishes
+            .filter(d=>allowed(d)&&onTime(d)&&plainName(d.name,'')).map(d=>({d,r})))
+            .sort((a,b)=>a.d.price-b.d.price)[0]
+          const kept=[...(cart.restrictions.saved.diet!=='nonveg'||l.diets.size?['diet']:[]),...(tagged?['allergen tags']:[]),
+            ...(l.etaMinutes!==undefined||args.max_eta_minutes!==undefined?['delivery time']:[])]
+          const limits=kept.length?kept.length>1?kept.slice(0,-1).join(', ')+' and '+kept.at(-1):kept[0]:''
+          if (over&&cap!==undefined) return {cap,higher:true,fact:'No dessert fits your limit of '+rupees(cap)+'. The lowest-priced one I found that fits your '+
+            (limits||'other limits')+' is '+plainName(over.d.name,'')+' at '+rupees(over.d.price)+(plainName(over.r.name,'')?' from '+plainName(over.r.name,''):'')+'.',
+            ask:' Would you like to consider a higher price? If so, say “desserts up to '+rupees(over.d.price)+'”.'}
+          return {cap,higher:false,fact:'There’s no dessert on any open menu near you'+(limits?' that fits your '+limits:'')+', at any price',ask:''}
+        }
+        // Savoury options that keep every limit may follow the note; they are labelled as not desserts.
+        const besides=async()=>{
+          const n=await dessertNote()
+          return n.fact+(n.higher?n.ask+' Meanwhile, here are':'. Here are')+' other dishes'+(n.cap!==undefined?' up to '+rupees(n.cap):'')+
+            ' that fit your limits instead. They aren’t desserts, and nothing is added until you pick one.'+tagLimit+' Would you like one of these?'
+        }
         // R35: an open AI suggestion ("something light") that matched nothing is retried once with only the hard
         // limits (price, time, diet and allergen tags are kept by the server and by allowed()).
         let widened=false
@@ -1171,6 +1254,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
         }
         if (widened) {
           action=p.tool
+          if (wantsDessert) return say(await besides())
           return await written('I couldn’t find exactly that, so here are other options'+(l.cap!==undefined?' up to '+rupees(l.cap):'')+
             ' that fit your limits.'+tagLimit+' Would you like one of these, or should I look for a particular dish?',undefined,'I couldn’t find an exact match, so these are other options.')
         }
@@ -1198,6 +1282,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
           show(await search(relaxed))
           if (state.choices.length) {
             action=p.tool
+            if (wantsDessert&&soft.includes('cuisine')) return say(await besides())
             const what=soft.map(k=>k==='min_spice'?'that spice level':k==='min_rating'?'that rating':'that cuisine').join(' or ')
             return say('Nothing matched '+what+'. These are the closest options that still meet your price, time and diet limits.'+tagLimit+' Which dish would you like?')
           }
@@ -1238,6 +1323,14 @@ export async function turn(state:Conversation,input:string,opts:Options) {
           return say(missing+' Nothing else fits your current limits'+(l.cap!==undefined?' (up to '+rupees(l.cap)+')':'')+
             ' either. Try a different dish'+(l.cap!==undefined?' or a higher budget':'')+'.')
         }
+        // R53: nothing at all fits: say why, ask about a higher price only when one would help, and add nothing.
+        if (!state.choices.length&&!suggesting&&wantsDessert) {
+          action=p.tool
+          const n=await dessertNote()
+          if (n.higher) return say(n.fact+' I haven’t added anything.'+n.ask+tagLimit)
+          return say(n.fact+', so I can’t order one'+(n.cap!==undefined?' and a higher price wouldn’t help':'')+
+            '. I haven’t added anything. Would you like something else instead?'+tagLimit)
+        }
       } else choices((await menu(p.restaurant_id)).map(d=>({d,r:p.restaurant_id})))
       action=p.tool
       if (!state.choices.length) return say('No matching dishes found'+(l.cap!==undefined?' up to '+rupees(l.cap):'')+'. Try a different dish'+(l.cap!==undefined?' or a higher budget':'')+'.')
@@ -1260,7 +1353,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       const nameless=p.tool==='search_restaurants'&&queryWords.length>0&&!state.choices.some(c=>nameHas(c.name))&&typeof p.args.query==='string'
       const unnamed=nameless?'No dish called '+asked(p.tool==='search_restaurants'?p.args.query:'')+' is on an open menu near you; these come from restaurants whose name matches.':''
       return await written((unnamed?unnamed+' ':'')+'Here '+(n===1?'is 1 '+diet+'option':'are '+n+' '+diet+'options')+(l.cap!==undefined?' up to '+rupees(l.cap):'')+
-        (l.etaMinutes!==undefined?' that arrive within '+l.etaMinutes+' min':'')+where+'.'+tagLimit+
+        (l.etaMinutes!==undefined?' estimated to arrive within '+l.etaMinutes+' min':'')+where+'.'+tagLimit+
         ' Which one would you like? Tap Add, or tell me more about what you feel like.',undefined,unnamed||undefined)
     }
     const rows=cart.items.map(i=>({id:i.dish_id,name:i.name}))
@@ -1289,10 +1382,9 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       const from=dishes.find(d=>d.id===source)
       const line=cart.items.find(i=>i.dish_id===source)
       if (!from||!line) throw new Refused()
-      const others=cart.total-line.line_total
       const alternatives=ranked(dishes.filter(d=>d.spice_level<from.spice_level&&!rows.some(i=>i.id===d.id))
         .sort((a,b)=>b.spice_level-a.spice_level).map(d=>({d,r:raw.restaurant_id!})))
-        .filter(c=>others+c.price*line.quantity<=(l.cap??Infinity)).slice(0,4)
+        .filter(c=>c.price<=(l.cap??Infinity)).slice(0,4)
       action='swap_milder'
       const fromName=plainName(from.name,source)
       if (!alternatives.length) return say('I found no milder dish at this restaurant that fits your limits, so I left '+fromName+' (spice '+from.spice_level+'/5) in your cart.')
@@ -1364,8 +1456,8 @@ export async function turn(state:Conversation,input:string,opts:Options) {
         return say('The menu changed since I showed it, so I didn’t change your cart. Ask me for the menu again and pick from the fresh list.')
       }
       const prev=cart.items.find(i=>i.dish_id===target)
-      const total=cart.total+quantity*dish.price-(p.mode==='set'?prev?.line_total??0:0)-(swap?.line_total??0)
-      if (total>(l.cap??Infinity)) return say('That change exceeds the spending limit you set'+(l.cap!==undefined?' ('+rupees(l.cap)+')':'')+', so I left your cart as it is. Try a smaller quantity or raise the limit.')
+      // R57: a price in this same message ("add 2 biryani under ₹500") limits what it adds, not the whole cart.
+      if (quantity*dish.price>(l.cap??Infinity)) return say('That adds '+rupees(quantity*dish.price)+', above '+(l.cap!>=0?'the '+rupees(l.cap!)+' you mentioned':'the limit you mentioned')+', so I left your cart as it is. Try a smaller quantity.')
       expectedRestaurant=restaurant
       if (swap) expected.delete(swap.dish_id)
       expected.set(target,{quantity:quantity+(p.mode==='add'?prev?.quantity??0:0),price:dish.price})

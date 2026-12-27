@@ -279,7 +279,7 @@ test('preview checks: only server-checked values, the cross-contact limit, and n
   const w = world()
   await w.previewed()
   const row = previewRow(w.shown)!
-  assert.deepEqual(row.checks, {diet:'veg', allergens:[], cap:null, chatOnly:false})
+  assert.deepEqual(row.checks, {diet:'veg', allergens:[], chatOnly:false})
   const lines = checkLines(row.checks).join(' ')
   assert.match(lines, /saved diet \(vegetarian\)/)
   assert.match(lines, /no saved allergens, so no allergen tags were checked/)
@@ -293,21 +293,20 @@ test('preview checks: only server-checked values, the cross-contact limit, and n
   for (const r of p.shown.rows) if (r.type === 'preview')
     assert.match(checkLines(r.checks).join(' '), /may still contain allergens[\s\S]*cross-contact/)
   assert.equal(p.repo.counts().orders, 0)
-  assert.match(checkLines({diet:'veg', allergens:['peanut'], cap:null, chatOnly:false}).join(' '), /menu tag for your saved allergens: peanut/)
-  // A cap stated in chat is sent as max_total, which the server enforces.
+  assert.match(checkLines({diet:'veg', allergens:['peanut'], chatOnly:false}).join(' '), /menu tag for your saved allergens: peanut/)
+  // R57 (D-31): a price from an earlier message is not a chat limit. The next checkout reviews the cart as it is.
   const c = world()
   assert.ok(ready(await c.send('')))
   await c.send('show menu'); await c.send('add D0005')
   await c.send('under ₹300'); await c.send('checkout')
-  const capped = previewRow(c.shown)?.checks
-  assert.ok(capped, 'preview with a stated cap')
-  assert.equal(capped.cap, 299)
-  assert.match(checkLines(capped).join(' '), /within your ₹299 limit/)
-  assert.ok(checkLines({...capped, chatOnly:true}).some(l => /applied by Genie, not by this server check/.test(l)))
+  const later = previewRow(c.shown)?.checks
+  assert.ok(later, 'preview after an earlier search price')
+  assert.doesNotMatch(checkLines(later).join(' '), /within your|spending limit/)
+  assert.ok(checkLines({...later, chatOnly:true}).some(l => /applied by Genie, not by this server check/.test(l)))
   // Pure: anything that does not match this turn's server cart exactly gives no checks.
   const summary:Summary = row.summary
   const good:Cart = {version:1, items:summary.items, total:summary.total, blocked:false, budget:2000,
-    restrictions:{saved:{diet:'jain', allergens:['peanut', 'tree_nut'], unknown:false,acknowledged:false}, chat:{diets:[], allergens:[], unverified:false, cap:null}, blockedItems:[]}}
+    restrictions:{saved:{diet:'jain', allergens:['peanut', 'tree_nut'], unknown:false,acknowledged:false}, chat:{diets:[], allergens:[], unverified:false}, blockedItems:[]}}
   assert.ok(checksFor(good, summary))
   for (const bad of [null, {...good, total:good.total + 1}, {...good, items:[]}, {...good, blocked:true},
     {...good, restrictions:{...good.restrictions, blockedItems:['D0005']}},
@@ -316,8 +315,8 @@ test('preview checks: only server-checked values, the cross-contact limit, and n
   const bare = receive(begin(empty, 'x'), {type:'preview', summary, again:false})
   assert.equal(previewRow(bare)?.checks, null, 'a preview without a cart from the same turn has no checks')
   assert.match(checkLines(null).join(' '), /aren’t available/)
-  const variants:(Checks|null)[] = [null, {diet:'veg', allergens:[], cap:null, chatOnly:false},
-    {diet:'jain', allergens:['peanut', 'tree_nut'], cap:null, chatOnly:true}, {diet:'nonveg', allergens:['dairy'], cap:500, chatOnly:false}]
+  const variants:(Checks|null)[] = [null, {diet:'veg', allergens:[], chatOnly:false},
+    {diet:'jain', allergens:['peanut', 'tree_nut'], chatOnly:true}, {diet:'nonveg', allergens:['dairy'], chatOnly:false}]
   const all = variants.flatMap(checkLines)
   for (const line of [...all, ...Object.values(WARNINGS)]) assert.doesNotMatch(line, unsafeWords, line)
   assert.ok(all.some(l => /tree nut/.test(l)), 'tags are shown as words')
@@ -327,7 +326,7 @@ test('pure transitions: every availability kind', () => {
   const rows = [{type:'user' as const, text:'earlier'}, {type:'text' as const, text:'Earlier reply.'},
     {type:'user' as const, text:'hi'}, {type:'text' as const, text:'Order X placed.'}]
   const cart:Cart = {version:1, items:[], total:0, blocked:false, budget:500,
-    restrictions:{saved:{diet:'veg', allergens:[], unknown:false,acknowledged:false}, chat:{diets:[], allergens:[], unverified:false, cap:null}, blockedItems:[]}}
+    restrictions:{saved:{diet:'veg', allergens:[], unknown:false,acknowledged:false}, chat:{diets:[], allergens:[], unverified:false}, blockedItems:[]}}
   const s:Shown = {rows, cart, warning:null, from:2, turnCart:cart}
   const fail = (kind:Exclude<Availability['kind'], 'ready'>):Availability => ({kind, ready:null})
   for (const kind of ['signedOut', 'origin', 'stale'] as const) {

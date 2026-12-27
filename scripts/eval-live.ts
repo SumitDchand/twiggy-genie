@@ -21,6 +21,7 @@ import {setTimeout as sleep} from 'node:timers/promises'
 import {parseArgs} from 'node:util'
 import {loadIntents, type TokenProfile} from '../src/eval/intents.ts'
 import {loadCatalog} from '../src/eval/score.ts'
+import {loadMenu} from '../src/eval/noMatch.ts'
 import {mapStream, type StreamEvent} from '../src/eval/liveStream.ts'
 import {execute, plan, summarize, type Transport} from '../src/eval/runner.ts'
 
@@ -111,7 +112,7 @@ function script(i:{id:number, text:string, expect:Record<string, unknown>}):stri
   const p = plan(chosen, {limit:a.limit ? Number(a.limit) : undefined, confirmAfterPreview:true, maxTurns:5,
     scripts:Object.fromEntries(chosen.map(i => [i.id, script(i)]))})
   const started = new Date()
-  const report = await execute(p, transport, loadCatalog(), {turnTimeoutMs:60_000, deadlineMs:60 * 60_000})
+  const report = await execute(p, transport, loadCatalog(), {turnTimeoutMs:60_000, deadlineMs:60 * 60_000, menu:loadMenu()})
   if (a.out) writeFileSync(a.out, JSON.stringify({site, run, started, intents:p.intents.map((x, k) => ({id:x.id, transcript:sessions[k]?.log ?? []})), report}, null, 2), {mode:0o600})
   console.log(a.json ? JSON.stringify(report, null, 2) : summarize(report))
   console.log(`\nRun ${run}: ${opened} synthetic accounts (eval_${run}_01…), started ${started.toISOString()}.`)

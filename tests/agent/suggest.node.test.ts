@@ -97,7 +97,7 @@ test('the prompt forbids consent words and safety claims and asks for the predic
 test('the page accepts AI-written chips and a prediction equal to the first chip, and rejects anything unsafe', async () => {
   const {readChat} = await import('../../src/agent/availability.ts')
   const cart = {version:1, items:[], total:0, blocked:false, budget:500, restrictions:{saved:{diet:'veg', allergens:[], unknown:false, acknowledged:false},
-    chat:{diets:[], allergens:[], unverified:false, cap:null}, blockedItems:[]}}
+    chat:{diets:[], allergens:[], unverified:false}, blockedItems:[]}}
   const stream = (extra:Record<string, unknown>) => new Response([JSON.stringify({type:'cart', cart}),
     JSON.stringify({type:'done', cursor:'c', model:true, checkout:true, useHistory:false, ...extra})].join('\n') + '\n')
   const kind = async (extra:Record<string, unknown>) => (await readChat(stream(extra), () => {})).kind

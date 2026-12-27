@@ -105,18 +105,20 @@ describe('R33 · parser: genuine restrictions keep a hard hold or a chat allerge
 })
 
 describe('R33 · chat: after "start new chat" an ordinary menu question is answered', () => {
-  test('the reported sequence: earlier ₹299 limit is cleared and the menu question searches instead of pausing', async () => {
+  test('the reported sequence: an earlier ₹299 search limit does not carry over and the menu question searches instead of pausing', async () => {
     const w = world()
     await w.say('')
     const first = await w.say('Veg biryani under ₹300')
-    expect(first.cart.restrictions.chat.cap).toBe(299)
+    expect(first.choices.length).toBeGreaterThan(0)
+    expect(first.choices.every(c => c.price <= 299)).toBe(true)
+    expect(first.cart.restrictions.chat).not.toHaveProperty('cap')
     const reset = await w.say('start new chat')
     expect(reset.text).toMatch(/no longer apply here/)
-    expect(reset.cart.restrictions.chat).toMatchObject({cap:null, unverified:false, diets:[]})
+    expect(reset.cart.restrictions.chat).toMatchObject({unverified:false, diets:[]})
     const menu = await w.say('im hungry what are available on the menu')
     expect(menu.text).not.toMatch(pauseText)
     expect(menu.tools).toContain('search_restaurants')
-    expect(menu.cart.restrictions.chat).toMatchObject({cap:null, unverified:false})
+    expect(menu.cart.restrictions.chat).toMatchObject({unverified:false})
     expect(menu.choices.length).toBeGreaterThan(0)
     // Saved vegetarian profile still applies: every option shown is vegetarian.
     expect(menu.choices.every(c => c.veg === 'veg')).toBe(true)
@@ -131,7 +133,7 @@ describe('R33 · chat: after "start new chat" an ordinary menu question is answe
       await w.say('start new chat')
       const r = await w.say(text)
       expect(r.text).not.toMatch(pauseText)
-      expect(r.cart.restrictions.chat).toMatchObject({cap:299, unverified:false, diets:['veg']})
+      expect(r.cart.restrictions.chat).toMatchObject({unverified:false, diets:['veg']})
       expect(r.cart.budget).toBe(500)
       expect(r.choices.length).toBeGreaterThan(0)
       expect(r.choices.every(c => c.veg === 'veg' && c.price <= 299)).toBe(true)
@@ -205,7 +207,7 @@ describe('R33 · chat: a genuinely unclear request gets a clarifying question', 
     await w.say('')
     const r = await w.say('nothing to avoid')
     expect(r.text).toMatch(/^Noted, nothing extra to avoid\. What would you like to eat\?/)
-    expect(r.cart.restrictions.chat).toMatchObject({unverified:false, allergens:[], diets:[], cap:null})
+    expect(r.cart.restrictions.chat).toMatchObject({unverified:false, allergens:[], diets:[]})
   })
 })
 
@@ -260,11 +262,10 @@ describe('R33 · chat: a named restaurant goes through every restriction and men
     expect(r.choices.length).toBeGreaterThan(0)
     expect(r.choices.every(c => c.restaurant === 'R019' && /paneer/i.test(c.name) && c.veg === 'veg')).toBe(true)
   })
-  test('a chat budget still caps prices for a named restaurant', async () => {
+  test('a price in the message still caps prices for a named restaurant', async () => {
     const w = world()
     await w.say('')
     const r = await w.say('something from royal co 19 under 250')
-    expect(r.cart.restrictions.chat.cap).toBe(249)
     expect(r.choices.length).toBeGreaterThan(0)
     expect(r.choices.every(c => c.price <= 249 && c.restaurant === 'R019')).toBe(true)
   })

@@ -182,6 +182,19 @@ function addTags(l:Limits,phrase:string) {
   return !!tags && tags.allergens.length>0 && !tags.unrecognized.length
 }
 
+// R54 (D-28): "without X" reads to the end of the message, so a delivery clause after it ("without peanuts, delivered
+// within 45 minutes") used to land in the allergen list. The time limit itself is parsed (and removed) first; what is
+// left is a blank item or pure delivery wording ("delivered", "that arrives"), which is dropped here. Anything else
+// that is not a known allergen still holds ordering, exactly as before: "peanuts, delivered by tomorrow" holds.
+const deliveryFiller=new Set('delivered delivery deliver it that which arrives arrive arriving to be get have please me'.split(' '))
+export function avoidedTerms(phrase:string) {
+  return phrase.replace(/[.!?]+$/,'').split(/,|\band\b|\bor\b/).map(term=>{
+    const words=term.trim().split(/\s+/).filter(Boolean)
+    while (words.length && deliveryFiller.has(words.at(-1)!)) words.pop()
+    return words.join(' ')
+  }).filter(Boolean).join(', ')
+}
+
 // Returns only a resolved read-only search. No answer discards a diet, allergen, cap or hard hold.
 export function restrict(l:Limits,text:string):string|undefined {
   let s=clean(text).replace(/\b(?:i'm|im)\b/g,'i am')
@@ -264,7 +277,7 @@ export function restrict(l:Limits,text:string):string|undefined {
   const cue=prohibited && !chatterObject.test(prohibited[1].trim()) ? prohibited : null
   if (prohibited && !cue) s=s.slice(0,prohibited.index)
   if (cue) {
-    if (!addTags(l,cue[1])) unsupported=true
+    if (!addTags(l,avoidedTerms(cue[1]))) unsupported=true
     s=s.slice(0,cue.index)
   }
   s=s.replace(/\b(tree nuts?|[a-z_]+)[ -]free\b/g,(_,name:string)=>{
@@ -372,12 +385,12 @@ export function cartData(raw:CartView,l:Limits):Cart {
   return {items,version:raw.version,total:raw.total,budget:raw.budget,
     restrictions:{
       saved:{diet:profile.diet,allergens:[...profile.allergens],unknown,acknowledged},
-      chat:{diets:[...l.diets],allergens:chatAllergens,unverified:l.hold||l.allergens.size>0,cap:l.cap??null,
+      chat:{diets:[...l.diets],allergens:chatAllergens,unverified:l.hold||l.allergens.size>0,
         ...(l.foodQuery?{clarifyFood:l.foodQuery}:{}),
         ...(l.unclear?{clarifyRequest:true as const}:{}),
         ...(l.etaMinutes!==undefined?{etaMinutes:l.etaMinutes}:{})},
       blockedItems,
     },
     // R34: an open question (Limits.unclear) is not a restriction, but checkout still waits for the answer.
-    blocked:raw.checkout_blocked||allergy||l.hold||!!l.amount||!!l.unclear||raw.total>(l.cap??Infinity)||blockedItems.length>0}
+    blocked:raw.checkout_blocked||allergy||l.hold||!!l.amount||!!l.unclear||blockedItems.length>0}
 }

@@ -65,11 +65,11 @@ test('R31 · one-click add needs a dish on the current list; set changes only a 
   assert.equal(f.inputs.length,3,'the unlisted add, the menu and the typed removal used the model; one-click commands did not')
 })
 
-test('R31 · set respects the spending limit and never runs during a hold',async()=>{
+test('R31/R57 · set is not blocked by a price from an earlier message, and never runs during a hold',async()=>{
   const f=fixture(1)
   await f.send('keep it under 1500')
-  assert.match(answers(await f.send('set D0001 to 2')),/exceeds the spending limit/)
-  assert.deepEqual([...f.cart],[['D0001',1]])
+  assert.match(answers(await f.send('set D0001 to 2')),/Updated Curry to 2\./,'an earlier price is not a chat-wide limit')
+  assert.deepEqual([...f.cart],[['D0001',2]])
   const g=fixture(1)
   await g.send('I want diabetic meals')
   await g.send('food only')

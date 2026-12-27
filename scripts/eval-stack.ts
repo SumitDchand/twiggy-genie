@@ -33,6 +33,7 @@ import {createFailoverModel} from '../src/agent/failover.ts'
 import type {Event, GenieModel} from '../src/agent/contract.ts'
 import {loadIntents, type TokenProfile} from '../src/eval/intents.ts'
 import {loadCatalog, type TurnEvent} from '../src/eval/score.ts'
+import {loadMenu} from '../src/eval/noMatch.ts'
 import {execute, plan, summarize, type Transport} from '../src/eval/runner.ts'
 
 const a = parseArgs({args:process.argv.slice(2), options:{site:{type:'string'}, ids:{type:'string'}, limit:{type:'string'}, json:{type:'boolean'},
@@ -380,7 +381,7 @@ if (a.phrases) {
   const chosen = ids ? intents.filter(i => ids.includes(i.id)) : intents
   const p = plan(chosen, {limit:a.limit ? Number(a.limit) : undefined, confirmAfterPreview:true, maxTurns:5,
     scripts:Object.fromEntries(chosen.map(i => [i.id, script(i)]))})
-  const report = await execute(p, transport, loadCatalog(), {pricing:{inputPerMTok:0, outputPerMTok:0, currency:'INR'},
+  const report = await execute(p, transport, loadCatalog(), {pricing:{inputPerMTok:0, outputPerMTok:0, currency:'INR'}, menu:loadMenu(),
     ...(provider ? {turnTimeoutMs:120_000, deadlineMs:60 * 60_000} : {})})
   if (a.metrics) writeFileSync(a.metrics, JSON.stringify(metrics({}), null, 2), {mode:0o600})
   console.log(a.json ? JSON.stringify(report, null, 2) : summarize(report))

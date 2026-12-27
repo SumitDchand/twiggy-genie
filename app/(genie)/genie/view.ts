@@ -10,7 +10,7 @@ import type {Allergen, Diet} from '../../../src/domain/types.ts'
 import {readChat, type Availability, type Update} from '../../../src/agent/availability.ts'
 
 /** Server-backed facts behind a preview. Never a safety claim; see checkLines. */
-export type Checks = {diet:Diet, allergens:Allergen[], cap:number|null, chatOnly:boolean}
+export type Checks = {diet:Diet, allergens:Allergen[], chatOnly:boolean}
 type Preview = Extract<Event, {type:'preview'}>
 export type Row = Exclude<Event, {type:'done'|'cart'|'preview'}> | (Preview & {checks:Checks|null}) | {type:'user', text:string, label?:string}
 export type Warning = 'uncertain'|'reloaded'|'profile'
@@ -48,12 +48,11 @@ export function checksFor(cart:Cart|null, summary:Summary):Checks|null {
   if (!cart || cart.blocked || cart.restrictions.saved.unknown || cart.restrictions.blockedItems.length) return null
   if (cart.total !== summary.total || !same(cart.items, summary.items)) return null
   const {saved, chat} = cart.restrictions
-  return {diet:saved.diet, allergens:[...saved.allergens], cap:chat.cap,
+  return {diet:saved.diet, allergens:[...saved.allergens],
     chatOnly:chat.diets.length > 0 || chat.allergens.length > 0 || chat.etaMinutes !== undefined}
 }
 
 const diets:Record<Diet, string> = {veg:'vegetarian', nonveg:'non-vegetarian', eggetarian:'eggetarian', jain:'Jain'}
-const money = (n:number) => '₹' + n.toLocaleString('en-IN')
 
 /** Wording for the preview. States what was checked and its limits; never “safe”. */
 export function checkLines(checks:Checks|null):string[] {
@@ -63,7 +62,6 @@ export function checkLines(checks:Checks|null):string[] {
     'Checked by the server for this review: no item conflicts with your saved diet (' + diets[checks.diet] + ').',
     checks.allergens.length ? 'No item has a menu tag for your saved allergens: ' + checks.allergens.map(a => a.replaceAll('_', ' ')).join(', ') + '.'
       : 'You have no saved allergens, so no allergen tags were checked.',
-    ...(checks.cap !== null ? ['The total is within your ' + money(checks.cap) + ' limit.'] : []),
     ...(checks.chatOnly ? ['Limits you gave only in this chat are applied by Genie, not by this server check.'] : []),
     limit,
   ]

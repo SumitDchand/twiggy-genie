@@ -60,7 +60,7 @@ test('an allergy pause (unrecognised saved label plus a chat allergy) explains i
 })
 
 test('any chat restriction shows the conversation-only scope, including a chat allergy that duplicates a saved one', async () => {
-  for (const said of [['avoid peanuts'], ['under 300'], ['jain'], ['within 30 minutes']]) {
+  for (const said of [['avoid peanuts'], ['jain'], ['within 30 minutes']]) {
     for (const saved of [[], ['peanut']] as Allergen[][]) {
       // R46: restating a saved allergy in chat adds nothing chat-only, so it needs no scope line.
       if (saved.length && said[0] === 'avoid peanuts') continue
@@ -68,6 +68,8 @@ test('any chat restriction shows the conversation-only scope, including a chat a
     }
   }
   assert.deepEqual(chatNotices(await cart(['peanut']), full), {clarify:null, lines:[]}, 'no chat restriction, no chat block')
+  // R57: a price is a search limit, not a chat restriction, so it adds no “In this chat” block.
+  assert.deepEqual(chatNotices(await cart([], ['under 300']), full), {clarify:null, lines:[]})
 })
 
 test('mixed chat allergy plus unknown hold is not hidden; the hold line never claims it is the only restriction', async () => {
@@ -181,6 +183,6 @@ test('R33 · panel status: blocked items are named, and a chat cap overrun says 
   const withItem = {...base, items:[line], total:300}
   const blocked = panelStatus({...withItem, blocked:true, restrictions:{...base.restrictions, blockedItems:['D0005']}}, full)!
   assert.deepEqual([blocked.tone, blocked.summary], ['caution', 'Paneer Tikka — remove it to check out.'])
-  const over = panelStatus({...withItem, blocked:true, restrictions:{...base.restrictions, chat:{...base.restrictions.chat, cap:249}}}, full)!
-  assert.deepEqual([over.title, over.summary], [PANEL_TEXT.capTitle, 'Reduce your cart by ₹51 to check out.'])
+  // R57: there is no chat spending limit, so an unblocked cart over an earlier search price gets no status line.
+  assert.equal(panelStatus(withItem, full), null)
 })

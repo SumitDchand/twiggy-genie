@@ -9,7 +9,7 @@ export type Cart = {
     // acknowledged (R32/R46): the user saved "don't ask me in each chat" for the menu-tag rule; dishes whose tags list
     // one of their allergens stay blocked either way.
     saved:{diet:Diet,allergens:Allergen[],unknown:boolean,acknowledged:boolean},
-    chat:{diets:Diet[],allergens:Allergen[],unverified:boolean,cap:number|null,clarifyFood?:string,clarifyRequest?:true,etaMinutes?:number},
+    chat:{diets:Diet[],allergens:Allergen[],unverified:boolean,clarifyFood?:string,clarifyRequest?:true,etaMinutes?:number},
     blockedItems:string[],
   },
 }

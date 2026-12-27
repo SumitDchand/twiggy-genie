@@ -18,6 +18,8 @@ interface Options {
   model:GenieModel|null
   /** R42 (bonus X4): optional live weather by city; absent in tests and when TWIGGY_WEATHER=off. */
   weather?:WeatherSource
+  /** R56: group links are switched on, for Genie's group-order answer. Omitted: follows checkout. */
+  groups?:boolean
   /** R43: called once after a turn placed an order (closes the host's group link). Failures are ignored. */
   orderPlaced?:(userId:string)=>Promise<void>
   now?:()=>number
@@ -50,7 +52,7 @@ async function input(req:Request) {
 const remembered=(s:{tastes:Parameters<typeof encodeMemory>[0]['tastes'],useHistory:boolean,recentOrders:string[]})=>
   encodeMemory({tastes:s.tastes,useHistory:s.useHistory,recentOrders:s.recentOrders})
 
-export function createChat({session,origin,accountConfigured,model,now=Date.now,store=memoryChatStore(),memory,weather,orderPlaced}:Options) {
+export function createChat({session,origin,accountConfigured,model,now=Date.now,store=memoryChatStore(),memory,weather,orderPlaced,groups}:Options) {
   const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff',
     ...(!model?{'X-Genie-Chat':'disabled'}:{})}
   const fail=(status:number)=>new Response(null,{status,headers})
@@ -114,7 +116,7 @@ export function createChat({session,origin,accountConfigured,model,now=Date.now,
         try {
           tools=await user.open(signal)
           const city=user.city,source=weather
-          await turn(state,data.message,{model,tools,emit,signal,now,profileVersion:user.profileVersion,
+          await turn(state,data.message,{model,tools,emit,signal,now,profileVersion:user.profileVersion,...(groups===undefined?{}:{groups}),
             ...(source&&city?{weather:()=>source(city,signal)}:{})})
           signal.throwIfAborted()
           cursor=randomUUID()

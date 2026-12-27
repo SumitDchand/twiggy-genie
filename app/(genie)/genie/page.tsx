@@ -499,8 +499,6 @@ export default function Genie() {
             <strong className="num">{money(item.line_total)}</strong></div>)}
           {cart.items.length>0&&<div className={s.total}><span>Total</span><b className="num">{money(cart.total)}</b></div>}
           <Budget total={cart.total} budget={cart.budget}/>
-          {cart.restrictions.chat.cap!==null&&<p className={cart.total>cart.restrictions.chat.cap?s.over:s.meta}>
-            {cart.restrictions.chat.cap<0?'Chat spending limit: no order fits':'Chat spending limit '+money(cart.restrictions.chat.cap)}</p>}
           {ready?.model&&ready.checkout&&cart.items.length>0&&<button type="button" className={cart.blocked?s.ghost:s.primary} disabled={!canChat} onClick={()=>void send('checkout')}><Icon name="receipt" size={16}/>Review order</button>}
           <Status cart={cart} caps={{chat:!!ready?.model,checkout:!!ready?.model&&!!ready.checkout}}/>
           <Restrictions cart={cart}/>

@@ -76,10 +76,10 @@ describe('R34 · live leads from 24 Dec no longer hit an unrelated hold', () => 
     const added = await w.say('add the first one')
     const dish = added.cart.items[0]
     const both = await w.say('Raise my budget to ₹1000 and make it two')
-    expect(both.text).toMatch(/^I set this chat’s spending limit to ₹1,000\. Your saved default budget is still ₹500/)
+    expect(both.text).toMatch(/^I’ll look up to ₹1,000 for this request\. Your saved budget is ₹500, so an order above it needs one extra confirmation at checkout; to change it, edit Delivery profile\./)
     expect(both.text).toMatch(/Updated .+ to 2\./)
     expect(both.text).not.toMatch(pauseText)
-    expect(both.cart.restrictions.chat.cap).toBe(1000)
+    expect(both.cart.restrictions.chat).not.toHaveProperty('cap')
     expect(both.cart.items).toEqual([expect.objectContaining({dish_id:dish.dish_id, quantity:2})])
     const offer = await w.say('Swap the dosa for something less spicy')
     expect(offer.text).toMatch(/^Milder options than .+ \(spice \d\/5\): 1\. /)
@@ -250,8 +250,9 @@ describe('R34 · unexpected input gets graceful, escalating recovery (no hold, n
     expect((await w.say('kuch sasta chahiye')).text).toMatch(/^What’s the most you’d like to spend\?/)
     const cap = await w.say('under 200')
     expect(cap.choices.every(c => c.price <= 199)).toBe(true)
-    // With a limit already set, "cheap" lists the lowest prices first instead of asking again.
-    const cheap = await w.say('kuch sasta chahiye')
+    // R57: that ₹199 limited one search only, so "cheap" alone asks again; with a figure it lists the lowest prices first.
+    expect((await w.say('kuch sasta chahiye')).text).toMatch(/^What’s the most you’d like to spend\?/)
+    const cheap = await w.say('kuch sasta chahiye 200 ke andar')
     expect(cheap.text).toMatch(/^Here are the lowest-priced options within your ₹199 limit, cheapest first/)
     expect(cheap.choices.map(c => c.price)).toEqual([...cheap.choices.map(c => c.price)].sort((a, b) => a - b))
   })
@@ -270,15 +271,15 @@ describe('R34 · unexpected input gets graceful, escalating recovery (no hold, n
     expect(food.choices.length).toBeGreaterThan(0)
   })
 
-  test('Hinglish budget and quantity commands are understood; the chat cap is still enforced', async () => {
+  test('Hinglish budget and quantity commands are understood; no chat-wide limit is kept', async () => {
     const w = world()
     await w.say('')
-    expect((await w.say('budget 800 kar do')).text).toMatch(/^I set this chat’s spending limit to ₹800\./)
+    expect((await w.say('budget 800 kar do')).text).toBe('I don’t keep a separate spending limit for a chat. Your saved budget is ₹500; to change it, edit Delivery profile. To limit one search, add a price, for example “veg thali under ₹800”.')
     await w.say('paneer butter masala')
     await w.say('add the first one')
     const two = await w.say('do kar do')
-    expect(two.text).toMatch(/exceeds the spending limit you set \(₹800\)/)
-    expect(two.writes).toEqual([])
+    expect(two.text).toMatch(/to 2\./)
+    expect(two.writes.length).toBe(1)
   })
 
   test.each(['mujhe paneer chahiye 300 ke andar', 'mujhe paneer chahiye', 'paneer chahiye 300 ke andar', 'kuch spicy chahiye 300 ke andar'])(

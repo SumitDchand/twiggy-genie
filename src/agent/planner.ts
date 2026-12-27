@@ -108,7 +108,7 @@ export function plan(input:ModelInput):Proposal {
 
   // Review and checkout. The controller requires a separate "yes" after the preview.
   if (/\b(checkout|check out|place (?:the |my )?order|confirm (?:the |my )?order|preview|review (?:my |the )?order|proceed|that'?s all|done|order (?:it|this|that|now))\b/.test(text)) {
-    const cap = amount(text, /\b(?:under|below|max(?:imum)?|within|up to|no more than)\s*(?:₹|rs\.?\s*|inr\s*)?(\d[\d,]*)/)
+    const cap = amount(text, /\b(?:under|below|max(?:imum)?|within|up to|no more than)\s*(?:₹|rs\.?\s*|inr\s*)?(\d[\d,]*)(?![\d,])(?!\s*(?:min|mins|minutes|hours?|hrs?)\b)/)
     return cap !== undefined ? {tool:'preview_order', max_total:cap} : {tool:'preview_order'}
   }
 
@@ -117,7 +117,8 @@ export function plan(input:ModelInput):Proposal {
 
   // A food request: build search filters. Restrictions in the same message are also parsed by the controller.
   const args:SearchRestaurantsInput = {}
-  const cap = amount(text, /\b(?:under|below|less than|max(?:imum)?|up to|within|budget(?: of)?|no more than)\s*(?:₹|rs\.?\s*|inr\s*)?(\d[\d,]*)(?!\s*(?:min|mins|minutes|hours?|hrs?)\b)/)
+  // R54: (?![\d,]) stops backtracking: "within 45 minutes" once matched "4" as a ₹4 price cap.
+  const cap = amount(text, /\b(?:under|below|less than|max(?:imum)?|up to|within|budget(?: of)?|no more than)\s*(?:₹|rs\.?\s*|inr\s*)?(\d[\d,]*)(?![\d,])(?!\s*(?:min|mins|minutes|hours?|hrs?)\b)/)
   if (cap !== undefined) args.max_price = cap
   const eta = amount(text, /\b(?:in|within|under)\s*(\d{1,3})\s*(?:min|mins|minutes)\b/)
   if (eta !== undefined) args.max_eta_minutes = eta

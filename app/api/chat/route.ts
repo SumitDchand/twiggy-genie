@@ -26,6 +26,8 @@ export const POST=createChat({
   // R32 (G2): likes, dislikes, spice and the order-history opt-in carry over to the account's next session.
   memory:postgresPreferenceStore(database),
   session:webSession(store,checkout),
+  // R56: Genie says group orders aren't available when the group route is switched off (app/api/group/route.ts).
+  groups:checkout&&process.env.TWIGGY_GROUPS!=='off',
   // R42 (bonus X4): live weather for open suggestions (city coordinates only). TWIGGY_WEATHER=off disables it.
   ...(process.env.TWIGGY_WEATHER==='off'?{}:{weather:openMeteo(globalThis.fetch)}),
   // R43: placing an order closes the host's open group link (best effort; chat ignores failures, e.g. no tg_groups table).

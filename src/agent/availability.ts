@@ -59,7 +59,6 @@ function validCart(c:unknown) {
   return Array.isArray(blockedItems)&&blockedItems.every(dish)&&
     record(saved)&&member(DIETS,saved.diet)&&tags(ALLERGENS,saved.allergens)&&typeof saved.unknown==='boolean'&&
     record(chat)&&tags(DIETS,chat.diets)&&tags(ALLERGENS,chat.allergens)&&typeof chat.unverified==='boolean'&&
-    (chat.cap===null||chat.cap===-1||amount(chat.cap))&&
     (chat.clarifyFood===undefined||text(chat.clarifyFood))&&(chat.clarifyRequest===undefined||chat.clarifyRequest===true)&&(chat.etaMinutes===undefined||amount(chat.etaMinutes))
 }
 

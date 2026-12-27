@@ -28,7 +28,7 @@ test('U1 simultaneous price and duration limits narrow independently',async()=>{
   const f=fixture()
   await f.send('dinner under 1.5 hours under 300',menu)
   await f.send('within 30m under 500',menu)
-  assert.equal(f.state.limits.cap,299)
+  assert.equal(f.state.limits.cap,499,'R57: a price limits its own message only')
   assert.equal(f.state.limits.etaMinutes,30)
   assert.deepEqual(f.state.choices.map(c=>c.id),['D0002'])
 })
@@ -124,16 +124,21 @@ test('U4 correction cannot replay after yes, a changed cart, or a disclosure',as
   }
 })
 
-test('U4 numeric correction still checks the budget and live menu',async()=>{
-  for (const reason of ['budget','menu']) {
-    const f=fixture(1)
-    if (reason==='budget') await f.send('under 1500',{tool:'view_cart'})
-    await f.send('make it two',setFive)
-    if (reason==='menu') f.dishes[0].allowed=false
-    await f.send('make it 2')
-    assert.deepEqual(f.argsFor('add_to_cart'),[])
-    assert.deepEqual([...f.cart],[['D0001',1]])
-  }
+test('U4 numeric correction still checks the live menu',async()=>{
+  const f=fixture(1)
+  await f.send('make it two',setFive)
+  f.dishes[0].allowed=false
+  await f.send('make it 2')
+  assert.deepEqual(f.argsFor('add_to_cart'),[])
+  assert.deepEqual([...f.cart],[['D0001',1]])
+})
+
+test('R57 · a price from an earlier message does not block a later numeric correction',async()=>{
+  const f=fixture(1)
+  await f.send('under 1500',{tool:'view_cart'})
+  await f.send('make it two',setFive)
+  await f.send('make it 2')
+  assert.deepEqual([...f.cart],[['D0001',2]])
 })
 
 test('R9 add mismatch asks a specific question and honors only the next matching reply',async()=>{

@@ -49,7 +49,7 @@ export function allergyPause(cart:Cart|null, caps:Caps):string[]|null {
 /** True when the "In this chat" block has anything to show. */
 export function hasChatRestrictions(cart:Cart) {
   const {chat} = cart.restrictions
-  return chat.diets.length > 0 || chat.allergens.length > 0 || chat.unverified || chat.cap !== null || chat.etaMinutes !== undefined
+  return chat.diets.length > 0 || chat.allergens.length > 0 || chat.unverified || chat.etaMinutes !== undefined
 }
 
 /** Warning lines for the "In this chat" block. A food clarification (which invites a search) is offered only
@@ -89,7 +89,6 @@ export const PANEL_TEXT = {
   holdTitle:'Ordering paused in this chat',
   holdSummary:'Genie couldn’t check a requirement you mentioned, so it won’t guess. Start a new chat to clear it.',
   blockedTitle:'Some items can’t be ordered',
-  capTitle:'Over your chat spending limit',
   checkoutTitle:'Checkout paused',
   checkoutSummary:'Review your cart and restrictions.',
 } as const
@@ -115,9 +114,6 @@ export function panelStatus(cart:Cart, caps:Caps):PanelStatus|null {
   const names = blockedItems.map(id => cart.items.find(i => i.dish_id === id)?.name ?? id)
   if (names.length)
     return {tone:'caution', label:'Blocked items', title:PANEL_TEXT.blockedTitle, summary:names.join(', ') + ' — remove ' + (names.length === 1 ? 'it' : 'them') + ' to check out.', details:[]}
-  if (chat.cap !== null && cart.total > chat.cap)
-    return {tone:'caution', label:'Over chat limit', title:PANEL_TEXT.capTitle,
-      summary:chat.cap < 0 ? 'No order fits this limit.' : 'Reduce your cart by ₹' + (cart.total - chat.cap).toLocaleString('en-IN') + ' to check out.', details:[]}
   if (cart.blocked) return {tone:'caution', label:'Checkout pause', title:PANEL_TEXT.checkoutTitle, summary:PANEL_TEXT.checkoutSummary, details:[]}
   return null
 }

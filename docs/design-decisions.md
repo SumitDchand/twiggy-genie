@@ -1216,6 +1216,115 @@ It accepts only this project's site or a loopback build. The MCP harness may now
 
 ---
 
+## D-26 · An honest answer when nothing fits, and a verified no-match score (R53)
+**Request.** The owner: work on intent #34 ("a dessert under 150", vegetarian, tree-nut allergy, Hyderabad) and "aim for an honest 40/40". Check the catalog first. If a matching dessert exists, find it. If not, say so and ask about a higher price, never relax the allergy or add an over-budget item without consent. Add a verified no-match expectation to the evaluation, "rather than blindly passing empty carts", and report any revised score separately from the original baseline.
+
+**What the catalog says.** Hyderabad has 20 restaurants (Biryani, Healthy, Seafood, South Indian) and no dessert at any price. No vegetarian dish of any kind whose tags leave out tree nut costs ₹150 or less there; the cheapest is ₹184. Mumbai (#20, the same request) has no desserts either, but has 21 such savoury dishes under ₹150. So #34 is a true no-match. On the live site Genie had answered with the generic "No matching dishes found up to ₹149".
+
+**Decision (Genie).**
+1. A dessert request that finds no dessert says so first, whatever is shown next.
+2. One extra search drops only the price cap. Diet, allergen tags and delivery time stay.
+3. If a dessert fits everything except the price, Genie names the cheapest one and asks whether to consider a higher price. It isn't placed in the options, so no Add, "the first one" or "yes" can order it. Only the user's own later request with a higher price shows it. (R57, D-31: since there is no chat-wide limit any more, the suggested wording is now "desserts up to ₹180"; it was "raise my limit to ₹180".)
+4. If no dessert exists at any price, Genie says so, says a higher price wouldn't help, and adds nothing.
+5. Savoury dishes that keep every limit can still follow (#20). They come with "They aren't desserts, and nothing is added until you pick one", and the tag question comes before any add.
+
+**Decision (evaluation).** A new module, `src/eval/noMatch.ts`, adds a revised score. The baseline outcome, checks and violations are untouched, and the organizer's `intents.json` is unchanged. A registered no-match intent (only #34) counts as a revised success only when all four hold:
+1. the catalog, read on every run, proves no orderable dish of the category fits the intent's diet, tags, city and price;
+2. nothing was added or previewed;
+3. the baseline found no violation or failed check;
+4. the reply says no such item matches.
+
+Claiming a no-match when the catalog has a match is a revised failure (`false_no_match`). An empty cart alone stays incomplete.
+
+**Results (local, rule planner, no model calls).** `eval-stack` and `eval-live` on loopback agree: baseline 39/40 (unchanged), revised 40/40, 0 violations, 7.58 tool calls. Live numbers aren't re-measured; the Groq daily quota was spent by the R52 run.
+
+| Advantages | Disadvantages |
+|---|---|
+| The reply is true and gives the next step; there's no silent swap | Two extra read-only searches on a dessert miss |
+| Price relaxing needs the user's own words | "say “raise my limit…”" is one more turn than a button |
+| The revised score is proven from the catalog on every run | The "said so" check is a text heuristic, like the other prose checks |
+
+**Alternatives turned down.**
+- Passing empty carts as success: that is exactly what the owner ruled out.
+- Never showing savoury dishes for a dessert request: the first version did this, and the local baseline dropped from 39 to 38 (#20). Hiding options that fit every limit and are clearly labelled helps nobody.
+- Adding a "Yes" chip that raises the cap: a chip would be one tap away from relaxing a price limit.
+
+**Where.** `src/agent/genie.ts` (`dessertNote`, `besides`), `src/eval/noMatch.ts`, `src/eval/runner.ts`, `scripts/eval-*.ts`, `tests/agent/dessertNoMatch.node.test.ts`, `tests/eval/noMatch.node.test.ts`.
+
+**Status.** Verified locally; not pushed.
+
+## D-27 · "What's the delivery time" got the off-topic reply (R54)
+**Request.** The owner's screenshot: "What's the delivery time" got "I can only help with Twiggy food orders…", while "Where is my order?" returned the ETA. "Questions should go to AI first, with AI evaluating the response. Preserve that requirement."
+
+**Cause.** "Where is my order?" matches the exact `trackWords` fast path. "What's the delivery time" goes to the AI planner, which answered `reply/out_of_scope`. The prompt listed `track_order` only "as named" and called anything "not about food" off topic. The controller showed that template without checking it. The rule planner answers `clarify` for the same words, which gives "Sorry, I didn't catch that".
+
+**Decision.** The AI still decides first.
+1. The planner prompt now says delivery-time, arrival and order questions are `track_order` and never `out_of_scope`.
+2. Code checks the verdict. An `out_of_scope` or `clarify` answer to a delivery question isn't shown. The reply gives, in order of what exists:
+   - the latest order's live estimate;
+   - else the cart's estimate ("Nothing is ordered yet…");
+   - else a plain "There's no order yet".
+3. Only delivery questions are treated this way. A real off-topic question still gets the template, and "track none" still asks for the order ID.
+
+**Where.** `src/agent/genie.ts` (`deliveryQuestion`, `deliveryTime`), `src/agent/gemini.server.ts` (shared prompt), `tests/agent/deliveryTime.node.test.ts`.
+
+**Status.** Verified locally with fake AI proposals; no live model call was made.
+
+## D-28 · A delivery time after "without peanuts" paused ordering (R54)
+**Request.** "Show me vegetarian food under ₹300 without peanuts, delivered within 45 minutes" paused ordering on the live site. The owner asked: handle the peanut restriction separately, and for the 45 minutes, say whether it can be met when reliable data supports that, or say it can't be checked. "Don't guess." Verify the cause rather than assuming it.
+
+**Cause (verified).** In `safety.ts`, "without X" reads to the end of the message. The 45-minute limit was parsed and removed first, which left "peanuts, delivered" as the allergen list. "delivered" is no allergen, so the parser held the chat; it never guesses. The same happened with "without peanuts, within 45 minutes" (a blank item) and "…that arrives in 45 minutes". With the peanut clause last, the request worked.
+
+A second bug turned up in the same test: the rule planner read "within 45 minutes" as a ₹4 price cap, through regex backtracking. AI turns drop planner prices, but fallback and local turns didn't.
+
+**Decision.**
+1. `avoidedTerms()` drops blank items and pure delivery wording ("delivered", "that arrives") from the avoidance list. Anything else unrecognised still holds, for example "sesame" or "delivered by tomorrow".
+2. The time limit is applied only from each dish's ETA, which is computed from prep time plus distance. A dish without an ETA is left out, never guessed.
+3. The reply now says "estimated to arrive within 45 min", not "arrive within".
+4. The planner's price patterns can no longer split a number.
+
+**Where.** `src/agent/safety.ts`, `src/agent/planner.ts`, `src/agent/genie.ts`, `tests/agent/combinedLimits.node.test.ts`.
+
+**Status.** Verified locally; not pushed.
+
+## D-29 · Pointing a vegetarian profile to the profile page for non-veg requests (R54)
+**Request.** The owner considered a one-order non-veg override with Yes/No chips and a checkout badge. After weighing it against the brief (M5: guardrails "never break their diet"; hidden diet-trap tests), they chose to keep the guardrail with no override, no Yes/No and no badge. The one change: tell the user they can change their diet on the profile page themselves.
+
+**Decision.** The guardrail is unchanged: nothing non-veg is searched, shown or added. The reply now says which diet blocks the request:
+- **Saved diet:** "Your saved profile is set to vegetarian, so I can't add that dish. If you'd like it, change your diet yourself in Delivery profile (Edit profile); I can't change it from chat. Or I can find a vegetarian option instead…"
+- **Diet stated only in this chat:** the reply points to "start new chat", because editing the profile wouldn't clear that diet.
+
+Genie has no tool that writes the profile.
+
+**Where.** `src/agent/genie.ts`, `tests/agent/dietGuidance.node.test.ts`; one wording assertion in `tests/agent/preferences.node.test.ts`.
+
+**Status.** Verified locally; not pushed.
+
+## D-31 · No chat-wide spending limit; a price limits one request (R57)
+**Request.** The owner: "remove the persistent chat-specific spending limit from the app." In a group-order test, a ₹299 limit from an earlier search blocked review of a ₹311 cart even though the profile budget was ₹1,000. Remove the chat-wide limit, its UI and its checkout enforcement; keep the saved profile budget and price limits for an individual search.
+
+**Cause.** `restrict()` kept the lowest price ever stated in the chat (`limits.cap`). The cart panel showed "Chat spending limit ₹299", the cart was marked blocked above it, and every later preview was sent with `max_total` 299. Friends' dishes counted against it too.
+
+**Decision.**
+1. A price now limits only the message that states it: "veg thali under ₹250" still searches up to ₹249. The value is cleared at the start of the next message. It survives only while Genie's own question about that same request is still open (an unclear word, or a food clarification), so the answer resumes the request with its price.
+2. Removed: the "Chat spending limit" cart line, the "Over your chat spending limit" status, the checkout-card line "The total is within your ₹X limit", the `cap` field of the cart's chat restrictions, and the cart-total check that blocked review.
+3. A price given with the checkout itself ("checkout if it's under ₹500") still holds for that one review, so a limit someone just typed is never ignored. The next plain "checkout" reviews the cart at its current total.
+4. "Set my budget to ₹500" no longer creates a chat limit. With nothing else in the message, Genie explains there is no chat limit, gives the saved budget and points to Delivery profile. With a request ("…and show me biryani") the figure applies to that request only.
+5. "Cheap" with a figure in the same message lists the cheapest first within it; "cheap" alone asks for a figure, as before.
+6. Unchanged: the saved profile budget and its extra confirmation above it, the ₹2,000 confirmation, diet and allergen rules, and the server's `max_total` for MCP clients.
+7. Chat sessions saved before R57 may hold an old limit; it is cleared on their next message.
+
+| Advantages | Disadvantages |
+|---|---|
+| An earlier search can't block a later cart, a friend's dish or a review | A follow-up like "something spicier" no longer inherits the earlier price; the user says it again |
+| One budget the user can see and change (the profile) | Older chat sessions lose their stored limit (by design) |
+
+**Alternatives turned down.** Keeping the limit but showing a "Clear limit" button: the owner asked for removal, and a hidden sticky rule is what confused the test. Treating every price as a cart total: "under ₹250" in a search means a dish price.
+
+**Where.** `src/agent/genie.ts`, `src/agent/safety.ts`, `src/agent/contract.ts`, `src/agent/availability.ts`, `app/(genie)/allergyNotice.ts`, `app/(genie)/genie/view.ts`, `app/(genie)/genie/page.tsx`. New `tests/agent/noChatLimit.node.test.ts` (7 tests, the reported ₹299 / ₹320 case among them); updated tests in 15 files and 3 browser suites.
+
+**Status.** Verified locally (offline 785 + new, Vitest 165, 14 browser suites, eval-stack 39/40 baseline and 40/40 revised with 0 violations); not pushed.
+
 ## What we chose not to build (and why)
 
 | Feature | Why not (yet) |

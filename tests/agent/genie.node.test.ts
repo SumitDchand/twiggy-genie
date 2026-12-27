@@ -79,13 +79,13 @@ test('unknown allergy pauses positive writes and checkout even after a new turn'
   assert.deepEqual(f.argsFor('preview_order'),[])
 })
 
-test('strict chat cap persists, inclusive cap reaches preview',async()=>{
+test('R57: a price does not persist across the chat; an inclusive cap in the checkout message reaches preview',async()=>{
   const f=fixture(1)
   await f.send('under ₹2,000',{tool:'view_cart'})
   await f.send('make it two',setTwo)
-  assert.equal(f.argsFor('add_to_cart').length,0)
+  assert.equal(f.argsFor('add_to_cart').length,1)
   await f.send('checkout',preview)
-  assert.deepEqual(f.argsFor('preview_order'),[{max_total:1999}])
+  assert.deepEqual(f.argsFor('preview_order'),[{}])
   const g=fixture(1)
   await g.send('at most ₹1,000',preview)
   assert.deepEqual(g.argsFor('preview_order'),[{max_total:1000}])
@@ -279,13 +279,13 @@ test('multi-turn quantity change must not target a different line after an outsi
   assert.equal(f.cart.get('D0002'),1)
 })
 
-test('cart explains a conflicting line and chat cap while choices expose only vetted food attributes',async()=>{
+test('cart explains a conflicting line while choices expose only vetted food attributes',async()=>{
   const f=fixture(1)
   const events=await f.send('under ₹900 avoid peanuts',menu)
   const cart=lastCart(events)
   assert.ok(cart?.blocked)
   assert.deepEqual(cart.restrictions.saved,{diet:'veg',allergens:[],unknown:false,acknowledged:false})
-  assert.deepEqual(cart.restrictions.chat,{diets:[],allergens:['peanut'],unverified:false,cap:899})
+  assert.deepEqual(cart.restrictions.chat,{diets:[],allergens:['peanut'],unverified:false})
   assert.deepEqual(cart.restrictions.blockedItems,['D0001'])
   const rows=events.find(e=>e.type==='choices')
   assert.deepEqual(rows?.type==='choices'&&rows.choices.map(c=>Object.keys(c).sort()),[['allergens','eta','id','name','price','restaurant','spice','veg']])
@@ -325,10 +325,13 @@ test('missing profile metadata refuses an edit, and shows unavailable rather tha
   assert.equal(f.argsFor('add_to_cart').length,0)
 })
 
-test('an extra cap proposed for a preview is visible immediately, even when too low',async()=>{
+test('R57: a limit given with a checkout holds for that review only, never for the chat',async()=>{
   const f=fixture(1)
-  const cart=lastCart(await f.send('checkout',{tool:'preview_order',max_total:800}))
-  assert.equal(cart?.restrictions.chat.cap,800)
-  assert.equal(cart?.blocked,true)
+  const low=await f.send('checkout',{tool:'preview_order',max_total:800})
+  const said=low.flatMap(e=>e.type==='text'?[e.text]:[]).join(' ')
+  assert.match(said,/^Your cart total \(₹[\d,]+\) is above the ₹800 you mentioned, so I haven’t prepared a review\./)
+  assert.equal(Object.hasOwn(lastCart(low)?.restrictions.chat??{},'cap'),false)
   assert.deepEqual(f.argsFor('preview_order'),[])
+  await f.send('checkout',{tool:'preview_order'})
+  assert.deepEqual(f.argsFor('preview_order'),[{}],'the next checkout reviews the cart as it is')
 })

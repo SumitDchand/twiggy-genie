@@ -218,7 +218,7 @@ test('R46: after a chat allergy, unfamiliar food wording searches under the tag 
   await f.send('yes')
   assert.equal(f.state.pending,undefined)
   assert.equal(f.state.limits.hold,false)
-  assert.equal(f.state.limits.cap,499)
+  assert.equal(f.state.limits.cap,undefined,'R57: the ₹499 limited that search only')
   assert.deepEqual(f.state.limits.covered,['peanut'])
   assert.equal(f.argsFor('add_to_cart').length,0)
   await f.send('show menu',menu)
@@ -310,7 +310,7 @@ test('unsolicited food-only answer cannot act as consent, or relax an existing c
   assert.equal(f.inputs.length,before)
   assert.equal(f.state.pending,undefined)
   assert.equal(f.state.limits.hold,false)
-  assert.equal(f.state.limits.cap,1499)
+  assert.equal(f.state.limits.cap,undefined,'R57: the ₹1,499 held for that checkout message only')
   assert.deepEqual(f.state.limits.covered,['dairy'])
   assert.equal(f.argsFor('preview_order').length,1)
   assert.equal(f.argsFor('place_order').length,0)
@@ -332,4 +332,13 @@ test('an unknown exclusion in a clarification cannot be corrected away with a su
   assert.equal(f.stats.placed,0)
   await f.send('remove D0001',{tool:'add_to_cart',mode:'set',quantity:0})
   assert.equal(f.cart.size,0)
+})
+
+test('every contraction of a prohibition records the named allergen (a stray character once broke "mustn’t")',()=>{
+  for (const verb of ['can’t','cannot','can not','don’t','do not','must not','mustn’t','mustn\'t','shouldn’t','should not','unable to','not able to']) {
+    const l=limits()
+    restrict(l,`I ${verb} eat peanuts`)
+    assert.deepEqual([...l.allergens],['peanut'],verb)
+    assert.equal(l.hold,false,verb)
+  }
 })

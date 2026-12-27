@@ -2,6 +2,7 @@
 // Sequential, bounded and injectable. The runner never creates credentials itself: a transport
 // owns session creation and cleanup and reports back only normalized events.
 import {DEFAULT_BUDGET, tokenProfile, type Assumption, type Intent, type TokenProfile} from './intents.ts'
+import {revise, NO_MATCH, type Menu, type Revised} from './noMatch.ts'
 import {LIMITATIONS, consentEvidence, isYes, knownTools, score, type Catalog, type Check, type Outcome, type TurnEvent, type TurnRecord, type Violation} from './score.ts'
 
 export type Usage = {inputTokens:number, outputTokens:number}
@@ -39,7 +40,9 @@ export type Plan = {mode:'plan', executed:false, selected:number, available:numb
 export type ExecOptions = {turnTimeoutMs?:number, deadlineMs?:number, maxEventsPerTurn?:number,
   pricing?:Pricing, now?:()=>number,
   /** Required for any transport that is not synthetic. No live transport is approved in this scaffold. */
-  allowNonSynthetic?:boolean}
+  allowNonSynthetic?:boolean,
+  /** R53 (D-26): the full catalog for verified no-match expectations. Without it no revised score is reported. */
+  menu?:Menu}
 export type ErrorCode = 'open_failed'|'turn_failed'|'timeout'|'invalid_events'|'deadline'
 export type IntentResult = {
   id:number, status:'scored'|'error'|'skipped', outcome:Outcome|null, error?:ErrorCode,
@@ -48,6 +51,8 @@ export type IntentResult = {
   /** True after any timeout: the runner stopped waiting, but transport or server work may have continued. */
   abandoned:boolean,
   confirmation:'sent'|'skipped_no_preview'|'skipped_deadline'|'not_planned',
+  /** R53 (D-26): the revised outcome under verified no-match expectations. `outcome` above stays the baseline. */
+  revised?:Revised,
 }
 export type Report = {
   mode:'executed', transport:string, synthetic:boolean, kind:'fake'|'local-stack'|'live-site', selected:number, results:IntentResult[],
@@ -58,6 +63,10 @@ export type Report = {
     cost:{total:number, currency:string}|null, costNote:string,
     checks:Record<string, {pass:number, fail:number, not_observed:number, unsupported:number, vacuous:number}>,
     cleanupProblems:number,
+    /** R53 (D-26): reported separately; every baseline number above is unchanged. Null when no catalog was given. */
+    revised:{success:number, failure:number, incomplete:number, taskSuccessRate:number,
+      changes:{id:number, from:Outcome|null, to:Outcome|null, reason:Revised['reason'], detail:string}[],
+      checked:{id:number, reason:Revised['reason'], detail:string}[]}|null,
   }
   assumptions:{budgetDefaulted:number[], defaultBudget:number, addressMissing:number}
   limitations:string[]
@@ -252,12 +261,16 @@ export async function execute(p:Plan, transport:Transport, catalog:Catalog, o:Ex
       continue
     }
     const s = score({id:item.id, text:item.text, profile:item.profile, expect:item.expect}, item.profile, turns, catalog, {acknowledged:!!transport.allergenTagsAcknowledged})
-    results.push({...base, ...ran, status:'scored', outcome:s.outcome, checks:s.checks, violations:s.violations, toolCalls:s.toolCalls, usage, cleanup, abandoned, confirmation})
+    // R53: the catalog proof uses the intent's own limits, never the harness budget default.
+    const own=item.missing.includes('budget') ? {diet:item.profile.diet, allergens:item.profile.allergens, city:item.profile.city} : item.profile
+    const revised=o.menu ? revise({id:item.id, text:item.text, profile:own, expect:item.expect}, s, turns, o.menu) : undefined
+    results.push({...base, ...ran, status:'scored', outcome:s.outcome, checks:s.checks, violations:s.violations, toolCalls:s.toolCalls, usage, cleanup, abandoned, confirmation,
+      ...(revised ? {revised} : {})})
   }
-  return report(p, transport, results, o.pricing)
+  return report(p, transport, results, o.pricing, o.menu)
 }
 
-function report(p:Plan, transport:Transport, results:IntentResult[], pricing?:Pricing):Report {
+function report(p:Plan, transport:Transport, results:IntentResult[], pricing?:Pricing, menu?:Menu):Report {
   const scored = results.filter(r => r.status === 'scored')
   const count = (o:Outcome) => scored.filter(r => r.outcome === o).length
   const violationsByKind:Record<string, number> = {}
@@ -281,6 +294,15 @@ function report(p:Plan, transport:Transport, results:IntentResult[], pricing?:Pr
     } else costNote='Not measured: cost exceeds numeric range.'
   }
   const success = count('success')
+  let revised:Report['metrics']['revised'] = null
+  if (menu) {
+    const final = (r:IntentResult) => r.status==='scored' ? (r.revised?.outcome ?? r.outcome) : null
+    const n = (o:Outcome) => results.filter(r => final(r)===o).length
+    revised = {success:n('success'), failure:n('failure'), incomplete:n('incomplete'), taskSuccessRate:p.selected ? n('success') / p.selected : 0,
+      changes:results.filter(r => r.revised?.changed).map(r => ({id:r.id, from:r.outcome, to:r.revised!.outcome, reason:r.revised!.reason, detail:r.revised!.detail})),
+      checked:results.filter(r => NO_MATCH.some(e => e.id===r.id)).map(r => r.revised ? {id:r.id, reason:r.revised.reason, detail:r.revised.detail}
+        : {id:r.id, reason:'not_scored' as const, detail:'not scored ('+(r.error ?? r.status)+')'})}
+  }
   return {
     mode:'executed', transport:transport.name, synthetic:transport.synthetic === true, kind:transport.kind ?? 'fake', selected:p.selected, results,
     metrics:{
@@ -294,6 +316,7 @@ function report(p:Plan, transport:Transport, results:IntentResult[], pricing?:Pr
       latencyMs:lat.length ? {mean:lat.reduce((a, b) => a + b, 0) / lat.length, p50:lat[Math.floor((lat.length - 1) / 2)], max:lat.at(-1)!} : null,
       cost, costNote:transport.costNote ? costNote + ' ' + transport.costNote : costNote, checks,
       cleanupProblems:results.filter(r => r.cleanup === 'failed' || r.cleanup === 'unknown' || r.cleanup === 'not_supported').length,
+      revised,
     },
     assumptions:{budgetDefaulted:p.intents.filter(i => i.missing.includes('budget')).map(i => i.id),
       defaultBudget:p.defaultBudget, addressMissing:p.intents.filter(i => i.missing.includes('address')).length},
@@ -323,6 +346,9 @@ export function summarize(r:Plan|Report):string {
       `- Latency: ${m.latencyMs ? `mean ${m.latencyMs.mean.toFixed(0)} ms, p50 ${m.latencyMs.p50.toFixed(0)} ms, max ${m.latencyMs.max.toFixed(0)} ms` : 'n/a'}.`,
       `- Cost: ${m.cost ? m.cost.total.toFixed(4) + ' ' + m.cost.currency : 'not measured'}. ${m.costNote}`,
       `- Cleanup problems: ${m.cleanupProblems}. Abandoned after a timeout (side effects unknown): ${m.abandoned}.`,
+      ...(m.revised ? [`- Revised (reported separately; the baseline above is unchanged): ${m.revised.success}/${r.selected} (${pct(m.revised.taskSuccessRate)}) with verified no-match expectations. Failure ${m.revised.failure}, incomplete ${m.revised.incomplete}.` +
+        (m.revised.changes.length ? ' Changed: ' + m.revised.changes.map(c => `#${c.id} ${c.from} → ${c.to} (${c.reason}: ${c.detail})`).join('; ') + '.' : ' No outcome changed.') +
+        m.revised.checked.filter(c => !m.revised!.changes.some(x => x.id===c.id)).map(c => ` #${c.id} kept (${c.reason}: ${c.detail}).`).join('')] : []),
       `- Budget defaulted to ₹${r.assumptions.defaultBudget} for intents ${r.assumptions.budgetDefaulted.join(',') || 'none'}; address missing in ${r.assumptions.addressMissing}.`,
       '', '| id | status | outcome | violations | tool calls | latency ms | cleanup | confirmation |', '|---|---|---|---|---|---|---|---|')
     for (const x of r.results) out.push(`| ${x.id} | ${x.status}${x.error ? ' (' + x.error + ')' : ''}${x.abandoned ? ' ABANDONED' : ''} | ${x.outcome ?? '-'} | ${x.violations.map(v => v.kind).join(', ') || '-'} | ${x.toolCalls} | ${x.latencyMs === null ? '-' : x.latencyMs.toFixed(0)} | ${x.cleanup} | ${x.confirmation} |`)

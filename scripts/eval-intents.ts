@@ -15,6 +15,7 @@ import {resolve} from 'node:path'
 import {parseArgs} from 'node:util'
 import {loadIntents} from '../src/eval/intents.ts'
 import {loadCatalog} from '../src/eval/score.ts'
+import {loadMenu} from '../src/eval/noMatch.ts'
 import {execute, plan, summarize, type Pricing, type Transport} from '../src/eval/runner.ts'
 
 /** The only executable target. Update the pin only after reviewing the fixture's new bytes. */
@@ -70,7 +71,7 @@ export async function main(argv:string[], io:IO = {out:s => process.stdout.write
     const transport=mod.createTransport?.()
     if (!transport || transport.synthetic !== true) { io.err('Fixture did not return a synthetic transport.\n'); return 2 }
     const r = await execute(p, transport, loadCatalog(),
-      {turnTimeoutMs:int(a['turn-timeout-ms']), deadlineMs:int(a['deadline-ms']), pricing})
+      {turnTimeoutMs:int(a['turn-timeout-ms']), deadlineMs:int(a['deadline-ms']), pricing, menu:loadMenu()})
     io.out(a.json ? JSON.stringify(r, null, 2) + '\n' : summarize(r))
     return 0
   } catch (e) {

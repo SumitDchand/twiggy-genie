@@ -361,7 +361,7 @@ test('next prompts: a portion question offers 1 and 2, and the chip completes th
 test('the page accepts only listed next prompts in the done frame',async()=>{
   const {readChat}=await import('../../src/agent/availability.ts')
   const cart={version:1,items:[],total:0,blocked:false,budget:500,restrictions:{saved:{diet:'veg',allergens:[],unknown:false,acknowledged:false},
-    chat:{diets:[],allergens:[],unverified:false,cap:null},blockedItems:[]}}
+    chat:{diets:[],allergens:[],unverified:false},blockedItems:[]}}
   const stream=(next:unknown)=>new Response([JSON.stringify({type:'cart',cart}),JSON.stringify({type:'done',cursor:'c',model:true,checkout:true,useHistory:false,next})].join('\n')+'\n')
   assert.equal((await readChat(stream(['Checkout','Show my cart']),()=>{})).kind,'ready')
   assert.equal((await readChat(stream(['Add the first one','Show more','Something mild']),()=>{})).kind,'ready','R37: up to 3')
@@ -494,7 +494,7 @@ test('R37 Show more: offered only while the search has unseen options; nothing n
   f.state.more={...f.state.more!,left:4}
   const {suggestNext}=await import('../../src/agent/genie.ts')
   const next=suggestNext(f.state,{version:1,items:[],total:0,blocked:false,budget:2000,
-    restrictions:{saved:{diet:'veg',allergens:[],unknown:false,acknowledged:false},chat:{diets:[],allergens:[],unverified:false,cap:null},blockedItems:[]}},
+    restrictions:{saved:{diet:'veg',allergens:[],unknown:false,acknowledged:false},chat:{diets:[],allergens:[],unverified:false},blockedItems:[]}},
     {model:true,checkout:true,failed:false,mildShown:false})
   assert.deepEqual(next,['Add the first one','Show more','Something mild'])
 })
