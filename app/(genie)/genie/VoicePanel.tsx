@@ -5,12 +5,14 @@
 //      before the person taps "Download natural voice".
 //  D · VoiceSettings: the compact panel: on/off switch, natural or standard voice, and reading speed.
 //  B · VoicePlaying: the strip shown while a reply is read: waveform, time and pause.
-import {useEffect,useRef,useState,type KeyboardEvent} from 'react'
+import {useEffect,useId,useRef,useState,type KeyboardEvent} from 'react'
 import {Icon} from '../../icons.tsx'
 import {NATURAL_DOWNLOAD_MB,NATURAL_MODEL_BYTES,VOICE_SPEEDS,playClock,type NaturalSupport,type VoicePrefs} from './voice.ts'
 import s from './genie.module.css'
 
 const mb=(n:number)=>Math.round(n/1e6)
+/** R61: the panel's decorative wave: flat, one soft rise right of centre, flat again. */
+const WAVE='M0 34 C 34 34, 52 33, 66 27 S 82 7, 94 7 S 110 25, 124 30 S 146 34, 160 34'
 const escape=(close:()=>void)=>(e:KeyboardEvent)=>{if (e.key==='Escape') {e.stopPropagation();close()}}
 
 export function VoiceOffer({mode,loaded,total,onDownload,onLater,onClose}:{mode:'asking'|'loading',loaded:number,total:number,
@@ -52,6 +54,7 @@ export function VoiceSettings({on,prefs,natural,cached,canDevice,onSwitch,onVoic
   onSpeed(rate:number):void,onClose():void}) {
   const title=useRef<HTMLHeadingElement>(null)
   const [more,setMore]=useState(false)
+  const wave='vpw'+useId().replace(/[^a-zA-Z0-9_-]/g,'')
   useEffect(()=>{title.current?.focus()},[])
   const naturalOk=natural==='yes'
   const chosen=naturalOk&&(prefs.voice==='natural'||!canDevice)?'natural':'device'
@@ -68,8 +71,21 @@ export function VoiceSettings({on,prefs,natural,cached,canDevice,onSwitch,onVoic
         <h3 id="voice-settings-title" ref={title} tabIndex={-1}>Voice responses</h3>
         <p id="voice-settings-sub">Choose how Genie’s replies sound</p>
       </div>
-      <svg className={s.vpAccent} viewBox="0 0 160 40" aria-hidden="true" focusable="false">
-        <path d="M0 30 C 30 30, 48 30, 62 26 S 76 6, 86 6 S 100 24, 114 28 S 140 30, 160 30" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
+      {/* R61: a static, decorative wave: a soft green glow under one curve, fading out at both ends. It never reacts to
+          speech; it is brighter while voice responses are on. Plain SVG gradients, no script and no audio analysis. */}
+      <svg className={s.vpAccent} data-on={on||undefined} viewBox="0 0 160 40" aria-hidden="true" focusable="false">
+        <defs>
+          <linearGradient id={wave+'f'} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="currentColor" stopOpacity=".45"/><stop offset="1" stopColor="currentColor" stopOpacity="0"/></linearGradient>
+          {/* The mask is luminance: white where the wave shows, fading to nothing at both ends. */}
+          <linearGradient id={wave+'e'} x1="0" y1="0" x2="1" y2="0"><stop offset="0" stopColor="#fff" stopOpacity="0"/><stop offset=".58" stopColor="#fff"/><stop offset="1" stopColor="#fff" stopOpacity="0"/></linearGradient>
+          <mask id={wave+'m'} maskUnits="userSpaceOnUse" x="0" y="0" width="160" height="40"><rect width="160" height="40" fill={'url(#'+wave+'e)'}/></mask>
+          <filter id={wave+'b'} x="-10%" y="-60%" width="120%" height="220%"><feGaussianBlur stdDeviation="2.6"/></filter>
+        </defs>
+        <g mask={'url(#'+wave+'m)'}>
+          <path d={WAVE+' L 160 40 L 0 40 Z'} fill={'url(#'+wave+'f)'}/>
+          <path className={s.vpGlow} d={WAVE} fill="none" stroke="currentColor" strokeWidth="6" strokeLinecap="round" filter={'url(#'+wave+'b)'}/>
+          <path d={WAVE} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/>
+        </g>
       </svg>
       <button type="button" role="switch" aria-checked={on} aria-labelledby="voice-settings-title" className={s.switch}
         onClick={()=>onSwitch(!on)}><span/></button>

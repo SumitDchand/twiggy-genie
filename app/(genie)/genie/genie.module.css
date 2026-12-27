@@ -33,6 +33,21 @@
 .composer form {display:flex;gap:.5rem;align-items:center;background:var(--surface);border:1px solid var(--field-border);padding:.3rem;
   border-radius:var(--radius-lg);box-shadow:var(--shadow-1);transition:border-color var(--dur) var(--ease),box-shadow var(--dur) var(--ease)}
 .composer form:hover {border-color:var(--field-border-hover)}
+/* R61: a faint, soft-edged halo hugging the message box while Genie works on a reply, reads one aloud, or listens
+   (data-active); never while idle. Two blurred shadows drift a few pixels apart and back. Only opacity and transform
+   change, so the browser composites it without repainting; with reduced motion it is a still, faint halo. */
+.composer {isolation:isolate}
+.composer form {position:relative}
+.composer form::before,.composer form::after {content:"";position:absolute;inset:-1px;z-index:-1;border-radius:inherit;pointer-events:none;
+  opacity:0;transition:opacity .6s var(--ease)}
+.composer form::before {box-shadow:0 0 14px 2px var(--halo)}
+.composer form::after {box-shadow:0 0 26px 4px var(--halo-2)}
+.composer[data-active] form::before,.composer[data-active] form::after {opacity:1}
+@media (prefers-reduced-motion:no-preference){
+  .composer[data-active] form::before {animation:halo 5s ease-in-out infinite alternate}
+  .composer[data-active] form::after {animation:halo 6.5s ease-in-out -2s infinite alternate-reverse} }
+@media (prefers-reduced-motion:reduce){ .composer form::before,.composer form::after {transition:none} }
+@keyframes halo {from {transform:translate(-3px,1px);opacity:.55} to {transform:translate(3px,-1px);opacity:1}}
 .composer form:focus-within {border-color:var(--focus);box-shadow:var(--ring-field)}
 .composer form:has(input:disabled) {background:var(--sunken);border-color:var(--line-strong)}
 /* R61: the message box only (`form input`): the voice panel above the form also sits in .composer, and its radio
@@ -375,7 +390,11 @@ details.activity .stepList {border-top:1px solid var(--line)}
 .vpTitles {flex:1;min-width:0}
 .vpTitles h3 {margin:0;font-size:1.08rem;line-height:1.3;letter-spacing:-.01em}
 .vpTitles p {margin:.15rem 0 0;font-size:.86rem;color:var(--muted)}
-.vpAccent {flex:none;width:9rem;height:2.4rem;color:var(--brand);opacity:.55}
+/* R61: the decorative wave (static): a soft green glow under one curve; dimmer while voice responses are off. */
+.vpAccent {flex:none;width:9rem;height:2.4rem;color:var(--wave);opacity:.4;transition:opacity var(--dur) var(--ease)}
+.vpAccent[data-on] {opacity:1}
+.vpGlow {opacity:.55}
+@media (prefers-reduced-motion:reduce){ .vpAccent {transition:none} }
 .vpOptions {display:grid;grid-template-columns:1fr 1fr;gap:.7rem}
 .vpOption {position:relative;display:flex;align-items:center;gap:.7rem;min-height:4rem;padding:.75rem .85rem;border:1px solid var(--line-strong);
   border-radius:var(--radius-lg);background:var(--sunken);color:var(--ink);cursor:pointer;transition:border-color var(--dur) var(--ease),background-color var(--dur) var(--ease)}

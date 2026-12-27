@@ -533,7 +533,8 @@ export default function Genie() {
                 {text===guess&&<Icon name="sparkles" size={13}/>}{text}</button>)}</div>}
           {shown.warning && <p role="alert" className={s.warning}>{WARNINGS[shown.warning]}</p>}
         </div>
-        <div className={s.composer}>
+        {/* R61: a faint halo around the composer only while Genie works on a reply, reads one aloud, or listens. */}
+        <div className={s.composer} data-active={busy||playing||listening||undefined}>
           {ready?.model&&cart?.restrictions.chat.unverified&&!cart.restrictions.chat.clarifyRequest&&<div className={s.paused} role="note">
             <span>Ordering is paused in this chat. Remove items, view your cart, or start fresh.</span>
             <button type="button" disabled={busy} onClick={newChat}>Start new chat</button>
