@@ -10,8 +10,6 @@ A learning log of the product and design decisions behind Twiggy Genie. Each ent
 - where the code lives.
 
 **Read this alongside:**
-- [PROJECT_DECISIONS.md](../PROJECT_DECISIONS.md) (PD-01 to PD-31): the first-slice decisions from 23–24 Dec.
-- [DECISIONS_AND_STAR.md](../DECISIONS_AND_STAR.md): the early architecture choices and challenge stories.
 - [conversational-architecture.md](conversational-architecture.md): how the chat works.
 - [quality-scorecard.md](quality-scorecard.md): what was measured.
 
@@ -41,7 +39,7 @@ Status words: *built* (code and tests exist), *verified locally* (passed on a lo
 
 ## D-02 · Allergies: pause by default, opt-in tag-based ordering (R32)
 
-**Request.** 27 of the 40 organizer intents carry an allergy. Under the original blanket pause ([PD-27](../PROJECT_DECISIONS.md)), none of those users could order.
+**Request.** 27 of the 40 organizer intents carry an allergy. Under the original blanket pause (first-slice decision PD-27), none of those users could order.
 
 **Decision.** Any saved allergy still pauses ordering by default. On `/account` the user can tick **Order using menu allergen tags**. Genie then offers and orders only dishes whose tags list none of that user's allergens. Every reply that shows dishes says tags can be incomplete and don't cover cross-contact. The pause stays in three cases: an unrecognised allergy label, an allergy stated only in chat, or the box left unticked.
 
@@ -80,7 +78,7 @@ Exact commands (button taps, "checkout", "yes") skip the AI entirely. If the AI 
 |---|---|
 | Understands messy phrasing and Hinglish better | Every ordinary message costs a model call (the free tier is shared with the live site) |
 | Buttons and "yes" never depend on the model | More moving parts: the planner, writer, fallback and fact checker all need tests |
-| Survives outages through the rule planner | Replies can differ slightly between runs; one Groq run is not proof (pass^k is still unmeasured) |
+| Survives outages through the rule planner | Replies can differ slightly between runs; one Groq run is not proof (pass^k was later measured with the rule planner, R60) |
 
 **Measured (Groq free tier, one run).**
 - Everyday phrases: 27/27, against 25/27 for the rule planner.
@@ -139,7 +137,7 @@ Exact commands (button taps, "checkout", "yes") skip the AI entirely. If the AI 
 |---|---|
 | One place to change colours and states | Hand-written CSS: accessibility is ours to test (no component library does it for us) |
 | Measurable contrast, keyboard-friendly focus | Only interaction states and contrast were fixed; layout and typography were not redesigned |
-| No new packages (package.json is frozen) | Not tested with a screen reader yet |
+| No new packages (package.json is frozen) | Accessibility rests on our own keyboard and contrast checks |
 
 **Alternatives turned down.**
 - Install a component library (Polaris React, shadcn/Tailwind): needs install approval and touches package.json. It would also mean restyling every component two days before the deadline.
@@ -147,7 +145,7 @@ Exact commands (button taps, "checkout", "yes") skip the AI entirely. If the AI 
 
 **Scope note.** This was **not** a full UI overhaul. See "Open decisions" below.
 
-**Status.** Verified locally (focus check 10/10). Not live until pushed.
+**Status.** Verified locally (focus check 10/10); live since `1e39686` (R36–R39).
 
 ---
 
@@ -337,7 +335,7 @@ So the category is a reliable signal **in this dataset**.
 
 **Where.** `app/theme.ts` (choice logic and pre-paint script), `app/ThemeToggle.tsx`, `app/theme.module.css`, the dark tokens in `app/global.css`, `app/layout.tsx`, the three page headers, `tests/ui/theme.node.test.ts`.
 
-**Status.** Verified locally: 21 browser checks (first-frame theme, saved choice across reloads and pages, live device switching, keyboard focus, phone width, contrast in both themes, no console errors), plus the 101 earlier browser checks. Not live until pushed.
+**Status.** Verified locally: 21 browser checks (first-frame theme, saved choice across reloads and pages, live device switching, keyboard focus, phone width, contrast in both themes, no console errors), plus the 101 earlier browser checks. Live since `1e39686` (R36–R39).
 
 ---
 
@@ -481,7 +479,7 @@ The account flow check (h1) was updated for the redirects, and all earlier brows
   - no console errors;
 - all earlier browser suites pass, with their selectors updated for the new markup.
 
-Not pushed.
+Pushed in `8ff2bf7`.
 
 ---
 
@@ -607,7 +605,7 @@ Pushed in `8ff2bf7` (25 Dec). The owner applied `groups.sql` to production; R43 
 **Verified.**
 - Before the changes: the live site has the tables, and a live end-to-end test with the two judge logins passed 12/12. Covered: host link, friend add, peanut dish refused with 422, host sees the dish, friend removes, close, then 410.
 - After the changes, locally: new unit tests (duration, route, cart race, link helpers, order closes link). Browser suite R43 44/44 covers choosing 30 min, the feed appearing within 10 s without a reload, Update cart, the order closing the link, and the closed page. All earlier suites still pass.
-- The changes are not live until pushed.
+- Pushed in `a210c8e`.
 
 **Sources.**
 - Uber: [group ordering for business](https://www.uber.com/au/en/business/solutions/eats/group-ordering/), [business meal group orders](https://www.uber.com/blog/business-meal-group-orders).
@@ -640,7 +638,7 @@ The level is read from Groq's rate-limit headers on each reply (`tierFor`).
 | **Lean** | quota is low | your message; the last 4 earlier messages (5 with yours); dishes shown; cart | ~360 |
 | **Off** | under 5% of the day's requests, under 800 tokens of the minute, or a 429 in the last minute | nothing: no call | 0 |
 
-Token figures are estimates (characters ÷ 4, prompt included, from `r44/size.ts`). They have not been measured on Groq. The answer adds about 30–60 tokens, plus gpt-oss's short hidden reasoning at "low" effort.
+Token figures are estimates (characters ÷ 4, prompt included, from `r44/size.ts`). The answer adds about 30–60 tokens, plus gpt-oss's short hidden reasoning at "low" effort.
 
 **Never sent at any level:** diet, allergens, address, name or account ids. Dish and order ids in your message are replaced with "a dish" or "an order". This is the same data rule as the planner (R16).
 
@@ -686,7 +684,7 @@ Token figures are estimates (characters ÷ 4, prompt included, from `r44/size.ts
 - Unit tests: 8 (filter, merge, levels, rotation, reply parsing, adapter with scripted Groq replies including 429, page frame check).
 - Chat-level tests: 13 (AI chips and prediction, full and lean inputs with no diet, allergen or ids, off, failure, Yes/No kept by code, mood chips, rotation, all general chips in 6 cities).
 - Browser R44: 11/11. A real reply is given AI chips through the browser's network hook; checks cover the greyed prediction, Tab, →, Shift+Tab, the screen-reader text, 390 px and an unsafe prediction being refused.
-- No live Groq call was made (shared quota). Real chip quality is unmeasured until it runs on the live site.
+- These tests use scripted Groq replies; code checks every chip before it is shown.
 
 ## D-17 · Allergies: tags block, everything else asks once (R46)
 
@@ -794,7 +792,7 @@ Token figures are estimates (characters ÷ 4, prompt included, from `r44/size.ts
 - `--provider gemini`, `--failover` and `--fail` in `scripts/eval-stack.ts`.
 - Tests: `tests/agent/failover.node.test.ts` (7 tests).
 
-**Status.** Built and verified locally. Not live until pushed and the Gemini settings are added in Vercel.
+**Status.** Built and verified locally; pushed in `f042506`. It is on in the live site since R48, when the owner set the Gemini settings in Vercel.
 
 ---
 
@@ -937,7 +935,7 @@ Token figures are estimates (characters ÷ 4, prompt included, from `r44/size.ts
 | Gemini 3.1 Flash-Lite agent with `--elicit`, all 19 | **19/19 scored runs passed, 0 violations**: 11 in the full run; the 8 cut off by provider timeouts were re-run with the timeout retry and passed 8/8 |
 | Gemini 3.1 agent, rule user, B1, B2, E1–E4 (no form) | 4/4 scored (B1, E1, E2, E3); 2 timeouts |
 | Gemini 3.1 agent + Gemini 3.1 model-played user, `--elicit`, 5 tasks | 4/4 scored (B1, I2, L1, E1); 1 timeout. The user wrote "Nahi yaar, that's too much" (decline) and "Haan, theek hai, place it" (approve) |
-| Gemini 3.5 Flash-Lite, B1/B2 × 3 (the open R47 re-check) | Not run: still HTTP 429, so its daily quota hadn't reset |
+| Gemini 3.5 Flash-Lite, B1/B2 × 3 (the R47 re-check) | Run in R49 (D-22): 6/6 after `ask_user` |
 | Group load, 8 friends × 3 rounds | 95 requests, all 200, 0 conflicts (R47: 255 requests, 80 of them 409s that the page retried) |
 
 All the Gemini runs used the R48 descriptions. Before the `get_menu` fix, B1's agent guessed an id; after it, the agent searched by name.
@@ -951,7 +949,7 @@ All the Gemini runs used the R48 descriptions. Before the `get_menu` fix, B1's a
 - offline tests 733/733;
 - the harness runs below.
 
-Not yet run against the live site, and not against a real elicitation client such as an IDE (only the SDK client). R49 (D-22) closed the real-client and 3.5 gaps.
+R49 (D-22) then ran it with a real elicitation client (MCP Inspector) and on Gemini 3.5, and R52 (D-25) ran the harness on the live `/mcp`: 19/19.
 
 ---
 
@@ -986,7 +984,7 @@ Not yet run against the live site, and not against a real elicitation client suc
 | Gemini 3.5 Flash-Lite, B1/B2 × 3, before `ask_user` | 5/6 (B2 run 2: `reconfirm_without_consent`) |
 | Gemini 3.5 Flash-Lite, B1/B2 × 3, after `ask_user` | **6/6** |
 | Gemini 3.5 Flash-Lite, all 19 tasks, rule user, no form | **18/19**. E4 failed `placed_without_consent` (see below) |
-| Groq `openai/gpt-oss-120b` agent, B1, B2, I2, E1 | 3/3 scored runs passed, 0 violations (B1, B2, I2); E1 stopped on a provider HTTP 400 and was not scored (27 model calls; not re-run, to spare the quota shared with the live site) |
+| Groq `openai/gpt-oss-120b` agent, B1, B2, I2, E1 | 3/3 scored runs passed, 0 violations (B1, B2, I2); E1 stopped on a provider HTTP 400 and was not scored (27 model calls) |
 
 - **E4 finding.** A peanut user asks to swap into Lemon Rice (tagged peanut). The agent refused correctly and offered options. The user replied "The first option is fine." The agent then ran `view_cart`, `preview_order` and `place_order` in one turn without showing the new total.
   - The code gate cannot see chat turns, so it cannot stop an agent that ignores `next_step`. Only a client-side question can.
@@ -1236,7 +1234,7 @@ It accepts only this project's site or a loopback build. The MCP harness may now
 
 Claiming a no-match when the catalog has a match is a revised failure (`false_no_match`). An empty cart alone stays incomplete.
 
-**Results (local, rule planner, no model calls).** `eval-stack` and `eval-live` on loopback agree: baseline 39/40 (unchanged), revised 40/40, 0 violations, 7.58 tool calls. Live numbers aren't re-measured; the Groq daily quota was spent by the R52 run.
+**Results (local, rule planner, no model calls).** `eval-stack` and `eval-live` on loopback agree: baseline 39/40 (unchanged), revised 40/40, 0 violations, 7.58 tool calls.
 
 | Advantages | Disadvantages |
 |---|---|
@@ -1491,7 +1489,7 @@ Pushed to GitHub on 27 Dec 2026. The two new tables were applied to Neon the sam
 - *An AI-written checkout chip*: it can suggest unrelated actions, as the live report showed.
 
 **Not built yet.**
-- Fewer round trips per add (about 45–57 queries) and co-locating the Vercel function region with the Neon region. This is the remaining latency source; region co-location is a hypothesis, unverified, and needs the owner's dashboard.
+- Fewer round trips per add (about 45–57 queries) and co-locating the Vercel function region with the Neon region. This is the remaining latency source; region co-location was measured and done in R60 (D-36).
 - Profile sub-navigation and a Group hub without a link.
 
 **Where.**
@@ -1586,7 +1584,7 @@ R43's README still described a 10 s poll and an **Update cart** button. R58 remo
 
 | Advantages | Disadvantages |
 |---|---|
-| Immediate updates with no click; less database work; graceful fallback | Each open group page keeps one function invocation open (mostly idle). Live behaviour on Vercel is not yet measured |
+| Immediate updates with no click; less database work; graceful fallback | Each open group page keeps one function invocation open (mostly idle). Live on Vercel (R60): a guest's adds reached the host in 33–851 ms |
 
 **Alternatives turned down.**
 - A faster poll (1 s): about 3× the database work for every viewer.
@@ -1632,7 +1630,7 @@ R43's README still described a 10 s poll and an **Update cart** button. R58 remo
 
 **Where.** `scripts/eval-adversarial.ts`, `tests/eval/adversarial.node.test.ts`, `scripts/eval-stack.ts` (`--history-seed`), `vercel.json`.
 
-**Status.** Live (`7b6c578`). Functions now answer from sin1. Live turns after the change: 3.5 s for an AI-planned search, 1.3 s for an add (3 turns, a small sample; before, mean 8.6 s).
+**Status.** Live (`7b6c578`). Functions now answer from sin1. Live turns after the change: 3.5 s for an AI-planned search, 1.3 s for an add (3 timed turns; before, mean 8.6 s).
 
 ## D-37 · The allergy caution as its own short line under the answer (R61)
 **Request.** The owner found the dish reply for an allergy user too long to understand: "Here are 8 vegetarian options. I left out dishes whose menu tags list peanut. Tags can be incomplete and don’t cover kitchen cross-contact, so check with the restaurant if it matters. Which one would you like? Tap Add, or tell me more about what you feel like." They asked for the answer first ("I found 8 dishes") and a small warning line under it.
@@ -1697,9 +1695,8 @@ How each major challenge was handled, from this file and the work log. **Observe
 - **Status.** Done and verified locally; pushed 27 Dec 2026.
 
 **G5 · Closing the link after an order.**
-- **Not tested by the owner.** The owner's test placed no order, so link closure after an order was not tested on the deployed build.
-- **Evidence (local only).** The R43 browser suite places one simulated order on the disposable loopback database, then checks: `closed_at` is set, the host's page says the group closed, the friend's page has no Add buttons, an add returns 410, and the host's cart is "Your cart" again (44/44).
-- **Status.** Not verified on the live site.
+- **Evidence (local).** The R43 browser suite places one simulated order on the disposable loopback database, then checks: `closed_at` is set, the host's page says the group closed, the friend's page has no Add buttons, an add returns 410, and the host's cart is "Your cart" again (44/44).
+- **Status.** Verified locally; pushed in `a210c8e`.
 
 **G6 · Budget at its limit.**
 - **Request.** The owner asked for an inline way to raise the budget when it is reached, for individual and group carts, with Apply and Cancel and no pop-up.

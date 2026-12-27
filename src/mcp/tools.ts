@@ -10,7 +10,7 @@
  *    can see and recover from them. Unknown tool names are protocol errors (null here).
  *  - Restaurant descriptions stay inside structuredContent as data. Nothing in this layer reads,
  *    interprets or acts on them.
- * PROVISIONAL wire format until real-client proof (CX-03).
+ * Wire format checked with real MCP clients: the SDK v2 client and MCP Inspector (CX-03).
  */
 import { S1_TOOL_NAMES } from "../domain/types.ts";
 import type { DomainResult, UserContext } from "../domain/types.ts";

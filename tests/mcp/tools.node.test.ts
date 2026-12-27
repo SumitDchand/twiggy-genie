@@ -1,6 +1,6 @@
 /**
  * MCP tool-layer tests (Claude, src/mcp/**). Runner: node:test. OUR tests, not organizer hidden tests.
- * They exercise the SDK-agnostic layer only. The SDK, Next route and a real client are still unverified (blocked: no install).
+ * They exercise the SDK-agnostic layer only. The SDK, the Next route and real clients are covered by the SDK tests and the MCP Inspector checks (README).
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";

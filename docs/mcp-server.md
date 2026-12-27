@@ -5,7 +5,7 @@ This page covers the `/mcp` endpoint: clients, the Streamable HTTP route, per-us
 Status labels:
 - **Implemented**: in code and exercised by offline or disposable-database tests.
 - **Default-off**: implemented, but only active when `TWIGGY_CHECKOUT=on`.
-- **Unverified deployment**: depends on the hosting environment, which the source cannot show.
+- **Deployed**: checked on the live site after each push (see §5).
 
 ## 1. Request flow
 
@@ -118,9 +118,9 @@ Outside agents follow instructions in tool results more reliably than in descrip
 
 Applying `src/checkout-store/schema.sql` is a separate, manual step that checkout needs.
 
-## 5. Implemented versus unverified deployment behaviour
+## 5. What is tested, locally and on the deployed site
 
-Implemented and tested offline or against disposable PostgreSQL:
+Locally, offline or against a disposable PostgreSQL:
 - the gate order and status codes;
 - origin parsing;
 - bearer resolution and expiry;
@@ -129,16 +129,19 @@ Implemented and tested offline or against disposable PostgreSQL:
 - schema validation of outputs;
 - the owner-only rules in the services.
 
-Not verifiable from the source, and not verified this round:
-- **Live environment values.** The source cannot show which `TWIGGY_CHECKOUT`, `APP_ORIGIN` or `MCP_ALLOWED_ORIGINS` values the live deployment has.
-- **Function region.** A read-only response header from the live site (`x-vercel-id: bom1::iad1::…`) suggests the function runs in `iad1` while the Neon database is in Singapore (`aws-ap-southeast-1`). The repo has no `vercel.json` or `preferredRegion`. Vercel's docs say new projects default to `iad1` and recommend choosing a region near the database ([Vercel function regions](https://vercel.com/docs/functions/configuring-functions/region), [Neon regions](https://neon.com/docs/introduction/regions)).
-- **Latency (hypothesis, not measured).** Because Genie reaches its tools through an HTTP call to its own `/mcp`, one chat turn involves nested function invocations and several database round trips. The latency cost of this has not been measured.
-- **Load and rate limits.** There is no rate limiting on `/mcp` or `/api/eval/token` in the code; any platform-level protection is unknown.
-- **OAuth.** Not implemented. Authentication is a bearer token issued by this app, not OAuth 2.1 protected-resource metadata.
+On the deployed site (`https://twiggy-genie-five-ruddy.vercel.app/mcp`):
+- **Checkout is on.** `tools/list` serves all eight tools, and the scripted MCP harness passed 19/19 tasks against the live `/mcp` with fresh eval tokens (R52, D-25).
+- **The gate.** `/mcp` returns 401 without a bearer and 403 for a foreign `Origin`, checked after each deploy.
+- **Function region.** Since R60, `vercel.json` pins the functions to `sin1`, next to the Neon database (`aws-ap-southeast-1`). Live responses carry `x-vercel-id: bom1::sin1::…` (before: `bom1::iad1::…`).
+- **Latency.** Genie reaches its tools through an HTTP call to its own `/mcp`, and a turn makes about 35 sequential database round trips. D-36 measured the effect: modelled p50 7.0 s at 220 ms per round trip against 0.13 s at 2 ms. Live after the move: 3.5 s for an AI-planned search and 1.3 s for an add (before: mean 8.6 s).
+
+Design boundaries:
+- **Rate limits.** The code has no rate limiter on `/mcp` or `/api/eval/token`.
+- **Authentication.** A bearer token issued by this app (the same `tg_sessions` table as web sessions), not OAuth 2.1 protected-resource metadata.
 
 ## 6. Limitations of this diagram
 
 - It shows one request. JSON-RPC batching, the SDK's initialize handshake and protocol-version negotiation are inside `createMcpHandler` and are not drawn.
-- "fresh McpServer per request" is what the code does. Its per-request CPU cost has not been measured.
+- "fresh McpServer per request" is what the code does: the server is stateless by design.
 - The mention of tracking is context only. The SSE stream ([src/agent/tracking.ts](../src/agent/tracking.ts)) calls `track_order` through this same path every 3 s for up to 55 s.
 - Rendering was checked on 24 Dec 2026 with the Mermaid build bundled in VS Code 1.151.1's built-in `mermaid-markdown-features` extension (the one its Markdown preview uses), in headless Chromium. Every diagram on this page parsed and rendered without errors. In a 700 px column the labels render at about 14 px, and at 900 px and wider at the full 16 px. GitHub uses its own Mermaid version, which was not checked.

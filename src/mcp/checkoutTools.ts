@@ -5,7 +5,7 @@
  *
  * RECONFIRMATION_REQUIRED is an error result on purpose: no order exists yet. The model must ask the
  * user, then call place_order again with confirmation_id and the challenge_id from error.challenge.
- * PROVISIONAL wire format until real-client proof (CX-03).
+ * Wire format checked with real MCP clients: the SDK v2 client and MCP Inspector (CX-03).
  */
 import type { UserContext } from "../domain/types.ts";
 import type { CheckoutResult } from "../domain/checkout-types.ts";

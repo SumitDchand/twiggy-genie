@@ -10,7 +10,7 @@
  *    accepts the shape. ID patterns are deliberately STRICTER than the domain (ASCII id characters,
  *    ≤ 100 UTF-16 units), so code-point vs code-unit length can never disagree.
  *  - outputSchema = success shape OR {error}, as oneOf over required keys.
- * PROVISIONAL wire format until real-client proof (CX-03).
+ * Wire format checked with real MCP clients: the SDK v2 client and MCP Inspector (CX-03).
  */
 import { ALLERGENS, BLOCK_REASON_CODES, DIETS, S1_ERROR_CODES } from "../domain/types.ts";
 import { ORDER_STATUSES, S2_ERROR_CODES } from "../domain/checkout-types.ts";

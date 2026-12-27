@@ -1,5 +1,5 @@
 /**
- * Real-Next MCP smoke harness: CLI wrapper (Claude). PREPARED, NOT RUN LIVE. Workflow and cleanup rules:
+ * Real-Next MCP smoke harness: CLI wrapper (Claude). Workflow and cleanup rules:
  * ./smokeRun.ts (tested with deterministic fakes in tests/mcp/smoke.node.test.ts).
  *
  * Without --confirm-live it prints the plan and exits 0: no network, no tokens, no database.

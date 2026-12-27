@@ -173,7 +173,7 @@ After each reply, the page can show up to 3 tap-to-send chips, for example "Add 
 | S1 | Exact commands skip the AI | Removes one model call (often 1–3 s) from button, checkout and "yes" turns | This round |
 | S2 | `reasoning_effort: low` for `gpt-oss` on Groq | Fewer hidden reasoning tokens, so faster and cheaper replies | This round, measured |
 | S3 | Smaller model for layer 3, short timeout (5 s), template on timeout | Caps the cost of nicer wording | This round |
-| S4 | Run the Vercel function in the same region as the Neon database (Singapore) | Each tool call does several database round trips; cross-region round trips cost about 200 ms each (hypothesis) | **Owner decision** (deployment setting) |
+| S4 | Run the Vercel function in the same region as the Neon database (Singapore) | Each tool call does several database round trips; cross-region round trips cost about 200 ms each (measured in D-36: about 220 ms) | **Done in R60** (`vercel.json` pins `sin1`) |
 | S5 | Call the MCP tool registry in-process for Genie, keeping `/mcp` for external clients | Removes an HTTP round trip and an auth check per tool call | **Owner decision**: weakens the "same MCP endpoint" proof |
 | S6 | Fewer tool calls per turn (reuse the cart read, avoid repeated fallback searches) | Fewer database round trips | Later |
 | S7 | Per-turn timing (model ms, tool ms, calls) | Makes S4–S6 decisions measurable | This round (eval harness) |
@@ -210,4 +210,4 @@ Each fix has a regression test.
 - production build: OK;
 - headless browser: 63 R34 checks plus 10 chip checks.
 
-**Not verified:** pass^k over repeated AI trials; Gemini; any paid plan. (The xAI adapter was removed in R45.)
+**Measured later:** Gemini 34/40 and Groq 39/40 on the 40 intents (R47); 39/40 on the live site (R52); repeated trials with the rule planner and a hostile planner, pass^4 39/40 and pass^5 20/20 (R60); 0 violations throughout. (The xAI adapter was removed in R45.)

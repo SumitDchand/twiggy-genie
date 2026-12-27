@@ -1,6 +1,6 @@
 /**
  * Real-Next MCP smoke workflow, transport-free core (Claude). realNext.ts supplies real fetch/SDK/revoke deps;
- * tests/mcp/smoke.node.test.ts supplies deterministic fakes. PREPARED, NOT RUN LIVE.
+ * tests/mcp/smoke.node.test.ts supplies deterministic fakes.
  *
  * Interruption is quiesced, never raced:
  *  - every workflow step goes through `guard`. After interrupt() no new step starts, and the step already in

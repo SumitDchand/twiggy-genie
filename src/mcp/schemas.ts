@@ -1,8 +1,8 @@
 /**
  * JSON Schemas (draft 2020-12 subset) advertised for the four S1 MCP tools. Claude-owned (src/mcp/**).
  *
- * PROVISIONAL wire format (CX-03): unverified until a real MCP client (SDK v2 client + Inspector)
- * lists and calls these tools through the Next route.
+ * Wire format (CX-03): checked with real MCP clients. The official SDK v2 client and MCP Inspector
+ * (CLI in R34, UI in R49) list and call these tools through the Next route.
  *
  * Roles:
  *  - inputSchema tells the client what to send. Enforcement is NOT delegated to it: the domain

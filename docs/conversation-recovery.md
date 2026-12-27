@@ -117,7 +117,7 @@ Recovery-related steps (all passed; the four browser scripts total 63/63):
 
 ## 7. Limits
 
-- **Rule-based understanding.** The local planner and lexicon cover a limited set of English and Hinglish phrasings. Other wording can still miss, which gives a No Match reply, not a wrong action. A hosted LLM planner was not re-evaluated in R34 (no paid API calls).
+- **Rule-based understanding.** The local planner and lexicon cover a limited set of English and Hinglish phrasings. Other wording can still miss, which gives a No Match reply, not a wrong action. The hosted LLM planners were measured from R35 on: Groq 39/40 and Gemini 34/40 on the 40 intents (R47), and 39/40 on the live site (R52), with 0 violations.
 - **Conservative holds.** Some harmless wording is still held (for example "diet coke" and "low price meals"; checked against `restrict()` on 24 Dec). This cost is accepted, because the hold only stops suggestions and ordering.
 - **Hinglish negation is broad on purpose.** Any remaining "nahi", "bina" or "bagair" counts as a genuine signal, so "order nahi aaya" (my order hasn't come) holds food ordering too. Tracking still works; say "where is my order?".
 - **Found during the final browser pass and fixed:** removing R33's unknown-word hold had stopped "mujhe onion nahi chahiye 300 ke andar" and "mujhe paneer chahiye bina pyaaz" from holding, and "pyaaz nahi chahiye" never held, even in R33. The lexicon now translates Hinglish negation into English avoidance ("no X", "without X") before parsing.

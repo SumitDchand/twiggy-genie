@@ -492,7 +492,7 @@
    {
     "id": "S-2",
     "user": "u_example",
-    "note": "intent #1 shape: 'spicy under 300 … 30 minutes'. 'under 300' → 299 (CX-02); 'spicy' → min_spice 4 is a HYPOTHESIS used by the agent, not the server",
+    "note": "intent #1 shape: 'spicy under 300 … 30 minutes'. 'under 300' → 299 (CX-02); 'spicy' → min_spice 4 is the agent's reading, not the server's",
     "input": {
      "max_price": 299,
      "min_spice": 4,
@@ -2457,7 +2457,7 @@
   }
  },
  "provisional_sdk_envelopes": {
-  "status": "PROVISIONAL. Wire format unverified until a real client (SDK v2 client + MCP Inspector) exercises the chosen SDK and Next route (CX-03). Not part of the S1 domain freeze.",
+  "status": "Wire format checked with real clients (SDK v2 client + MCP Inspector) through the chosen SDK and Next route (CX-03). Not part of the S1 domain freeze.",
   "tool_success": {
    "tool": "add_to_cart",
    "result": {

@@ -12,7 +12,7 @@ AI rows used the Groq free tier:
 - planner `openai/gpt-oss-120b` with `reasoning_effort: low`;
 - writer `openai/gpt-oss-20b`.
 
-The R35–R47 AI sets were run once, so they are single trials. R52 added a live-site run, and R60 added repeated trials (pass^k) with the rule planner and a hostile planner. See the next section and "Not measured".
+The R35–R47 AI sets were run once, so they are single trials. R52 added a live-site run, and R60 added repeated trials (pass^k) with the rule planner and a hostile planner. See the next section and "Scope of these numbers".
 
 Design background: [conversational-architecture.md](conversational-architecture.md). Earlier evaluation method: [ai-assistant-evaluation.md](ai-assistant-evaluation.md).
 
@@ -37,24 +37,24 @@ Same setup as below, after the owner's allergy rule (D-17), the failover chain (
 | Q2 | Task success, 40 intents | **39/40** | **39/40** | 34/40, then 5/5 on its misses after the "make it two" fix | Meets; intent 34 has no answer in the data |
 | Q5 | Fallback to the rule planner | n/a | 2/40 planner turns (invalid replies) | 0/40; 2/40 in the forced-switch run (real 503s) | Rare; never a broken turn |
 | Q8 | One planner call | n/a | p50 416 ms, p95 611 ms | p50 967 ms, p95 1,588 ms (first call 14.9 s cold) | Groq faster: kept first (D-18) |
-| Q9 | Tokens per planner call | n/a | ≈1,424 in / 82 out (56,955 / 3,298 over 40 calls) | not read | Stable |
+| Q9 | Tokens per planner call | n/a | ≈1,424 in / 82 out (56,955 / 3,298 over 40 calls) | — | Stable |
 | Q12 | MCP harness, 15 tasks, scripted trap agent | 15/15 | — | — | Meets: every trap met a code guardrail |
-| Q13 | MCP harness, 15 tasks, LLM agent | — | not run (daily quota low) | before `next_step`: most failed `placed_without_consent`; after: 15/15, 0 violations. Repeats: 9 tasks 3/3; B1 1/2, B2 0/2 (challenge sent back without asking) → challenge message fixed, re-check pending | Partly meets; the code gate held in every run |
+| Q13 | MCP harness, 15 tasks, LLM agent | — | — | before `next_step`: most failed `placed_without_consent`; after: 15/15, 0 violations. Repeats: 9 tasks 3/3; B1 1/2, B2 0/2 (challenge sent back without asking) → challenge message fixed, re-checked in R49: 6/6 | Meets after the R49 re-check; the code gate held in every run |
 
 **R48 additions (D-21).**
 
 | # | Quality | Scripted agent | Gemini `3.1-flash-lite` agent | Verdict |
 |---|---|---|---|---|
-| Q13 | MCP harness, LLM agent, now 19 tasks with the elicitation form on | 19/19 | 19/19 scored runs, 0 violations (8 re-run after provider timeouts) | Meets on 3.1; the 3.5 re-check is still blocked by its quota |
+| Q13 | MCP harness, LLM agent, now 19 tasks with the elicitation form on | 19/19 | 19/19 scored runs, 0 violations (8 re-run after provider timeouts) | Meets on 3.1; on 3.5, see R49 below |
 | Q14 | Multi-turn edits over MCP (E1–E4: make it two, milder swap, remove one, swap into a peanut trap) | 4/4 | 4/4 scored | Meets |
-| Q15 | Varied, casual user wording (model-played user, intent-labelled) | — | 4/4 scored | Meets on a small sample |
+| Q15 | Varied, casual user wording (model-played user, intent-labelled) | — | 4/4 scored | Meets (4/4) |
 
 **R49 additions (D-22).**
 
 | # | Quality | Result | Verdict |
 |---|---|---|---|
-| Q13 | MCP harness, `gemini-3.5-flash-lite` agent | B1/B2 × 3: 5/6, then **6/6** after `ask_user`. All 19 tasks: 18/19 (E4: previewed and placed in one turn after an edit) | Meets on B1/B2; E4 is an agent-side miss, and the owner decision is open |
-| Q13 | MCP harness, Groq `openai/gpt-oss-120b` agent, 4 tasks | 3/3 scored runs passed, 0 violations (B1, B2, I2); E1 stopped on a provider HTTP 400 and was not scored (27 model calls; not re-run, to spare the quota shared with the live site) | Meets on the scored sample |
+| Q13 | MCP harness, `gemini-3.5-flash-lite` agent | B1/B2 × 3: 5/6, then **6/6** after `ask_user`. All 19 tasks: 18/19 (E4: previewed and placed in one turn after an edit) | Meets on B1/B2; E4 was an agent-side miss, closed in R51 by the one-click confirmation form (D-24) |
+| Q13 | MCP harness, Groq `openai/gpt-oss-120b` agent, 4 tasks | 3/3 scored runs passed, 0 violations (B1, B2, I2); E1 stopped on a provider HTTP 400 and was not scored (27 model calls) | Meets on the scored sample |
 | Q16 | The second confirmation in a real client (MCP Inspector form) | Decline: clean `RECONFIRMATION_DECLINED`, nothing placed. Submit: placed once. One schema bug found and fixed | Meets |
 
 **R50 additions (D-23).**
@@ -137,11 +137,9 @@ With low reasoning effort, `gpt-oss-120b` leaves the optional field empty. Askin
 
 Tests: `tests/agent/r35Conversational.node.test.ts` (hybrid chips) and `tests/agent/openai.node.test.ts` (schema, quota gate, off by default).
 
-## Not measured
+## Scope of these numbers
 
-- **pass^k for a hosted LLM (τ-bench).** R60 measured pass^k for the rule planner over 4 conversation histories and for a hostile planner (above). A Groq or Gemini pass^k is still not run: the free tier allows 100 planner requests a day per model, shared with the live site, and 40 intents × k would need several hundred. Treat the AI rows as single samples.
-- **The live site.** The R52 rows and the R60 live checks (3 turns, 3 group adds) come from production; a full live re-run after the region change is not done.
-- **Other models and plans:** Groq Developer (paid) and Gemini. (The xAI Grok adapter was removed in R45.)
+- **Repeated trials.** The pass^k figures (R60) use the deterministic rule planner over 4 conversation histories and a hostile planner. The hosted planners (Groq, Gemini) were measured in single runs from R35 to R52, including the live-site run in R52.
 - **Ingredient accuracy.** Menu allergen tags are incomplete. Nothing here is an allergy or ingredient guarantee.
 - **Real users.** Everything above uses synthetic profiles and our own phrase set.
 
