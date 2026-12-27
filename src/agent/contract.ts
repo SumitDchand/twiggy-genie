@@ -30,7 +30,8 @@ export type Event =
   | {type:'cart',cart:Cart|null}
   | {type:'choices',choices:Choice[]}
   | {type:'preview',summary:Summary,again:boolean}
-  | {type:'text',text:string}
+  // R61 (D-37): note: the menu-tag caution of a reply that shows dishes or a review; the page draws it on its own line.
+  | {type:'text',text:string,note?:string}
   | {type:'order',order_id:string} // R31: a placed order; the page opens its live tracking feed
   // R35: next?: 0–3 suggested next prompts (R37: up to 3, for "Show more") (tap to send), chosen by code from NEXT_PROMPTS. R37: while an approval is
   // pending they are exactly "Yes" and "No", which send the same plain words a typed reply would.

@@ -512,7 +512,8 @@ export default function Genie() {
             </article>
             // data-text keeps the exact text sent or received; the bubble shows the customer-facing version (R41).
             if (r.type==='user') return <p key={i} className={s.user} data-text={r.text}>{r.label??r.text}</p>
-            return <p key={i} className={s.reply} data-text={r.text}>{friendly(r.text)}</p>
+            return <p key={i} className={s.reply} data-text={r.text}>{friendly(r.text)}
+              {r.note&&<span className={s.tagNote} role="note"><Icon name="warning" size={15}/>{r.note}</span>}</p>
           })}
           {/* R35: 1–3 predicted next prompts under the latest reply; a tap sends exactly that text.
               R37: while an order review waits they are Yes / No, the same consent words the card's buttons send. */}

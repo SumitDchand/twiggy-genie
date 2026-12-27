@@ -133,7 +133,7 @@ test('fallback: a failing AI planner hands the same message to the rule planner'
   const args=f.argsFor('search_restaurants').at(-1)!
   assert.match(String(args.query),/biryani/)
   assert.equal(args.max_price,299)
-  assert.match(text(out),/Here (?:is|are) \d/)
+  assert.match(text(out),/I found \d/)
   const g=conversational()
   g.model.fallback=createLocalPlanner()
   const off=await g.send('tell me a joke about cricket')
@@ -178,7 +178,7 @@ test('layer 3: invented numbers, claims, ids, links or a failure fall back to th
     const f=conversational()
     f.model.writer=writer(bad).w
     const out=await f.send('show me something',{tool:'search_restaurants',args:{}})
-    assert.match(text(out),/^Here are 2 vegetarian options\./,String(bad))
+    assert.match(text(out),/^I found 2 vegetarian dishes\./,String(bad))
   }
 })
 

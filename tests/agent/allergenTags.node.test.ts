@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import test from 'node:test'
-import {newConversation,turn} from '../../src/agent/genie.ts'
+import {newConversation,tagCaution,turn} from '../../src/agent/genie.ts'
 import type {Event,GenieModel,Tools} from '../../src/agent/contract.ts'
 import {createCommerceService} from '../../src/domain/commerce.ts'
 import {createCheckoutService} from '../../src/domain/checkout.ts'
@@ -46,6 +46,7 @@ function world(extra:Partial<UserContext>={},rename:Record<string,string>={}) {
     const events:Event[]=[]
     await turn(state,message,{model,tools,emit:e=>events.push(e),signal:AbortSignal.timeout(5000),now:()=>now,profileVersion:user.profileVersion})
     return {events,text:events.filter(e=>e.type==='text').map(e=>e.text).join(' '),
+      note:events.flatMap(e=>e.type==='text'&&e.note?[e.note]:[]).join(' '),
       choices:(events.filter(e=>e.type==='choices').at(-1) as Extract<Event,{type:'choices'}>|undefined)?.choices??[],
       cart:(events.filter(e=>e.type==='cart').at(-1) as Extract<Event,{type:'cart'}>|undefined)?.cart}
   }
@@ -116,17 +117,21 @@ test('R32 · chat: acknowledged user browses, adds, previews and places; every d
   const menu=await w.send('show menu')
   assert.ok(menu.choices.length>0)
   assert.ok(menu.choices.every(c=>!c.allergens.includes('peanut')),'no peanut-tagged choice')
-  assert.match(menu.text,/left out dishes whose menu tags list peanut.*incomplete.*cross-contact/i)
+  // R61 (D-37): the answer stays short; the tag caution is the reply's note, drawn on its own line.
+  assert.match(menu.text,/^I found \d+ vegetarian dishes\.$/)
+  assert.equal(menu.note,tagCaution(['peanut']))
+  assert.match(menu.note,/^None of these dishes list peanut on the menu\. Menus can be incomplete, and a dish may contain traces from the kitchen, so please check with the restaurant before ordering\.$/)
   assert.equal(menu.cart?.restrictions.saved.acknowledged,true)
   const add=await w.send('add 1 D0005')
   assert.deepEqual(add.cart?.items.map(i=>i.dish_id),['D0005'])
   assert.equal(add.cart?.blocked,false)
   const review=await w.send('checkout')
   assert.ok(review.events.some(e=>e.type==='preview'))
-  assert.match(review.text,/None of these dishes’ menu tags list peanut, but tags can be incomplete and don’t cover kitchen cross-contact/)
+  assert.equal(review.note,tagCaution(['peanut']))
+  assert.doesNotMatch(review.text,/None of these|menu tags/)
   const placed=await w.send('yes')
   assert.ok(placed.events.some(e=>e.type==='order'),placed.text)
-  for (const t of [menu.text,add.text,review.text,placed.text]) assert.doesNotMatch(t,unsafe)
+  for (const t of [menu.text,menu.note,add.text,review.text,review.note,placed.text]) assert.doesNotMatch(t,unsafe)
 })
 
 const consentQuestion=/^You have a peanut allergy saved\. Idli Sambar’s menu tags don’t list peanut, but tags can’t confirm every ingredient or kitchen cross-contact\. Still add it\? Reply yes or no\.$/
@@ -135,7 +140,7 @@ test('R46 · chat: without saved consent Genie asks once per chat before the fir
   const w=world()
   const menu=await w.send('show menu')
   assert.ok(menu.choices.length>0 && menu.choices.every(c=>!c.allergens.includes('peanut')))
-  assert.match(menu.text,/left out dishes whose menu tags list peanut.*incomplete.*cross-contact/i)
+  assert.equal(menu.note,tagCaution(['peanut']))
   const ask=await w.send('add 1 D0005')
   assert.match(ask.text,consentQuestion)
   assert.ok(!w.calls.includes('add_to_cart'),'nothing is written before the yes')
@@ -196,7 +201,7 @@ test('R46 · chat: an allergy stated only in this chat follows the tag rule here
   assert.deepEqual(w.state.limits.covered,['soy'])
   const menu=await w.send('show menu')
   assert.ok(menu.choices.length>0 && menu.choices.every(c=>!c.allergens.includes('soy')&&!c.allergens.includes('peanut')))
-  assert.match(menu.text,/left out dishes whose menu tags list soy, peanut/)
+  assert.match(menu.note,/^None of these dishes list soy or peanut on the menu\./)
   const ask=await w.send('add 1 D0005')
   assert.match(ask.text,/^You have a peanut allergy saved and you asked to avoid soy in this chat\. Idli Sambar’s menu tags don’t list soy, peanut/)
 })

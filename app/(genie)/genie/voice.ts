@@ -41,6 +41,7 @@ export function speakable(rows: readonly Row[]): string {
     if (row.type === 'text') {
       // The review card's own buttons give consent; a voice “yes” is not sent automatically (see voiceAction).
       parts.push(/^Reply yes to place/i.test(row.text) ? 'To place it, tap Place order, or tap Cancel.' : spoken(row.text))
+      if (row.note) parts.push(spoken(row.note)) // R61: the menu-tag caution is read after the reply
     } else if (row.type === 'choices' && row.choices.length) {
       parts.push('Top picks: ' + row.choices.slice(0, 3).map(pick).join('. ') + '.')
     } else if (row.type === 'preview') {

@@ -1634,6 +1634,34 @@ R43's README still described a 10 s poll and an **Update cart** button. R58 remo
 
 **Status.** Live (`7b6c578`). Functions now answer from sin1. Live turns after the change: 3.5 s for an AI-planned search, 1.3 s for an add (3 turns, a small sample; before, mean 8.6 s).
 
+## D-37 · The allergy caution as its own short line under the answer (R61)
+**Request.** The owner found the dish reply for an allergy user too long to understand: "Here are 8 vegetarian options. I left out dishes whose menu tags list peanut. Tags can be incomplete and don’t cover kitchen cross-contact, so check with the restaurant if it matters. Which one would you like? Tap Add, or tell me more about what you feel like." They asked for the answer first ("I found 8 dishes") and a small warning line under it.
+
+**Decision.**
+- The search reply now starts with the answer: "I found 8 vegetarian dishes up to ₹299." The "Which one would you like? Tap Add…" tail is gone; the cards' Add buttons and the chips give the next step.
+- The menu-tag caution leaves the sentence and becomes the reply's `note` (the `text` event gains an optional `note`). The page draws it on its own line under the answer, as an amber note with a warning icon (the same style as the closing-soon note), with `role="note"`.
+- New wording, one sentence for the fact and one for the action: "None of these dishes list peanut on the menu. Menus can be incomplete, and a dish may contain traces from the kitchen, so please check with the restaurant before ordering." With several allergies: "peanut or dairy".
+- The same note goes on every reply that shows dishes or an order review while an allergy is in effect, exactly where the old sentence went (one shared `tagLimit`, lifted out by `say()`).
+- Voice reads the note after the reply, and the eval readers score the reply and its note together.
+
+**Why.** Keeping the caution says the same thing as before (the tags are the only data, they can miss ingredients and kitchen mixing, and the user should check), in shorter, plainer words, set apart so it can't be skimmed past. The wording still matches the scorer's disclosure rule ("may contain", "traces") and makes no safety claim. Nothing in the blocking rule changed: tagged dishes are still left out, and the first Add in a chat still asks once and names the tag limit (D-17).
+
+| Advantages | Disadvantages |
+|---|---|
+| The answer is one short line, and the warning stands out | The search reply no longer ends with a question; the chips and Add buttons carry the next step |
+| One caution text, in one function (`tagCaution`) | The `text` event has a new optional field, which every reader must include (done for the page, voice and the three eval readers) |
+| Typed checks: the note is exact in tests, and contrast is AA in both themes (8.4:1 light, 12.6:1 dark) | The one-time "Noted: in this chat…" message for an allergy stated in chat still has the older, longer wording |
+
+**Alternatives turned down.**
+- **A newline inside the text, styled by the page:** fragile, because AI-written replies could also contain newlines.
+- **Dropping the cross-contact part, as in the suggested mock-up:** it would drop a real risk the data can't rule out. "Traces from the kitchen" says it in plain words.
+
+**Where.** `src/agent/genie.ts` (`tagCaution`, `say`, search and review replies), `src/agent/contract.ts`, `app/(genie)/genie/page.tsx` and `genie.module.css` (`.tagNote`), `app/icons.tsx` (`warning`), `app/(genie)/genie/voice.ts`, `src/eval/liveStream.ts`, `scripts/eval-{stack,adversarial,live}.ts`, and tests in `tests/agent` and `tests/ui`.
+
+**Status.** Verified locally:
+- tsc and lint clean; offline 882/882; Vitest 165/165; 40-intent local eval 39/40 with 0 violations, as before;
+- a browser check of 19 points: both themes, desktop and phone, the note's contrast, the unchanged ask before the first add, and no note without an allergy.
+
 ## Major challenges and how they were handled
 How each major challenge was handled, from this file and the work log. **Observed** is what was seen, and where. **Done** is the response and why. **Evidence** is what shows it works. **Status** says whether it is live, local only, or still open. Group items G1–G6 come from the owner's tests of the **deployed build from before R57**, not of the R57/R58 changes.
 

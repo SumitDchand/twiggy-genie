@@ -18,6 +18,13 @@ test('spoken text has no ids and says rupees', () => {
   assert.equal(spoken('Added 2 × Dal Makhani (D0801). Total ₹1,250.'), 'Added 2 times Dal Makhani. Total 1250 rupees.')
 })
 
+test('R61: speakable reads a reply’s menu-tag caution (its note) right after the reply', () => {
+  const rows:Row[] = [{type:'text', text:'I found 2 vegetarian dishes.', note:'None of these dishes list peanut on the menu. Please check with the restaurant before ordering.'}]
+  assert.equal(speakable(rows), 'I found 2 vegetarian dishes. None of these dishes list peanut on the menu. Please check with the restaurant before ordering.')
+  const review:Row[] = [{type:'text', text:'Reply yes to place this order, or no to stop.', note:'None of these dishes list peanut on the menu.'}]
+  assert.equal(speakable(review), 'To place it, tap Place order, or tap Cancel. None of these dishes list peanut on the menu.')
+})
+
 test('speakable reads replies, the top three picks and the review total, and skips tool steps', () => {
   const rows:Row[] = [
     {type:'trace', tool:'search_restaurants', status:'ok'},

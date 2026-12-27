@@ -47,7 +47,7 @@ export function mapStream(events:readonly StreamEvent[], cart:Map<string, number
     } else if (e.type === 'order') {
       continue // the placed total follows in the text
     } else if (e.type === 'text') {
-      const text = String(e.text)
+      const text = String(e.text) + (typeof e.note === 'string' ? ' ' + e.note : '') // R61: the caution is the reply's note
       const placed = /placed for ₹([\d,]+)/.exec(text)
       if (held?.name === 'place_order' && held.ok && placed) { out.push({kind:'tool', name:'place_order', ok:true, total:Number(placed[1].replace(/,/g, ''))}); held = undefined }
       else flush()

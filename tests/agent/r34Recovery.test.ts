@@ -287,7 +287,7 @@ describe('R34 · unexpected input gets graceful, escalating recovery (no hold, n
       const w = world()
       await w.say('')
       const r = await w.say(text)
-      expect(r.text, text).toMatch(/^Here are \d+ vegetarian options/)
+      expect(r.text, text).toMatch(/^I found \d+ vegetarian dishes/)
       expect(r.text, text).not.toMatch(/isn’t on any open menu|want/)
       expect(r.choices.length).toBeGreaterThan(0)
       if (text.includes('300')) expect(w.calls.filter(c => c.name === 'search_restaurants').at(-1)!.args.max_price, text).toBe(299)

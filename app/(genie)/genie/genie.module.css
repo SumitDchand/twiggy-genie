@@ -158,6 +158,10 @@ p.warning,div.warning {background:var(--warn-soft);border:1px solid var(--warn-l
 .closing {display:flex;gap:.45rem;align-items:center;margin:.2rem 0 .4rem;padding:.45rem .7rem;font-size:.88rem;font-weight:600;
   color:var(--caution-ink);background:var(--caution-soft);border:1px solid var(--caution-line);border-radius:var(--radius-md)}
 .closing svg {color:var(--caution);flex:none}
+/* R61 (D-37): a reply's menu-tag caution, on its own line under the answer: the same amber note as .closing. */
+.tagNote {display:flex;gap:.45rem;align-items:flex-start;margin:.55rem 0 .1rem;padding:.5rem .7rem;font-size:.86rem;line-height:1.45;white-space:normal;
+  color:var(--caution-ink);background:var(--caution-soft);border:1px solid var(--caution-line);border-radius:var(--radius-md)}
+.tagNote svg {color:var(--caution);flex:none;margin-top:.1rem}
 
 /* ---- R41 "Porcelain & Pine": Genie workspace components. Tokens only (no raw colours). ---- */
 .sr {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

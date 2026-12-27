@@ -6,6 +6,8 @@ import {turn} from '../../src/agent/genie.ts'
 import type {Event} from '../../src/agent/contract.ts'
 
 const reply=(events:Event[])=>events.filter(e=>e.type==='text').map(e=>e.text).join(' ')
+// R61 (D-37): the menu-tag caution is the reply's note.
+const note=(events:Event[])=>events.flatMap(e=>e.type==='text'&&e.note?[e.note]:[]).join(' ')
 const scope=/only in this conversation.*not automatically saved.*other sessions.*save.*allergies.*profile/i
 
 for (const phrase of ['I am allergic to fish','I carry an EpiPen','I am allergic to peanuts and fish']) {
@@ -154,7 +156,7 @@ for (const scope of ['saved','chat'] as const) {
     if(scope==='chat') await f.send('I am allergic to peanuts',menu)
     const shown=await f.send('show menu',menu)
     assert.equal(f.state.choices.length,2)
-    assert.match(reply(shown),/menu tags list peanut.*cross-contact/)
+    assert.match(note(shown),/^None of these dishes list peanut on the menu\..*may contain traces.*check with the restaurant/)
     const ask=await f.send('add D0002',add)
     assert.match(reply(ask),/menu tags don’t list peanut, but tags can’t confirm every ingredient or kitchen cross-contact\. Still add it\? Reply yes or no\.$/)
     assert.deepEqual(f.argsFor('add_to_cart'),[])

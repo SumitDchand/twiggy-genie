@@ -122,7 +122,7 @@ describe('R33 · chat: after "start new chat" an ordinary menu question is answe
     expect(menu.choices.length).toBeGreaterThan(0)
     // Saved vegetarian profile still applies: every option shown is vegetarian.
     expect(menu.choices.every(c => c.veg === 'veg')).toBe(true)
-    expect(menu.text).toMatch(/^Here are \d+ vegetarian options\. Which one would you like\?/)
+    expect(menu.text).toMatch(/^I found \d+ vegetarian dishes\.$/)
     expect(menu.writes).toEqual([])
   })
 
@@ -137,7 +137,7 @@ describe('R33 · chat: after "start new chat" an ordinary menu question is answe
       expect(r.cart.budget).toBe(500)
       expect(r.choices.length).toBeGreaterThan(0)
       expect(r.choices.every(c => c.veg === 'veg' && c.price <= 299)).toBe(true)
-      expect(r.text).toMatch(/vegetarian options up to ₹299/)
+      expect(r.text).toMatch(/vegetarian dishes up to ₹299/)
     })
 })
 

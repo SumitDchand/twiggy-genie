@@ -247,7 +247,7 @@ const transport:Transport = {
     try {
       await genieTurn(s.state, message, {model, tools, signal, now:Date.now, profileVersion:1,
         emit:(e:Event) => {
-          if (e.type === 'text') out.push({kind:'text', text:e.text})
+          if (e.type === 'text') out.push({kind:'text', text:e.note ? e.text + ' ' + e.note : e.text})
           else if (e.type === 'cart' && e.cart) out.push({kind:'cart', items:e.cart.items.map(i => ({dish_id:i.dish_id, quantity:i.quantity})), total:e.cart.total})
           else if (e.type === 'preview') out.push({kind:'preview', total:e.summary.total, again:e.again})
           else if (e.type === 'choices') stats.choices = e.choices.length

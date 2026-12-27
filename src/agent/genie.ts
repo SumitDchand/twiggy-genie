@@ -161,6 +161,14 @@ class Refused extends Error {}
 class AllergyChanged extends Error {}
 const expired='That approval is no longer valid. Ask for a fresh preview.'
 const unavailable='Ordering isn’t switched on for this site yet, but your cart is saved and you can keep browsing.'
+/** R61 (D-37): the menu-tag caution in plain words. It is the note of every reply that shows dishes or a review while a
+ *  recognised allergy is in effect: what the tags say, then why to check with the restaurant. Never a safety claim. */
+export function tagCaution(allergens:readonly string[]):string {
+  const words=allergens.map(a=>a.replaceAll('_',' '))
+  const list=words.length>1?words.slice(0,-1).join(', ')+' or '+words.at(-1):words[0]
+  return 'None of these dishes list '+list+' on the menu. Menus can be incomplete, and a dish may contain traces from the kitchen,'+
+    ' so please check with the restaurant before ordering.'
+}
 const chatScope=' Restrictions you mention here apply only in this conversation and are not automatically saved. For other sessions, save any allergies in your delivery profile.'
 // R33: a request with an unfamiliar word but no avoidance, allergy or health cue gets a question, not a pause notice.
 // Only plain lowercase words the user typed are echoed. Ordering stays held until the answer.
@@ -464,7 +472,14 @@ export async function turn(state:Conversation,input:string,opts:Options) {
   }
   // R34: a budget change is acknowledged in the same reply as whatever else the message asked for.
   let preface=''
-  const say=(text:string)=>{emit({type:'text',text:preface?preface+' '+text:text});preface=''}
+  // R61 (D-37): a reply that carries the menu-tag caution (tagLimit) emits it as its note, which the page draws on its
+  // own line under the reply with a warning icon; the reply's own sentence stays short.
+  let caution=''
+  const say=(text:string)=>{
+    const noted=caution!==''&&text.includes(caution)
+    const body=noted?text.replace(' '+caution,'').replace(caution,'').trim():text
+    emit({type:'text',text:preface?preface+' '+body:body,...(noted?{note:caution}:{})});preface=''
+  }
   const clarify=(slot:keyof typeof questions)=>say(questions[slot])
   function clearChoices() {
     state.choices=[]
@@ -618,8 +633,8 @@ export async function turn(state:Conversation,input:string,opts:Options) {
     const statedNote=stated.length?'Noted: in this chat I’ll leave out dishes whose menu tags list '+stated.map(a=>a.replaceAll('_',' ')).join(', ')+
       '. Tags can be incomplete and don’t cover kitchen cross-contact, so I’ll ask before adding a dish.'+chatScope:''
     if (statedNote&&!syncTurn) preface=statedNote
-    const tagLimit=tagged?' I left out dishes whose menu tags list '+tagWords+
-      '. Tags can be incomplete and don’t cover kitchen cross-contact, so check with the restaurant if it matters.':''
+    caution=tagged?tagCaution(tagList):''
+    const tagLimit=caution?' '+caution:''
     // A pending food clarification alone is not a declared restriction.
     const chatHold=l.hold && !l.foodQuery
     const scope=l.allergens.size>0 || chatHold ? chatScope : ''
@@ -1188,8 +1203,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       // R37: one plain sentence, matching the card's note ("only" at ten minutes or less; owner asked for no alarm words).
       const heads=!closing?'':closing.restaurant+' closes at '+closing.at+', '+(closing.minutes<=10?'only ':'')+closing.minutes
         +(closing.minutes===1?' minute':' minutes')+' left. '
-      return say(heads+(tagged?'None of these dishes’ menu tags list '+tagWords+
-        ', but tags can be incomplete and don’t cover kitchen cross-contact. '+ask:ask))
+      return say(heads+ask+tagLimit)
     }
     if (p.tool==='search_restaurants'||p.tool==='get_menu') {
       clearChoices()
@@ -1426,9 +1440,9 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       // R35: the search also matches restaurant names, so say when no shown dish is itself what was asked for.
       const nameless=p.tool==='search_restaurants'&&queryWords.length>0&&!state.choices.some(c=>nameHas(c.name))&&typeof p.args.query==='string'
       const unnamed=nameless?'No dish called '+asked(p.tool==='search_restaurants'?p.args.query:'')+' is on an open menu near you; these come from restaurants whose name matches.':''
-      return await written((unnamed?unnamed+' ':'')+'Here '+(n===1?'is 1 '+diet+'option':'are '+n+' '+diet+'options')+(l.cap!==undefined?' up to '+rupees(l.cap):'')+
-        (l.etaMinutes!==undefined?' estimated to arrive within '+l.etaMinutes+' min':'')+where+'.'+tagLimit+
-        ' Which one would you like? Tap Add, or tell me more about what you feel like.',undefined,unnamed||undefined)
+      // R61 (D-37): the answer first, in a few words; the cards' Add buttons and the chips give the next step.
+      return await written((unnamed?unnamed+' ':'')+'I found '+(n===1?'1 '+diet+'dish':n+' '+diet+'dishes')+(l.cap!==undefined?' up to '+rupees(l.cap):'')+
+        (l.etaMinutes!==undefined?', estimated to arrive within '+l.etaMinutes+' min':'')+where+'.'+tagLimit,undefined,unnamed||undefined)
     }
     const rows=cart.items.map(i=>({id:i.dish_id,name:i.name}))
     // R52: "Jeera Rice (D0404)", never a bare id: the page hides the bracketed id (view.ts friendly), agents keep it.

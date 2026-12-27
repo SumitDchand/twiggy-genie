@@ -61,7 +61,7 @@ test('controller, rule planner: options are shown, each estimated within 45 min;
   const out=text(await f.send(ASK))
   assert.doesNotMatch(out,/paused ordering|can’t check that requirement/)
   assert.match(out,/in this chat I’ll leave out dishes whose menu tags list peanut/)
-  assert.match(out,/Here is 1 vegetarian option up to ₹299 estimated to arrive within 45 min\./)
+  assert.match(out,/I found 1 vegetarian dish up to ₹299, estimated to arrive within 45 min\./)
   assert.deepEqual(f.state.choices.map(c=>c.id),['D0002'])
   assert.deepEqual(f.argsFor('search_restaurants').at(-1),{max_price:299,max_eta_minutes:45,veg_only:true})
   // Picking still asks about the tag limit first, then adds.

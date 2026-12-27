@@ -44,7 +44,7 @@ async function chat(s:Session, message:string, signal:AbortSignal):Promise<Strea
     if (r.status !== 200) { await r.body?.cancel().catch(() => {}); s.log.push({message, status:r.status, reply:''}); throw Error('chat ' + r.status) }
     const events = text.split('\n').filter(Boolean).map(l => JSON.parse(l) as StreamEvent)
     const done = events.find(e => e.type === 'done')
-    s.log.push({message, status:r.status, reply:events.filter(e => e.type === 'text').map(e => String(e.text)).join(' ').slice(0, 600)})
+    s.log.push({message, status:r.status, reply:events.filter(e => e.type === 'text').map(e => String(e.text) + (e.note ? ' ' + String(e.note) : '')).join(' ').slice(0, 600)})
     if (!done || typeof done.cursor !== 'string') throw Error('no done event')
     s.cursor = done.cursor
     return events

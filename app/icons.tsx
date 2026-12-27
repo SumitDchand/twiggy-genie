@@ -17,6 +17,7 @@ const paths = {
   circleX: <><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/></>,
   check: <path d="M20 6 9 17l-5-5"/>,
   alert: <><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></>,
+  warning: <><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></>,
   loader: <path d="M21 12a9 9 0 1 1-6.22-8.56"/>,
   arrowUp: <path d="m5 12 7-7 7 7M12 19V5"/>,
   plus: <path d="M5 12h14M12 5v14"/>,
