@@ -1,6 +1,6 @@
 # Design decisions: what we built, why, and what it costs
 
-A learning log of the product and design decisions behind Twiggy Genie. Each entry gives:
+The decisions behind Twiggy Genie. The table below gives the key ones at a glance; the rest of the file is the full engineering log, one entry per change, kept as development history. Each log entry gives:
 - the request or problem that started it;
 - the choice we made;
 - why;
@@ -16,6 +16,23 @@ A learning log of the product and design decisions behind Twiggy Genie. Each ent
 This file starts at the owner-driven changes (R32 onward). The rule for new work: **every new feature or reversal adds an entry here before it is pushed.**
 
 Status words: *built* (code and tests exist), *verified locally* (passed on a loopback build with a disposable database), *live* (pushed and deployed), *not built*.
+
+## Key decisions at a glance
+
+| Question | What we chose | What it costs | Entries |
+|---|---|---|---|
+| Who decides, the model or the code? | The model proposes one action from a closed set; the controller checks and runs it through the app's own `/mcp`, the same path as any external client | Less freedom for the model, and validation code for every action | [D-01](#d-01--who-decides-the-model-or-the-code) |
+| How does Genie understand everyday language? | Three layers: the AI understands, code acts, the AI may phrase the reply from verified facts and code checks it. Exact commands skip the AI | A model call on most typed turns; templates when the AI is unavailable | [D-03](#d-03--three-layer-conversation-ai-understands-first-r35) |
+| How is an order approved? | `preview_order` issues a one-use confirmation for 10 minutes, bound to the cart and profile versions, restaurant and total; a second yes above ₹2,000 or the budget | Extra steps before ordering | [D-01](#d-01--who-decides-the-model-or-the-code), [D-24](#d-24--one-click-confirmation-in-mcp-clients-that-can-show-forms-r51) |
+| How are allergies handled? | A dish whose menu tags list the allergen is always refused; any other dish needs one yes per chat; an unrecognised allergy pauses ordering. Nothing is called safe | Tags are incomplete (875 of 3,000 dishes have none), so this is not a safety guarantee | [D-17](#d-17--allergies-tags-block-everything-else-asks-once-r46) (replaced [D-02](#d-02--allergies-pause-by-default-opt-in-tag-based-ordering-r32)) |
+| What if the AI provider is busy? | Groq, then Gemini, then the deterministic rule planner, with every check unchanged | The rule planner understands a narrower range of phrasing | [D-18](#d-18--when-groq-is-busy-gemini-next-then-the-rule-planner-r47) |
+| What if nothing fits? | Say so plainly instead of substituting, and score that answer separately | Fewer "close enough" offers | [D-26](#d-26--an-honest-answer-when-nothing-fits-and-a-verified-no-match-score-r53) |
+| Who writes the suggestion chips? | The AI on Groq, with code checking each chip; exactly Yes and No while an order waits for approval | One small model call per turn, scaled down as the quota runs low | [D-16](#d-16--the-ai-writes-the-next-step-chips-and-predicts-your-next-message-r44), [D-06](#d-06--yes--no-chips-during-order-approval-r37) |
+| How do group orders work? | One host cart from a shared link; each person's diet applies to their own dishes, and the host's allergens, address and budget to the whole order; only the host places it | Friends need an account | [D-15](#d-15--how-group-ordering-works-and-what-we-borrowed-from-swiggy-zomato-uber-eats-and-doordash-r43), [D-33](#d-33--r59-navigation-review-order-stop-per-person-group-diets-and-why-group-pages-failed-under-load-r59) |
+| How does a group cart stay in sync? | A pushed server-sent stream, with polling kept as a watchdog | Each open group page holds one mostly idle function invocation | [D-35](#d-35--the-group-cart-pushed-a-guests-add-appears-for-the-host-in-under-a-second-with-nothing-to-click-r60) |
+| Why were live turns slow, and what changed? | About 35 database round trips per turn crossed from US East to Singapore; the functions now run in sin1 | The planner call to Groq crosses the distance instead | [D-36](#d-36--reliability-over-repeated-trials-and-why-live-turns-averaged-86-s-r60) |
+| How is reliability measured? | The 40 intents on the live site as a judge would run them, plus repeated local trials with a hostile planner | Repeated trials use the rule planner, not the hosted model | [D-25](#d-25--measure-m6-on-the-live-site-the-way-a-judge-would-r52), [D-36](#d-36--reliability-over-repeated-trials-and-why-live-turns-averaged-86-s-r60) |
+| How does the natural voice work? | Kokoro-82M runs on the device after an opt-in download; voice off means silent | A download of about 99 MB; voice input needs Chrome or Edge | [D-23](#d-23--genies-natural-voice-kokoro-behind-a-download-panel-r50), [D-39](#d-39--voice-responses-off-means-silent-a-close-button-the-downloaded-voice-kept-r61) |
 
 ---
 
@@ -93,7 +110,7 @@ Exact commands (button taps, "checkout", "yes") skip the AI entirely. If the AI 
 
 **Request.** Show tap-to-send suggestions under replies, so users don't have to type.
 
-**Decision.** Chips come from a closed list (`NEXT_PROMPTS`), and **code** picks them from the state the turn leaves behind. Letting the AI pick them was built, but it is off by default (`GENIE_AI_CHIPS=on`) and only runs while the rate-limit headers show plenty of quota.
+**Decision.** Chips come from a closed list (`NEXT_PROMPTS`), and **code** picks them from the state the turn leaves behind. Letting the AI pick them was built, but it is off by default (`GENIE_AI_CHIPS=on`) and only runs while the rate-limit headers show plenty of quota. *(Superseded in R44 by D-16: the AI now writes the chips by default on Groq, and code checks each one.)*
 
 **Why.** In testing on Groq `gpt-oss-120b`, the AI picked **0 chips in 7 calls** and caused 2 invalid tool calls. Code picks were free, instant and always valid.
 
@@ -1437,6 +1454,8 @@ Genie has no tool that writes the profile.
 
 Pushed to GitHub on 27 Dec 2026. The two new tables were applied to Neon the same day, before the deploy (before: absent; after: present, 4 and 3 columns).
 
+On the live site the owner reported the **Increase budget** field working (27 Dec).
+
 ## D-33 · R59: navigation, Review order, Stop, per-person group diets, and why group pages failed under load (R59)
 **Request.** R59 owner requests, all "do not deploy / do not place an order":
 - a persistent Genie | Orders | Group | Profile navigation and an Orders page;
@@ -1504,6 +1523,8 @@ Pushed to GitHub on 27 Dec 2026. The two new tables were applied to Neon the sam
 - Load probe before/after as above.
 
 Pushed on 27 Dec (`6a738d8`, `03da34d`) and live.
+
+**Owner's group test on the live site (27 Dec), as observed:** a vegetarian host's group, where a non-vegetarian friend joined and added Chicken Kathi Roll; the host's review explained that the dish was outside the host's diet but allowed by the friend's, and the host placed the simulated ₹442 order. It exercised the per-person diet and the host's review and placement. The host topping up a friend's non-veg line, and a group closing before the host orders, were tested only locally.
 
 ## D-34 · R59 follow-up: Profile sections, a Group page without a link, the group note, and a full placement test (R59)
 **Request.** The owner asked to finish what R59 had left open ("do the necessary things… and the still-not-done part"), with an estimate before each piece, and to word the group note to fit the project's rules.
@@ -1600,7 +1621,7 @@ R43's README still described a 10 s poll and an **Update cart** button. R58 remo
 
 **Status.** Live (`6a738d8`). On the live site a guest's adds reached the host's stream in 243, 851 and 33 ms, and the host's cancel in 0.67 s.
 
-## D-36 · Reliability over repeated trials, and why a live turn took 8.7 s (R60)
+## D-36 · Reliability over repeated trials, and why live turns averaged 8.6 s (R60)
 **Request.** The outside review asked for:
 - repeated trials (pass^k) "with different wording and conversation histories";
 - lower production latency (live mean 8.6 s, p95 10.5 s).
@@ -1714,6 +1735,213 @@ Pushed on 27 Dec 2026, with the owner's approval.
 - the halo is off while idle, on while busy, speaking and listening, and still under reduced motion.
 
 Pushed on 27 Dec 2026, with the owner's approval.
+
+## D-41 · Cart + and − change the cart, not the chat; Apply keeps the conversation (R63)
+**Request.** On the live site, each + on a Pav Bhaji line added a chat message and a Genie reply, so the chat filled with repeats. Then Increase budget → Apply made the conversation disappear, although the page didn't reload. Quantity, total and budget should update in the cart; the chat is for things that matter, such as crossing the budget or an error. Applying a budget must keep the conversation.
+
+**What was actually happening (reproduced locally first).**
+- Each + or − sent the button command (`set D2716 to N`) as a chat message. Every click added three rows: the command, a "4 steps" activity row, and "Updated Pav Bhaji (Special) to N. Your cart total is now …" with chips.
+- Apply saved the budget and then ran the page's full resync. A full resync starts from a blank transcript by design (it is the page-load sync). In the test, the chat went from 24 rows, 14 of them the person's, to 1. **Refresh cart** did the same.
+
+**Decision.**
+- **+ and − are quiet.** The page still sends the same exact command, so the server runs every check (diet, allergy, closed restaurant, the per-chat allergy question, the 50-portion cap), and it records the turn as before. The page shows only the cart, unless the turn needs the person. That covers an approval waiting for yes or no, a refused or unconfirmed step, choices, a review, an order, a cart that isn't what was asked, or a failed request. Such a turn is shown exactly like a typed message (`calmTurn` in `view.ts`).
+- **Clicks are combined.** The quantity changes at once and the line's price follows. Clicks less than 400 ms apart become one request with the final quantity, so a fast run of clicks is never lost while a request runs. The total and the budget bar are always the server's; "Updating…" shows until it answers.
+- **Chat notes only when it matters** (`cartNotes`):
+  - one line when the cart first reaches the budget (total, overage, what to do), and none while it stays over;
+  - one line when a change closes an order review that was still open. The review card loses its buttons, and the Review order page says whether the cart or the budget changed.
+- **Apply and Refresh cart keep the conversation.** They run the same quiet path with an empty message: the server's read-only sync gives a new cursor for the new profile version, and the next message works.
+- **Accessibility.** The buttons stay native and keep focus. Each click updates the quantity `<output>`. Once the server confirms, a `role="status"` line in the cart says the result, for example "Pav Bhaji (Special): 4. Cart total ₹552. Budget reached." The budget note is in the chat log, which is a polite live region. When a line is removed, focus moves to the cart heading instead of being lost.
+
+**Why.** WCAG 2.2 SC 4.1.3 asks that status messages "can be programmatically determined through role or properties" so assistive technology can present them without focus. ARIA22 does this with `role="status"`. Nielsen's first heuristic: users "need to know whether the interaction was successful". The cart line, its status line and the server's total give that feedback without a chat message for every click.
+
+| Advantages | Disadvantages |
+|---|---|
+| The conversation stays readable; a change that needs the person still appears in full | The server still records each change in the chat history (useful context for the model, but unseen on screen) |
+| No safety gate moves into the page: the server's checks and the per-chat allergy question are unchanged | Each change is still one request to the app (no model call: exact commands skip the AI) |
+| Fast clicks become one request | For up to about a second the line's quantity and price lead the server's total |
+
+**Alternatives turned down.**
+- A new cart-only endpoint that bypasses the chat controller: it would skip the per-chat allergy question and the open-review rules.
+- Hiding the rows with CSS: screen readers and the transcript would still carry them.
+
+**Where.** `app/(genie)/genie/page.tsx` (`quietly`, `step`, `flush`), `view.ts` (`calmTurn`, `holds`, `cartNotes`, `cartSaid`), `review.ts` and `ReviewOrder.tsx` (a budget change ends a review), `genie.module.css`; tests in `tests/ui/r63.node.test.ts`.
+
+**Status.** Verified locally on a loopback production build (rule planner, disposable PostgreSQL, synthetic accounts):
+- unit tests 5/5;
+- browser suite 28/28:
+  - two quick + clicks become one request;
+  - + and − add no rows;
+  - Enter and Space on the button;
+  - one note on crossing ₹500, none after;
+  - the status line;
+  - Apply keeps the conversation, and the next message works;
+  - Refresh cart keeps the conversation;
+  - an open review is closed with a note;
+  - removal to zero moves focus to the cart heading;
+  - in a new chat, + on an untagged dish for a peanut-allergy account shows Genie's question with Yes and No, and nothing changes until it is answered.
+- earlier browser suites on the same build, unchanged: R59 50/50, R59b 26/26, R60 13/13;
+- offline tests 887/887, Vitest 165/165, typecheck and lint clean.
+
+Not pushed (the owner asked not to deploy this request), so the live site still shows the old behaviour.
+
+## D-42 · Greetings and help as short points; a second greeting doesn't repeat them (R64)
+**Request.** On the live site, "Hello" and then "Hi there" each got the same long paragraph of what Genie can do, full of quoted examples and brackets. Replies should be short, clear and easy to scan, with points when there are several things. That is a general style, not a rule to force bullets into every reply. A greeting should give the points, then a short summary of the real cart, then one question. The owner also asked why the paragraph repeats, and whether each repeat uses model tokens.
+
+**What was actually happening.**
+- "Hello" and "Hi there" both match a fixed greeting pattern (`greetWords` in `src/agent/genie.ts`). That route runs before the planner, and before the AI planner too. It always sent `'Hi! ' + helpText + …`. Nothing in the chat state recorded that the paragraph had already been shown, so every greeting repeated it in full. A greeting the AI planner classified, such as "hey genie, how are you", got the same template unless the planner wrote its own short line.
+- **Model tokens:** the reply itself uses none, because it is a code template and the planner is not called. One AI call can still follow: when the R44 chip writer is configured, it writes the next-step chips after every reply, greetings included.
+  - It is on by default for Groq unless `GENIE_AI_CHIPS=off`.
+  - It is skipped when the quota level is off.
+  - Its input is about 360 to 430 tokens (D-16 estimate), plus about 30 to 60 output tokens and gpt-oss's short hidden reasoning.
+  - The chip call is not new; it is the same as before.
+- The turn also reads the cart through the app's own tools, and may look up the weather (cached per city for 20 minutes). Neither uses model tokens.
+
+**Decision.**
+- **Points, not a paragraph.** `helpList()` gives four plain points:
+  - find food by dish, cuisine or budget;
+  - change your cart;
+  - check out after you review and confirm;
+  - track your order or view the last one.
+
+  There are no quoted examples or brackets. Checking out and tracking are left out when the checkout tools are off.
+- **Then the real cart and one question.** "Your cart: 2 items, ₹552. What would you like to do next?" or "Your cart is empty. What would you like to eat?" The count and total are the server's cart for this turn. When a pause applies, its sentence comes before the question, as before.
+- **Once per chat.** A new flag, `toldHelp`, is set when the list is shown: on the first greeting, on help, or on the second "didn't understand" reprompt. A later greeting says "Hi again!" with the cart line and the question. Help ("what can you do") always shows the list. "Start new chat" clears the flag.
+- **The page draws a real list.** A reply with line breaks is drawn as paragraphs and a `<ul>`: `replyBlocks` in `view.ts`. Assistive technology gets a list of 4 items, as the browser's accessibility tree shows. Replies without line breaks are unchanged. Voice reads each point as its own sentence, with no bullet sounds (`spoken` in `voice.ts`).
+
+**Why.** Nielsen: "79 percent of our test users always scanned any new page they came across; only 16 percent read word-by-word". The same article recommends "bulleted lists", "one idea per paragraph" and "half the word count (or less)". The first greeting goes from 51 words with 18 quote and bracket characters to 47 words with none, in scannable points. A repeat goes from 51 words to 12.
+
+| Advantages | Disadvantages |
+|---|---|
+| Scannable; the repeat is short, and the cart line is always real | The list is still fixed text: it doesn't adapt to what the person has already done in the chat |
+| No new model call; the reply stays a code template, so nothing unsafe can be phrased | The chip writer's call after a greeting remains (see below) |
+| Semantic list for screen readers; voice keeps sentence pauses | A reply with line breaks renders as a `div`, not a `p` (tests use `data-text`, unchanged) |
+
+**Not changed (suggested).** Skipping the chip writer after fixed-text replies (greeting, thanks, help) would save one AI call each, at the cost of code-only chips there. It is left on because R44 (D-16) chose AI chips for every reply.
+
+**Where.** `src/agent/genie.ts` (`helpList`, `toldHelp`, `greet`, `helpReply`, `noMatch`), `app/(genie)/genie/view.ts` (`replyBlocks`), `page.tsx`, `voice.ts` and `genie.module.css`; tests in `tests/agent/r64Greeting.test.ts`, plus updated expectations in `r34Recovery.test.ts` and `r35Conversational.node.test.ts`.
+
+**Status.** Verified locally on a loopback production build (rule planner, disposable PostgreSQL, synthetic accounts):
+- Vitest 10 new tests, covering:
+  - "Hello" then "Hi there" with no planner call and one chip call each;
+  - no model call at all when the chip level is off;
+  - the real cart count and total;
+  - help, a new chat, checkout off, an AI-planner greeting, and the third reprompt;
+  - list parsing and voice text;
+- browser 12/12 plus a 390 px check:
+  - "Hello" draws a 4-point list in the chat log;
+  - "Hi there" is one short line;
+  - the cart line matches the cart panel;
+  - help shows the list again;
+  - the accessibility tree has the lists;
+  - both themes, 390 px with no sideways scroll, no page errors.
+- offline tests 887/887, Vitest 175/175, typecheck and lint clean.
+
+Not tested: a real screen reader or real speech output. Not pushed.
+
+## D-43 · Orders redesigned to the owner's reference, and Reorder (R65)
+**Request.** Implement the owner's Orders design strictly, and add a Reorder button so a past order can be ordered again from the Orders tab.
+
+**Decision: layout.** The page follows the reference:
+- Heading: an icon tile, "Orders" and "3 past orders • Simulated, no real payment or delivery", at the top of the list column, level with the details.
+- Filter pills with counts: "All orders (3)", "Personal (2)", "Group (1)".
+- "Past Orders" (and "Active Orders"). Each card has:
+  - a group or bag tile, the restaurant, "Group order" or "Personal order", and the time ("27 Dec, 17:20", 24-hour);
+  - the price and a status pill (Delivered with a tick; on the way and earlier in the accent; Cancelled neutral);
+  - a chevron.
+
+  The chosen card has a 2 px brand outline.
+- Details panel:
+  - "Group order • You were the host";
+  - a store tile, the name, the pill and the price;
+  - a five-step timeline (circles on one line, a truck for On the way, the last reached step filled, times under each);
+  - a facts box (Delivery to, Placed on, Delivered on or Estimated delivery or Cancelled on);
+  - "Items" with a count and an icon tile per line, with "Added by …" on group orders;
+  - the total, then Reorder;
+  - the simulated-order note, in a box.
+- Active orders keep live status: the same timeline follows `/api/track` (`useTrack`, split out of `OrderTracker`).
+- The Orders tab icon is now the bag. New icons: bag, store, calendar, truck, repeat (Lucide, as before).
+- Two things the reference doesn't show were removed:
+  - the line about Genie's separate suggestion memory;
+  - the row of people on group orders ("Added by" still names who added each dish).
+
+  The order reference stays only on active orders, where it is needed to cancel.
+
+**Decision: Reorder.**
+- **One exact command, checked by the server.** Reorder opens Genie with `/genie?reorder=<id>`. Genie sends `reorder <id> <quantity> <dish> …` as one visible turn, labelled "Reorder my Chaat Hub 1 order". The controller (`reorder` in `genie.ts`):
+  - reads the order itself (this account's only; another account's id is a plain miss);
+  - checks that the lines asked for are in it, and not more than was ordered;
+  - reads today's menu, and adds only dishes that pass today's checks: diet, allergen tags, delivery time, a price limit in the message, on the menu and open.
+  - Each add is version-pinned, and the result is verified from the server cart.
+  - The reply names what was added, at today's prices, and anything not added, with the reason.
+- **Never sent to a model.** The command is handled before the planner and kept out of the restriction parser.
+- **Conservative where it matters:**
+  - An empty cart is required, so a reorder never mixes with another cart.
+  - With a recognised allergy, nothing is added in one step. The dishes are shown with Add, so each add asks about the menu-tag limit as usual (D-17).
+  - A group order re-adds only the host's own portions. Friends' dishes were checked against their own diets, and they add them again in a new group.
+- **Review, not placement.** When every dish is in, and only if this reorder changed the cart, Review order opens. Nothing is placed until the person chooses Place order. A partial reorder stays in the chat, where the reply says what's missing.
+
+**Why.** The safety design adds only dishes the controller has checked in this chat (`literalSelection`). A page-side loop of plain "add" commands was tried first and correctly refused ("Which dish do you mean?"), so the check lives in the controller instead. Prices and availability can change after an order, so Reorder uses today's menu and says so.
+
+| Advantages | Disadvantages |
+|---|---|
+| Every safety gate stays on the server; nothing is placed without the review | Needs an empty cart; there is no "replace my cart" option |
+| One visible turn says exactly what was and wasn't added | With an allergy, the dishes must be added one by one (deliberately) |
+| Group reorders never put a friend's dish in the host's cart | Friends' dishes are not reordered at all |
+
+**Where.**
+- `app/(genie)/orders/page.tsx`, `orders.module.css` and `list.ts` (`headLine`, `filterCounts`, `shortWhen`, `reorderLines`).
+- `app/(genie)/OrderTracker.tsx` (`useTrack`, `Timeline`), `app/icons.tsx` and `nav.ts`.
+- `app/(genie)/genie/page.tsx` (reorder start and review-after) and `src/agent/genie.ts` (`reorderWords`, `reorder`).
+- Tests: `tests/agent/r65Reorder.test.ts`.
+
+**Status.** Verified locally on a loopback production build (rule planner, disposable PostgreSQL, synthetic accounts, simulated past orders inserted into the disposable database):
+- Vitest 8 new tests:
+  - same dishes and quantities, with no planner call and no placement;
+  - a cart with items, lines not in the order, and another account's order;
+  - a dish that today's diet check refuses;
+  - an allergy profile is offered the dishes, not given them;
+  - host-only portions.
+- Browser 25/25:
+  - header and filters with counts;
+  - cards and the chosen outline;
+  - details, timeline, facts, items and total;
+  - Personal and Group filters;
+  - Enter on a card;
+  - text contrast at least 4.5:1 in both themes;
+  - 390 px with nothing past the edge;
+  - Reorder from a click to Review order with nothing placed;
+  - a second Reorder with items in the cart adds nothing;
+  - a refused dish is left out and named, the rest added;
+  - a group reorder adds only the host's portions.
+- On the same final build: Vitest 183/183, offline 887/887, tsc and lint clean; earlier browser suites R59 50/50, R59b 26/26, R60 13/13, cart 28/28, greeting 12/12 and phone 3/3.
+
+Not checked: a real screen reader (the labels and `aria-current` were read from the page, not heard), and a real order history on the live database.
+
+Not pushed: the live site still shows the old Orders page and has no Reorder button.
+
+## D-44 · The allergen option in plain words (R67)
+**Request.** The owner: rephrase the account form's "Don't ask me in each chat" option and its explanation in short, simple language for people who aren't technical. Keep the behaviour, keep the limits (Genie leaves dishes out by their menu tags, tags can be incomplete, kitchen cross-contact can't be checked, and with the box off Genie asks once per chat before adding a dish), and don't suggest the filter makes food safe.
+
+**Decision.** On the sign-up form and in Profile:
+- **Label:** "Don't ask me before adding a dish" (was "Don't ask me in each chat"). It says what is skipped, without the word "chat" as the unit.
+- **Explanation:** "Genie always leaves out dishes the menu labels with my allergens. I understand labels can be missing, and Genie can't check the kitchen for traces, so a dish it shows may still contain them. When this is off, Genie asks me once in each chat before adding a dish."
+- "Labels" and "traces" replace "menu tags" and "cross-contact". "A dish it shows may still contain them" states the limit as a plain consequence, so no reader takes the filter for a safety check. It stays in the first person, because ticking the box is the person's acknowledgement.
+- Nothing else changed: the field (`allergenAck`), what it saves, and Genie's behaviour. A dish whose name suggests the allergen is still asked about with the box ticked (D-17); the option text doesn't mention that edge, to stay short.
+
+**Found while checking it in context.** On a 390 px phone the Profile page laid out at about 595 px and the phone zoomed out. The one-column grid used `1fr`, which can't shrink below its content's minimum width, and the Profile section links are one row that doesn't wrap (it scrolls sideways). Now `minmax(0,1fr)`: the links scroll inside their row and the page is 390 px wide. This was there since R59, so it is on the live site too. The earlier browser checks compared the page's width with the window's, which the zoom-out made equal; the new check also requires a 390 px layout.
+
+| Advantages | Disadvantages |
+|---|---|
+| Short sentences in everyday words; the limits are still all there | The Allergens hint above it and the account notice still say "menu tags" and "cross-contact" (not changed here) |
+| No behaviour change, so nothing to re-test in the safety rules | The docs and the interview guide quote the old label until this is deployed |
+
+**Where.** `app/(genie)/account/page.tsx` (both forms), `app/(genie)/account/account.module.css` (the phone column).
+
+**Status.** Verified locally on a loopback production build:
+- 22 in-context checks on sign-up and Profile at 1280 and 390 px, in both themes. They cover the wording, no safety wording, the checkbox's name, contrast 14.2–15:1, the 390 px layout, clicking the words to tick the box, and the saved setting surviving a reload.
+- R59 50/50, R59b 26/26, offline 887/887, tsc and ESLint clean.
+
+Not pushed.
 
 ## Major challenges and how they were handled
 How each major challenge was handled, from this file and the work log. **Observed** is what was seen, and where. **Done** is the response and why. **Evidence** is what shows it works. **Status** says whether it is live, local only, or still open. Group items G1–G6 come from the owner's tests of the **deployed build from before R57**, not of the R57/R58 changes.
