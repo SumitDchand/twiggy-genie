@@ -9,6 +9,7 @@ import {announceAccountChange,noticeFor} from '../session.ts'
 import {accountAllergyNotice} from '../allergyNotice.ts'
 import {passwordStrength} from '../passwordStrength.ts'
 import styles from './account.module.css'
+import {ProfileBadge} from '../group/People.tsx'
 import {ThemeToggle} from '../../ThemeToggle.tsx'
 
 type Snapshot = {
@@ -85,7 +86,7 @@ export default function Account() {
   return <main className={styles.page}>
     <header><Link href="/" className={styles.name}>Twiggy Genie</Link><div className={styles.end}>
       <nav aria-label="Main"><Link href="/genie">Genie</Link><Link href="/account" aria-current="page">Delivery profile</Link></nav>
-      <ThemeToggle/></div></header>
+      <ProfileBadge/><ThemeToggle/></div></header>
     <section>
       <div className={styles.intro}>
         <h1>{mode==='signup'?'Make it yours.':mode==='login'?'Welcome back.':'Your table.'}</h1>

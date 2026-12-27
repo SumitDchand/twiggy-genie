@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import test from 'node:test'
 import {createCommerceService} from '../../src/domain/commerce.ts'
-import {createGroupService, digestOf, friendBlock, GROUP_LIMITS, type GroupItem, type GroupRecord, type GroupRepo} from '../../src/domain/group.ts'
+import {createGroupService, digestOf, friendBlock, GROUP_LIMITS, type GroupItem, type GroupMember, type GroupRecord, type GroupRepo} from '../../src/domain/group.ts'
 import {createGroupRoute} from '../../src/server/groupRoute.ts'
 import type {Dish, Restaurant, UserContext} from '../../src/domain/types.ts'
 import {makeMemoryRepo, type MemoryFaults} from './memoryRepo.ts'
@@ -14,10 +14,23 @@ const dishes:Dish[] = read('twiggy_genie_v1/dishes.json')
 const base:UserContext = read('src/domain/examples/slice1.json').fixture_users.u_example
 const user = (userId:string, extra:Partial<UserContext> = {}) => ({...base, userId, diet:'nonveg', allergens:[], allergenTagsAcknowledged:false, budget:2000, ...extra}) as UserContext
 
-function memoryGroups():GroupRepo & {rows:GroupRecord[], items_:Map<string, GroupItem[]>} {
+function memoryGroups():GroupRepo & {rows:GroupRecord[], items_:Map<string, GroupItem[]>, members_:Map<string, GroupMember[]>} {
   const rows:GroupRecord[] = []
   const items_ = new Map<string, GroupItem[]>()
-  return {rows, items_,
+  const members_ = new Map<string, GroupMember[]>()
+  const state_ = new Map<string, {baseline:Record<string, number>|null, cancelled:Date|null}>()
+  return {rows, items_, members_,
+    async members(d) { return (members_.get(d) ?? []).map(m => ({...m})) },
+    async baseline(d) { return state_.get(d)?.baseline ?? null },
+    async setBaseline(d, b) { state_.set(d, {...state_.get(d) ?? {cancelled:null}, baseline:{...b}}) },
+    async cancel(d, at) { const r = rows.find(x => x.digest === d); if (r && !r.closedAt) r.closedAt = at; state_.set(d, {baseline:state_.get(d)?.baseline ?? null, cancelled:state_.get(d)?.cancelled ?? at}) },
+    async cancelledAt(d) { return state_.get(d)?.cancelled ?? null },
+    async clearItems(d) { items_.delete(d) },
+    async join(d, m) {
+      const list = members_.get(d) ?? []; members_.set(d, list)
+      const hit = list.find(x => x.userId === m.userId)
+      if (hit) hit.displayName = m.displayName; else list.push({...m})
+    },
     async open(g) { for (const r of rows) if (r.hostUserId === g.hostUserId && !r.closedAt) r.closedAt = new Date(); rows.push({...g}) },
     async get(d) { return rows.find(r => r.digest === d) ?? null },
     async close(h, at) { for (const r of rows) if (r.hostUserId === h && !r.closedAt) r.closedAt = at },
@@ -69,7 +82,8 @@ test('a host needs a dish in the cart; the link stores only a digest and lasts 3
   const again = await w.service.create(w.host)
   assert.ok(again.ok)
   const old = await w.service.view(made.value.token, w.friend)
-  assert.ok(old.ok && !old.value.open)
+  // R58: a closed link says so and shows nothing of the host's cart.
+  assert.deepEqual(!old.ok && [old.error, old.message], ['CLOSED', 'This group order is closed: the host placed the order, closed the link, or it timed out.'])
 })
 
 test('friends add to the host’s cart; their own diet and allergies are checked, and the host sees who added what', async () => {
@@ -232,4 +246,152 @@ test('R48: a friend’s removal that loses a cart race is retried and applied on
   assert.equal(!lost.ok && lost.error, 'CONFLICT')
   assert.equal(await qty(), 2, 'a removal that never wins changes nothing')
   assert.deepEqual((await w.groups.items(digestOf(token))).map(i => i.quantity), [1])
+})
+
+// ---- R58: participants, attribution, cancel and revocation ----
+const other = menu.find(d => d.id !== vegPlain.id && d.veg_type === 'veg' && !d.allergens.length) ?? menu.find(d => d.id !== vegPlain.id && d.veg_type !== 'nonveg' && !d.allergens.includes('peanut'))!
+const qtyOf = async (w:ReturnType<typeof world>) => {
+  const c = await w.commerce.viewCart(w.host); assert.ok(c.ok)
+  return Object.fromEntries(c.value.items.map(i => [i.dish_id, i.quantity]))
+}
+
+test('R58: participants are listed host first with names and icons; user ids never reach the page', async () => {
+  const w = world()
+  await w.commerce.addToCart(w.host, {dish_id:vegPlain.id, quantity:1, mode:'add'})
+  const made = await w.service.create(w.host, 60, 'Sumit'); assert.ok(made.ok)
+  const t = made.value.token
+  const joined = await w.service.join(t, w.friend, 'Sam'); assert.ok(joined.ok)
+  assert.ok(joined.value.joined)
+  const second = await w.service.join(t, w.nutty, 'Sana'); assert.ok(second.ok)
+  const v = second.value
+  assert.deepEqual(v.participants.map(p => [p.name, p.host, p.you, p.letter]), [['Sumit', true, false, 'S'], ['Sam', false, false, 'S'], ['Sana', false, true, 'S']])
+  const tones = v.participants.map(p => p.tone)
+  assert.equal(new Set(tones).size, 3, 'three people called S… get three different tones')
+  assert.equal(v.hostName, 'Sumit')
+  const text = JSON.stringify(v)
+  for (const id of [w.host.userId, w.friend.userId, w.nutty.userId]) assert.ok(!text.includes(id), 'no user id in the view: ' + id)
+  assert.ok(v.participants.every(p => /^[A-Za-z0-9_-]{12}$/.test(p.key)))
+  // A join needs a plain name; joining again only renames.
+  assert.equal((await w.service.join(t, w.friend, '') as {error?:string}).error, 'NAME')
+  const renamed = await w.service.join(t, w.friend, 'Sammy'); assert.ok(renamed.ok)
+  assert.deepEqual(renamed.value.participants.map(p => p.name), ['Sumit', 'Sammy', 'Sana'])
+})
+
+test('R58: every addition is attributed, the host’s own included, in one entry each', async () => {
+  const w = world()
+  await w.commerce.addToCart(w.host, {dish_id:vegPlain.id, quantity:1, mode:'add'})
+  const made = await w.service.create(w.host, 60, 'Sumit'); assert.ok(made.ok)
+  const t = made.value.token
+  assert.ok((await w.service.add(t, w.friend, vegPlain.id, 'Tara')).ok)
+  // The host adds on the group page too: still one host entry, listed first.
+  const mixed = await w.service.add(t, w.host, vegPlain.id, 'Sumit'); assert.ok(mixed.ok)
+  const line = mixed.value.cart.items.find(i => i.dish_id === vegPlain.id)!
+  assert.deepEqual(line.added.map(a => [a.name, a.host, a.quantity]), [['Sumit', true, 2], ['Tara', false, 1]])
+  assert.equal(new Set(line.added.map(a => a.key)).size, line.added.length, 'no duplicate keys')
+  const host = mixed.value.participants.find(p => p.host)!, tara = mixed.value.participants.find(p => p.name === 'Tara')!
+  assert.deepEqual([host.portions, tara.portions], [2, 1])
+  assert.equal(line.added[0].tone, host.tone, 'the same icon on the dish as in the participant list')
+})
+
+test('R58: the host cancels early: group dishes come out, earlier ones stay, and the link stops working everywhere', async () => {
+  const w = world()
+  await w.commerce.addToCart(w.host, {dish_id:vegPlain.id, quantity:2, mode:'add'})
+  const made = await w.service.create(w.host, 60, 'Sumit'); assert.ok(made.ok)
+  const t = made.value.token
+  assert.ok((await w.service.join(t, w.friend, 'Tara')).ok)
+  assert.ok((await w.service.add(t, w.friend, vegPlain.id, 'Tara')).ok)
+  assert.ok((await w.service.add(t, w.friend, other.id, 'Tara')).ok)
+  // The host adds in Genie during the group: that is part of the group too.
+  assert.ok((await w.commerce.addToCart(w.host, {dish_id:other.id, quantity:1, mode:'add'})).ok)
+  assert.deepEqual(await qtyOf(w), {[vegPlain.id]:3, [other.id]:2})
+  // Only the host can cancel.
+  const notHost = await w.service.cancel(t, w.friend)
+  assert.equal(!notHost.ok && notHost.error, 'NOT_YOURS')
+  assert.deepEqual(await qtyOf(w), {[vegPlain.id]:3, [other.id]:2}, 'a refused cancel changes nothing')
+  const done = await w.service.cancel(t, w.host); assert.ok(done.ok)
+  assert.deepEqual(done.value, {cancelled:true, removed:3, kept:2})
+  assert.deepEqual(await qtyOf(w), {[vegPlain.id]:2}, 'only the pre-group portions remain')
+  assert.deepEqual(await w.groups.items(digestOf(t)), [], 'the group’s records are cleared')
+  // Revoked for everyone: view, join, add, remove and a second cancel.
+  const msg = 'The host cancelled this group order. This link no longer works.'
+  for (const r of [await w.service.view(t, w.friend), await w.service.view(t, w.host), await w.service.join(t, w.nutty, 'Meera'),
+    await w.service.add(t, w.friend, vegPlain.id, 'Tara'), await w.service.remove(t, w.friend, vegPlain.id), await w.service.cancel(t, w.host)])
+    assert.deepEqual(!r.ok && [r.error, r.message], ['CLOSED', msg])
+  assert.deepEqual(await qtyOf(w), {[vegPlain.id]:2}, 'stale-link calls change nothing')
+})
+
+test('R58: a group started from an empty cart keeps nothing on cancel', async () => {
+  const w = world()
+  await w.commerce.addToCart(w.host, {dish_id:vegPlain.id, quantity:1, mode:'add'})
+  const made = await w.service.create(w.host, 60, 'Sumit', 'none'); assert.ok(made.ok)
+  assert.ok((await w.service.add(made.value.token, w.friend, vegPlain.id, 'Tara')).ok)
+  const done = await w.service.cancel(made.value.token, w.host); assert.ok(done.ok)
+  assert.deepEqual(done.value, {cancelled:true, removed:2, kept:0})
+  assert.deepEqual(await qtyOf(w), {})
+})
+
+test('R58: without a baseline (older link) only friends’ recorded portions come out', async () => {
+  const w = world()
+  await w.commerce.addToCart(w.host, {dish_id:vegPlain.id, quantity:2, mode:'add'})
+  const made = await w.service.create(w.host); assert.ok(made.ok)
+  const t = made.value.token
+  w.groups.baseline = async () => null // a link made before the state table existed
+  assert.ok((await w.service.add(t, w.friend, vegPlain.id, 'Tara')).ok)
+  const done = await w.service.cancel(t, w.host); assert.ok(done.ok)
+  assert.deepEqual(await qtyOf(w), {[vegPlain.id]:2})
+})
+
+test('R58: a cancel that races cart writes retries; an add that lands after the cancel is taken back out', async () => {
+  const w = world()
+  await w.commerce.addToCart(w.host, {dish_id:vegPlain.id, quantity:1, mode:'add'})
+  const made = await w.service.create(w.host); assert.ok(made.ok)
+  const t = made.value.token
+  assert.ok((await w.service.add(t, w.friend, vegPlain.id, 'Tara')).ok)
+  w.faults.casFailures = 2
+  const done = await w.service.cancel(t, w.host)
+  w.faults.casFailures = 0
+  assert.ok(done.ok, 'retried')
+  assert.deepEqual(await qtyOf(w), {[vegPlain.id]:1})
+  // An add already past the open check when the host cancelled: commerce adds, then the re-check takes it back out.
+  const w2 = world()
+  await w2.commerce.addToCart(w2.host, {dish_id:vegPlain.id, quantity:1, mode:'add'})
+  const m2 = await w2.service.create(w2.host); assert.ok(m2.ok)
+  const realGet = w2.groups.get.bind(w2.groups)
+  let calls = 0
+  w2.groups.get = async d => { calls++; const g = await realGet(d); if (calls === 2 && g) await w2.groups.cancel(d, new Date(Date.UTC(2026, 11, 25, 7, 1))); return realGet(d) }
+  const late = await w2.service.add(m2.value.token, w2.friend, vegPlain.id, 'Tara')
+  assert.equal(!late.ok && late.error, 'CLOSED')
+  assert.deepEqual(await qtyOf(w2), {[vegPlain.id]:1}, 'the late portion was reverted')
+  assert.deepEqual(await w2.groups.items(digestOf(m2.value.token)), [], 'and nothing was recorded')
+})
+
+test('R58: concurrent friends’ adds are all kept and attributed', async () => {
+  const w = world()
+  await w.commerce.addToCart(w.host, {dish_id:vegPlain.id, quantity:1, mode:'add'})
+  const made = await w.service.create(w.host); assert.ok(made.ok)
+  const t = made.value.token
+  const res = await Promise.all([w.service.add(t, w.friend, vegPlain.id, 'Tara'), w.service.add(t, w.nutty, vegPlain.id, 'Meera'), w.service.add(t, w.friend, other.id, 'Tara')])
+  assert.ok(res.every(r => r.ok), JSON.stringify(res.map(r => !r.ok && r.error)))
+  assert.deepEqual(await qtyOf(w), {[vegPlain.id]:3, [other.id]:1})
+  const v = await w.service.view(t, w.host); assert.ok(v.ok)
+  assert.deepEqual(v.value.cart.items.find(i => i.dish_id === vegPlain.id)!.added.map(a => [a.name, a.quantity]).sort(), [['Host', 1], ['Meera', 1], ['Tara', 1]])
+})
+
+test('R58: the route cancels for the host only and a stale link answers 410', async () => {
+  const w = world()
+  await w.commerce.addToCart(w.host, {dish_id:vegPlain.id, quantity:1, mode:'add'})
+  const origin = 'http://127.0.0.1:3291'
+  const route = createGroupRoute({origin, service:w.service, user:async req => req.headers.get('x-test-user') === 'host' ? w.host : w.friend})
+  const call = (body:unknown, who = 'host') => route(new Request(origin + '/api/group', {method:'POST', headers:{origin, 'content-type':'application/json', 'x-test-user':who}, body:JSON.stringify(body)}))
+  const made = await call({action:'create', minutes:60, name:'Sumit'}); assert.equal(made.status, 200)
+  const {token} = await made.json() as {token:string}
+  assert.equal((await call({action:'join', token, name:'Tara'}, 'friend')).status, 200)
+  assert.equal((await call({action:'cancel', token}, 'friend')).status, 403)
+  const ok = await call({action:'cancel', token}); assert.equal(ok.status, 200)
+  assert.deepEqual(await ok.json(), {cancelled:true, removed:0, kept:1})
+  for (const body of [{action:'view', token}, {action:'add', token, dish_id:vegPlain.id, name:'Tara'}, {action:'join', token, name:'Tara'}]) {
+    const r = await call(body, 'friend')
+    assert.equal(r.status, 410, body.action)
+    assert.match((await r.json() as {message:string}).message, /cancelled/)
+  }
 })

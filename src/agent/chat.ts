@@ -1,6 +1,6 @@
 import {starterChips} from './starters.ts'
 import {randomUUID} from 'node:crypto'
-import {isNewChat,newConversation,rememberRestrictions,turn} from './genie.ts'
+import {cartSnapshot,isNewChat,newConversation,rememberRestrictions,turn} from './genie.ts'
 import type {Event,GenieModel,Tools} from './contract.ts'
 import type {WeatherSource} from './weather.ts'
 import {memoryChatStore,type ChatRow,type ChatStore} from './chatStore.ts'
@@ -43,6 +43,8 @@ async function input(req:Request) {
     size+=value.length
   }
   const data=new URLSearchParams(new TextDecoder('utf-8',{fatal:true}).decode(buf.subarray(0,size)))
+  // R58: a read-only cart refresh (the host page during a group order). It never runs a turn.
+  if (data.size===1&&data.get('refresh')==='cart') return {refresh:true as const}
   const message=data.get('message')?.trim()
   const cursor=data.get('cursor')
   if (data.size!==2||message===undefined||cursor===null||message.length>1000||cursor.length>64) return
@@ -66,6 +68,31 @@ export function createChat({session,origin,accountConfigured,model,now=Date.now,
     const user=await session(req,origin).catch(()=>undefined)
     if (user===undefined) return fail(503)
     if (!user||user.expires<=now()) return fail(401)
+    if ('refresh' in data) {
+      // R58: the cart only, through the same tools and checks as a turn. No lease is claimed and the model never runs;
+      // while a turn runs (it sends its own cart) or the profile changed, 409. When the cart differs from the one this
+      // conversation last showed (a friend added a dish), the new snapshot is recorded with a compare-and-set write, so
+      // the host's next message isn't stopped as "changed elsewhere" for a change their page has just shown. Any pending
+      // approval was for the old cart and is dropped, and the cursor rotates: the page gets the new one, another tab
+      // must resync first.
+      try {
+        const existing=await store.load(user.key,now())
+        if (!existing||(existing.busyUntil??0)>now()||existing.profileVersion!==user.profileVersion) return fail(409)
+        const tools=await user.open(AbortSignal.any([req.signal,AbortSignal.timeout(15000)]))
+        try {
+          const {cart,snapshot}=await cartSnapshot(existing.state,tools,user.profileVersion)
+          let cursor:string|undefined
+          if (existing.cursor&&existing.state.lastSnapshot!==undefined&&snapshot!==existing.state.lastSnapshot) {
+            cursor=randomUUID()
+            const state={...existing.state,lastSnapshot:snapshot,pending:undefined,swap:undefined}
+            const saved=await store.write(user.key,existing.version,
+              {state,cursor,busyUntil:null,expires:existing.expires,profileVersion:existing.profileVersion},{now:now(),idle:true})
+            if (typeof saved!=='number') return fail(409)
+          }
+          return new Response(JSON.stringify({type:'cart',cart,...(cursor?{cursor}:{})}),{headers:{...headers,'Content-Type':'application/json; charset=utf-8'}})
+        } finally { await tools.close().catch(()=>{}) }
+      } catch { return fail(503) }
+    }
     let version:number
     let entry:ChatRow
     try {

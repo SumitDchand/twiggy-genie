@@ -40,5 +40,52 @@ export function postgresGroups(db:Database):GroupRepo {
       const less = await db.query('UPDATE tg_group_items SET quantity=quantity-1 WHERE token_digest=$1 AND user_id=$2 AND dish_id=$3 AND quantity>1', keys)
       if (!less.rowCount) await db.query('DELETE FROM tg_group_items WHERE token_digest=$1 AND user_id=$2 AND dish_id=$3', keys)
     },
+    // R58: an older database without tg_group_members (42P01, undefined table) lists no members and records no joins.
+    async members(digest) {
+      try {
+        const {rows} = await db.query<{userId:string, displayName:string}>(`SELECT user_id AS "userId",display_name AS "displayName"
+          FROM tg_group_members WHERE token_digest=$1 ORDER BY joined_at,user_id`, [digest])
+        return rows
+      } catch (e) { if (missing(e)) return []; throw e }
+    },
+    async join(digest, member) {
+      try {
+        await db.query(`INSERT INTO tg_group_members (token_digest,user_id,display_name) VALUES ($1,$2,$3)
+          ON CONFLICT (token_digest,user_id) DO UPDATE SET display_name=EXCLUDED.display_name`, [digest, member.userId, member.displayName])
+      } catch (e) { if (!missing(e)) throw e }
+    },
+    // R58: without tg_group_state, no baseline is known (cancel removes only friends' recorded portions).
+    async baseline(digest) {
+      try {
+        const {rows} = await db.query<{baseline:Record<string, number>}>('SELECT baseline FROM tg_group_state WHERE token_digest=$1', [digest])
+        return rows[0]?.baseline ?? null
+      } catch (e) { if (missing(e)) return null; throw e }
+    },
+    async setBaseline(digest, baseline) {
+      try {
+        await db.query(`INSERT INTO tg_group_state (token_digest,baseline) VALUES ($1,$2::jsonb)
+          ON CONFLICT (token_digest) DO UPDATE SET baseline=EXCLUDED.baseline`, [digest, JSON.stringify(baseline)])
+      } catch (e) { if (!missing(e)) throw e }
+    },
+    async cancel(digest, at) {
+      await inTransaction(db, async tx => {
+        await tx.query('UPDATE tg_groups SET closed_at=COALESCE(closed_at,$2) WHERE token_digest=$1', [digest, at])
+        await tx.query('SAVEPOINT state')
+        try {
+          await tx.query(`INSERT INTO tg_group_state (token_digest,cancelled_at) VALUES ($1,$2)
+            ON CONFLICT (token_digest) DO UPDATE SET cancelled_at=COALESCE(tg_group_state.cancelled_at,EXCLUDED.cancelled_at)`, [digest, at])
+        } catch (e) { if (!missing(e)) throw e; await tx.query('ROLLBACK TO SAVEPOINT state') }
+      })
+    },
+    async cancelledAt(digest) {
+      try {
+        const {rows} = await db.query<{at:Date|null}>('SELECT cancelled_at AS at FROM tg_group_state WHERE token_digest=$1', [digest])
+        return rows[0]?.at ?? null
+      } catch (e) { if (missing(e)) return null; throw e }
+    },
+    async clearItems(digest) {
+      await db.query('DELETE FROM tg_group_items WHERE token_digest=$1', [digest])
+    },
   }
 }
+const missing = (e:unknown) => (e as {code?:unknown})?.code === '42P01'

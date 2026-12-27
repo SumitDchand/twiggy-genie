@@ -36,8 +36,8 @@ export function postgresAccounts(db:Database):AccountStore {
     start:s=>session(db,s),
     async current(hash) {
       // Joining the web account excludes eval-only identities even if a cookie is forged from an eval token.
-      const {rows}=await db.query<{profile:UserContext,expiresAt:Date}>(`
-        SELECT u.profile,s.expires_at AS "expiresAt" FROM tg_sessions s
+      const {rows}=await db.query<{profile:UserContext,expiresAt:Date,username:string}>(`
+        SELECT u.profile,s.expires_at AS "expiresAt",a.username FROM tg_sessions s
         JOIN tg_web_accounts a ON a.user_id=s.user_id JOIN tg_users u ON u.id=a.user_id
         WHERE s.digest=$1 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()`,[hash])
       return rows[0]??null

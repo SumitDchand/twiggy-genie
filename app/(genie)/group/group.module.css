@@ -15,4 +15,19 @@
 .share input:focus-visible,.nameRow input:focus-visible {outline:none;border-color:var(--focus);box-shadow:var(--ring-field)}
 .hostActions {display:flex;gap:.6rem;flex-wrap:wrap;align-items:center;margin-top:.4rem}
 .hostActions > button {width:auto;margin:0}
-@media(max-width:52rem){ .wrap{display:flex;flex-direction:column} }
+/* R58: join with a name (owner's sample, stage 3) and the host's inline close confirmation. */
+.join {max-width:34rem;justify-self:center;grid-column:1/-1;text-align:center}
+.joinArt {display:inline-grid;place-items:center;width:3.2rem;height:3.2rem;border-radius:var(--radius-full);background:var(--brand-soft);color:var(--brand-ink)}
+.facts {display:grid;grid-template-columns:auto 1fr;gap:.45rem 1rem;text-align:left;margin:1rem 0;padding:.85rem 1rem;border:1px solid var(--line);border-radius:var(--radius-md);background:var(--sunken)}
+.facts dt {display:flex;align-items:center;gap:.4rem;color:var(--muted)}
+.facts dt svg {color:var(--brand)}
+.facts dd {margin:0;font-weight:600}
+.facts dd small {color:var(--muted);font-weight:400}
+.joinForm {display:grid;gap:.5rem;text-align:left;margin-top:.8rem}
+.joinForm label {font-weight:650}
+.nameField {display:flex;align-items:center;gap:.5rem;padding:0 .75rem;border:1px solid var(--field-border);border-radius:var(--radius-md);background:var(--surface);color:var(--muted)}
+.nameField:focus-within {border-color:var(--focus);box-shadow:var(--ring-field)}
+.nameField input {flex:1;min-width:0;font:inherit;border:0;outline:none;background:transparent;color:var(--ink);min-height:var(--control-h)}
+.confirm {margin:.8rem 0;padding:.75rem .9rem;border:1px solid var(--caution-line);border-radius:var(--radius-md);background:var(--caution-soft);color:var(--caution-ink)}
+.confirm p {margin:0 0 .5rem}
+@media(max-width:52rem){ .wrap{display:flex;flex-direction:column} .join{align-self:stretch} }

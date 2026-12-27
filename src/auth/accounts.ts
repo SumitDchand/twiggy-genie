@@ -1,7 +1,8 @@
 import {createHash, randomBytes, randomUUID, scrypt, timingSafeEqual} from 'node:crypto'
-import {normalizeProfileInput} from '../domain/profile.ts'
+import {normalizeBudget,normalizeProfileInput} from '../domain/profile.ts'
 import {estimatedAddress} from './delivery.ts'
 import type {Clock, CommerceReads, UserContext} from '../domain/types.ts'
+import {iconTone, initialOf} from '../domain/identity.ts'
 import type {EvalSession} from './eval.ts'
 
 export interface Login { userId:string, username:string, salt:Buffer, verifier:Buffer }
@@ -9,7 +10,7 @@ export interface AccountStore {
   create(login:Login, user:UserContext, session:EvalSession):Promise<boolean>
   find(username:string):Promise<Login|null>
   start(session:EvalSession):Promise<void>
-  current(digest:string):Promise<{profile:UserContext,expiresAt:Date}|null>
+  current(digest:string):Promise<{profile:UserContext,expiresAt:Date,username?:string}|null>
   update(digest:string, user:UserContext, version:number):Promise<boolean>
   revoke(digest:string):Promise<void>
 }
@@ -76,11 +77,13 @@ async function profileFields(fields:Record<string,string>,catalog:Catalog) {
 }
 
 const editKey=(hash:string,user:UserContext)=>digest('edit/'+hash+'/'+user.profileVersion)
-function view(user:UserContext,hash:string) {
+function view(user:UserContext,hash:string,username?:string) {
   const {city,diet,budget,allergens,unrecognizedAllergens:unsupported}=user
   return {profile:{city,diet,budget,address:user.address?.label,allergens:[...allergens,...unsupported],
     allergenAck:user.allergenTagsAcknowledged===true},
-    unsupported,editKey:editKey(hash,user)}
+    unsupported,editKey:editKey(hash,user),
+    // R58: the signed-in person's own header icon (their login's first letter, a colour from their account id).
+    ...(username?{icon:{letter:initialOf(username),tone:iconTone(user.userId),name:username}}:{})}
 }
 
 export function createAccountHandler(store:AccountStore,catalog:Catalog,clock:Clock,origin:string|undefined) {
@@ -118,7 +121,7 @@ export function createAccountHandler(store:AccountStore,catalog:Catalog,clock:Cl
         const current=await store.current(hash)
         if (!current || current.expiresAt<=clock.now()) return error(401,'SIGNED_OUT')
         const user=current.profile
-        if (req.method==='GET') return reply(200,view(user,hash))
+        if (req.method==='GET') return reply(200,view(user,hash,current.username))
         if (!fields || !exact([...profileKeys,'editKey'])) return error(400,'INVALID')
         if (fields.editKey!==editKey(hash,user)) return error(409,'REFRESH')
         const changes=await profileFields(fields,catalog)
@@ -126,7 +129,22 @@ export function createAccountHandler(store:AccountStore,catalog:Catalog,clock:Cl
         const next={...changes,userId:user.userId,profileVersion:user.profileVersion+1}
         if (current.expiresAt<=clock.now() || !await store.update(hash,next,user.profileVersion))
           return error(409,'REFRESH')
-        return reply(200,view(next,hash))
+        return reply(200,view(next,hash,current.username))
+      }
+      // R58: the cart's inline "Increase budget" (Genie and group pages). Only the signed-in user's own saved budget, only
+      // with the same edit key as the profile form, applied as one new profile version. Nothing else is changed.
+      if (action==='budget') {
+        if (!hash) return error(401,'SIGNED_OUT')
+        const current=await store.current(hash)
+        if (!current || current.expiresAt<=clock.now()) return error(401,'SIGNED_OUT')
+        const user=current.profile
+        if (!fields || !exact(['budget','editKey'])) return error(400,'INVALID')
+        if (fields.editKey!==editKey(hash,user)) return error(409,'REFRESH')
+        const budget=normalizeBudget(fields.budget)
+        if (budget===null || budget>9_999_999) return error(400,'INVALID')
+        const next={...user,budget,profileVersion:user.profileVersion+1}
+        if (!await store.update(hash,next,user.profileVersion)) return error(409,'REFRESH')
+        return reply(200,view(next,hash,current.username))
       }
       if (!fields || (action!=='signup' && action!=='login') ||
           !exact(['username','password',...action==='signup'?profileKeys:[]])) return error(400,'INVALID')
@@ -154,12 +172,12 @@ export function createAccountHandler(store:AccountStore,catalog:Catalog,clock:Cl
           if (!preferences) return error(400,'INVALID')
           const user={...preferences,userId,profileVersion:1}
           if (!await store.create({username,userId,salt,verifier},user,session)) return error(409,'NAME_TAKEN')
-          return reply(201,view(user,session.digest),cookie(value))
+          return reply(201,view(user,session.digest,username),cookie(value))
         }
         await store.start(session)
         const result=await store.current(session.digest)
         if (!result || result.profile.userId!==userId || result.expiresAt<=clock.now()) return error(503,'UNAVAILABLE')
-        return reply(200,view(result.profile,session.digest),cookie(value))
+        return reply(200,view(result.profile,session.digest,result.username??username),cookie(value))
       } finally {busy--}
     } catch {return error(503,'UNAVAILABLE')}
   }

@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import {useEffect,useEffectEvent,useRef,useState,useSyncExternalStore,type FormEvent} from 'react'
 import type {Cart} from '../../../src/agent/contract.ts'
-import {presentation,type Availability} from '../../../src/agent/availability.ts'
+import {cartFrame,presentation,type Availability} from '../../../src/agent/availability.ts'
 import {accountChanged,begin,checkLines,commandLabel,DEADLINE,empty,friendly,groupRows,profileChanged,receive,request,SESSION_CHANNEL,sessionGuard,settle,stepText,WARNINGS,closingText,type Shown,type TraceRow} from './view.ts'
 import {CHAT_NOTICE,panelStatus,tagNotice,type Caps} from '../allergyNotice.ts'
 import {noticeKind,type Notice} from '../session.ts'
@@ -15,8 +15,11 @@ import {Icon,type IconName} from '../../icons.tsx'
 import {bestVoice,DEFAULT_VOICE_PREFS,installedVoices,naturalSupport,readVoicePrefs,recognitionCtor,speakable,voiceAction,VOICE_NOTE,VOICE_PREFS_KEY,type NaturalSupport,type Recognition,type VoicePrefs} from './voice.ts'
 import {createNaturalVoice,naturalCached,type NaturalVoice} from './naturalVoice.ts'
 import {VoiceOffer,VoicePlaying,VoiceSettings} from './VoicePanel.tsx'
-import {clock as clockTime,friendLines,groupCall,GROUP_LINK_KEY,LINK_MINUTES,readLink,type StoredLink} from '../group/link.ts'
-import type {GroupView} from '../../../src/domain/group.ts'
+import {GROUP_LINK_KEY} from '../group/link.ts'
+import {BudgetBar,saveBudget} from './BudgetBar.tsx'
+import {AddedBanner,CancelGroup,CancelledNote,GroupDetails,ModeSwitch,NAME_KEY,useHostGroup} from './GroupPanel.tsx'
+import {ProfileBadge,useMe,Who} from '../group/People.tsx'
+import {addedBy} from '../group/live.ts'
 
 const money=(n:number)=>'₹'+n.toLocaleString('en-IN')
 const reasons:Record<string,string>={ABOVE_2000:'above ₹2,000',OVER_BUDGET:'above your default budget'}
@@ -84,20 +87,6 @@ function Status({cart,caps}:{cart:Cart,caps:Caps}) {
   </div>
 }
 
-// R48: the default budget as a progress bar (owner picked "Option 1: Progress Bar"): spent / budget, a bar,
-// and what is left or over. role=meter (not progressbar): it is a level, not a task finishing. The bar caps at
-// 100 %; going over is said in words and colour, never by colour alone.
-function Budget({total,budget}:{total:number,budget:number}) {
-  const over=total>budget
-  const pct=budget>0?Math.min(100,Math.round(total/budget*100)):100
-  return <section className={s.budget} aria-label="Default budget" data-over={over||undefined}>
-    <div className={s.budgetHead}><span><Icon name="wallet" size={16}/> Budget</span><b className="num">{money(total)} / {money(budget)}</b></div>
-    <div className={s.bar} role="meter" aria-label="Budget used" aria-valuemin={0} aria-valuemax={budget} aria-valuenow={Math.min(total,budget)}
-      aria-valuetext={money(total)+' of '+money(budget)+(over?', over budget':'')}><span style={{width:pct+'%'}}/></div>
-    <p className={over?s.over:s.meta}>{over?money(total-budget)+' over budget':money(budget-total)+' remaining'}</p>
-  </section>
-}
-
 function Restrictions({cart}:{cart:Cart}) {
   const {saved,chat}=cart.restrictions
   const chatLimits=[...chat.diets.map(d=>labels[d]),...(chat.allergens.length?['avoid '+tags(chat.allergens)]:[]),
@@ -128,73 +117,6 @@ function ClosingNote({closing}:{closing:{restaurant:string,at:string,minutes:num
 
 // Browser capabilities never change while the page is open, so useSyncExternalStore needs no subscription.
 const noop=()=>()=>{}
-
-// R42 (bonus X3): invite friends to add dishes to this cart from a shared link. The link is kept for this tab only.
-// R43: the host picks how long the link stays open, shares it with the system share sheet (WhatsApp and so on),
-// and sees friends' adds every 10 s while this tab is visible. The link closes when an order is placed.
-function Invite({busy,cartTotal,onRefresh}:{busy:boolean,cartTotal:number,onRefresh:()=>void}) {
-  const [link,setLink]=useState<StoredLink|null>(()=>typeof window==='undefined'?null:readLink(sessionStorage.getItem(GROUP_LINK_KEY)))
-  const [minutes,setMinutes]=useState<number>(60)
-  const [group,setGroup]=useState<GroupView|null>(null)
-  const [note,setNote]=useState('')
-  const [copied,setCopied]=useState(false)
-  const canShare=useSyncExternalStore(noop,()=>typeof navigator.share==='function',()=>false)
-  const token=link?.token
-  useEffect(()=>{
-    if (!token) return
-    let stop=false
-    const tick=async()=>{
-      if (document.hidden) return
-      const {status,data}=await groupCall<GroupView>({action:'view',token})
-      if (stop) return
-      if (status===200&&data.open) {setGroup(data);return}
-      if (status===200||status===404||status===410) {
-        sessionStorage.removeItem(GROUP_LINK_KEY);setLink(null);setGroup(null)
-        setNote('Your group link has closed. Make a new one to invite friends again.')
-      }
-    }
-    void tick()
-    const id=setInterval(()=>void tick(),10_000)
-    return ()=>{stop=true;clearInterval(id)}
-  },[token])
-  async function create() {
-    setNote('Creating a link…')
-    const {status,data}=await groupCall<{token:string,expiresAt:string,restaurant:string}>({action:'create',minutes})
-    if (status!==200) {setNote(data.message??'Couldn’t create a link.');return}
-    const next={url:window.location.origin+'/group#'+data.token,token:data.token,expiresAt:data.expiresAt}
-    sessionStorage.setItem(GROUP_LINK_KEY,JSON.stringify(next));setLink(next);setGroup(null);setCopied(false)
-    setNote('Friends sign in, then add dishes from '+data.restaurant+'.')
-  }
-  async function share(url:string) {
-    try { await navigator.share({title:'Twiggy group order',text:'Add your dishes to my Twiggy order:',url}) } catch { /* dismissed */ }
-  }
-  const expiresAt=group?.expiresAt??link?.expiresAt
-  const added=group?friendLines(group.cart.items):[]
-  return <div className={s.invite}>
-    <div><strong><Icon name="users" size={15}/> Group order</strong>
-      <small>Friends add dishes to this cart from a link. You review and place the order here; that closes the link.</small></div>
-    {link?<>
-      <div className={s.inviteLink}>
-        <input readOnly aria-label="Group order link" value={link.url} onFocus={e=>e.currentTarget.select()}/>
-        {canShare&&<button type="button" className={s.iconButton} aria-label="Share group link" title="Share link"
-          onClick={()=>void share(link.url)}><Icon name="share" size={16}/></button>}
-        <button type="button" className={s.iconButton} aria-label="Copy group link" title="Copy link"
-          onClick={()=>void navigator.clipboard?.writeText(link.url).then(()=>setCopied(true))}><Icon name={copied?'check':'copy'} size={16}/></button>
-        <a href={link.url.slice(window.location.origin.length)} className={s.small}>Open</a>
-      </div>
-      {expiresAt&&<p className={s.meta}><Icon name="clock" size={14}/> Open until {clockTime(expiresAt)}{group?' · '+group.people+(group.people===1?' friend':' friends')+' joined':''}</p>}
-      {added.length>0&&<ul className={s.groupFeed} aria-label="Added by friends">{added.map(t=><li key={t}>{t}</li>)}</ul>}
-      {group&&group.cart.total!==cartTotal&&<button type="button" className={s.ghost} disabled={busy} onClick={onRefresh}>
-        <Icon name="refresh" size={16}/>Friends changed the cart · Update cart</button>}
-      <button type="button" className={s.link} disabled={busy} onClick={()=>void create()}>New link</button>
-    </>:<div className={s.inviteNew}>
-      <label>Open for <select value={minutes} disabled={busy} onChange={e=>setMinutes(Number(e.target.value))}>
-        {LINK_MINUTES.map(m=><option key={m} value={m}>{m<60?m+' min':m/60+(m===60?' hour':' hours')}</option>)}</select></label>
-      <button type="button" className={s.ghost} disabled={busy} onClick={()=>void create()}><Icon name="link" size={16}/>Invite friends</button>
-    </div>}
-    {note&&<p className={s.meta} role="status">{note}</p>}
-  </div>
-}
 
 // R41: a turn's tool calls as one compact activity block. While a step runs the steps are listed with a spinner;
 // once all have finished it folds into one line ("Searched restaurants · Checked your cart") that expands to the
@@ -258,11 +180,49 @@ export default function Genie() {
     setBusy(false)
   }
   const sync=useEffectEvent(()=>void send(''))
+  // R58: while a group link is open, friends' changes refresh this cart on their own (a read-only request that never
+  // runs a turn or touches options and approvals) and appear in the chat as short activity lines.
+  const epoch=useRef(0)
+  const refreshing=useRef(false)
+  async function refreshCart() {
+    if (busy||refreshing.current) return
+    refreshing.current=true
+    const at=epoch.current
+    try {
+      const res=await fetch('/api/chat',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:'refresh=cart',cache:'no-store',redirect:'error'})
+      const body:unknown=res.ok?await res.json():undefined
+      const next=cartFrame(body)
+      // R58: the server recorded that this page has seen the new cart and issued a new cursor (any open review was for
+      // the old cart and is gone); the next message uses it.
+      const cursor=(body as {cursor?:unknown}|undefined)?.cursor
+      if (next&&at===epoch.current) {
+        setShown(old=>old.cart&&next.version<old.cart.version?old:{...old,cart:next})
+        if (typeof cursor==='string'&&/^[0-9a-f-]{36}$/.test(cursor)) setAvailability(a=>a.ready?{...a,ready:{...a.ready,cursor}}:a)
+      }
+    } catch { /* the next check tries again */ }
+    finally { refreshing.current=false }
+  }
+  const me=useMe()
+  const group=useHostGroup({enabled:!!ready?.model&&!!ready.checkout,cartVersion:cart?.version,cartItems:cart?.items.length??0,
+    name:(typeof window==='undefined'?'':localStorage.getItem(NAME_KEY))||me?.name||'',onStale:()=>void refreshCart(),
+    onActivity:changes=>{
+      const others=changes.filter(c=>!c.you).map(c=>c.text)
+      if (others.length) setShown(old=>({...old,rows:[...old.rows,...others.map(text=>({type:'group' as const,text}))]}))
+    }})
+  // R58: the inline "Increase budget" saves this person's own profile budget, then resyncs the cart with it.
+  // The confirmation lives here, not in BudgetBar: the resync redraws the cart panel, which would drop it.
+  const [budgetSaved,setBudgetSaved]=useState<number|null>(null)
+  async function applyBudget(amount:number) {
+    const problem=await saveBudget(amount)
+    if (!problem) { setBudgetSaved(amount); void send('') }
+    return problem
+  }
   // An account change or a saved profile (same account) both invalidate anything shown or in flight (R21, R25).
   const accountChange=useEffectEvent((kind:Notice)=>{
     guard.change()
     setBusy(false)
     setShown(kind==='profile'?profileChanged():accountChanged())
+    epoch.current++ // R58: a cart refresh already in flight belongs to the old account or profile and is dropped
     setAvailability({kind:'checking',ready:null})
     void send('')
   })
@@ -446,6 +406,9 @@ export default function Genie() {
   // R44: the predicted next message, shown greyed in the empty message box; Tab (or →) puts it in the box to edit or send.
   const guess=chipsShown&&ready?.guess&&ready.next?.[0]===ready.guess?ready.guess:null
   const count=cart?.items.reduce((n,i)=>n+i.quantity,0)??0
+  // R58: group mode turns this cart into the group's cart (at once, before the link exists).
+  const groupMode=!!(ready?.model&&ready.checkout&&group.mode==='group')
+  const shared=groupMode&&!!group.link&&!!group.group
   // Mark single lines only when specific items are blocked; a chat-wide or allergy pause is explained by its own card.
   const itemsBlocked=!!cart&&panelStatus(cart,{chat:!!ready?.model,checkout:!!ready?.model&&!!ready.checkout})?.label==='Blocked items'
   // R39: the server picks the first chip from what this user's city actually serves (biryani only where it exists).
@@ -454,7 +417,7 @@ export default function Genie() {
   return <main className={s.page}>
     <header><Link href="/" className={s.brand}><span className={s.mark} aria-hidden="true"><Icon name="sparkles" size={16}/></span> <b className={s.name}>Twiggy Genie</b></Link>
       <div className={s.end}><nav aria-label="Main"><Link href="/genie" aria-current="page">Genie</Link><Link href="/account">Delivery profile</Link></nav>
-        <ThemeToggle/></div></header>
+        <ProfileBadge/><ThemeToggle/></div></header>
     <div className={s.workspace}>
       <section className={s.chat} aria-label="Chat with Genie">
         {cart&&<a href="#cart" className={s.cartJump}><Icon name="cart" size={16}/> Cart{count?' · '+count+(count===1?' item':' items')+' · '+money(cart.total):' · empty'}</a>}
@@ -468,10 +431,12 @@ export default function Genie() {
             {ready?.model&&<div className={s.chips} aria-label="Try asking">{suggestions.map(text=>
               <button type="button" key={text} disabled={!canChat} onClick={()=>void send(text)}>{text}</button>)}</div>}
           </div>}
+          {shared&&group.group&&<p className={s.groupPill}><Icon name="users" size={14}/> Group order · {group.group.participants.length} {group.group.participants.length===1?'member':'members'}</p>}
           {groupRows(rows).map(item=>{
             if (item.kind==='activity') return <Activity key={item.key} steps={item.steps}/>
             const {row:r,key:i}=item
             if (r.type==='order') return <OrderTracker key={i} id={r.order_id}/>
+            if (r.type==='group') return <p className={s.groupNote} key={i}><Icon name="users" size={14}/>{r.text}</p>
             if (r.type==='trace') return null
             if (r.type==='choices') return <ol className={s.choices} key={i}>{r.choices.map(c=>
               <li key={c.id} data-dish={c.id}>
@@ -552,14 +517,20 @@ export default function Genie() {
         </div>
       </section>
       <aside className={s.cart} aria-label="Server cart" id="cart">
-        <div className={s.cartHead}><h2><Icon name="cart" size={18}/> Your cart</h2>
+        <div className={s.cartHead}><h2><Icon name={groupMode?'users':'cart'} size={18}/> {groupMode?'Group cart':'Your cart'}</h2>
           {count>0&&<span className={s.count}>{count} {count===1?'item':'items'}</span>}
           {availability.kind!=='signedOut'&&availability.kind!=='origin'&&
             <button type="button" className={s.iconButton} disabled={busy} onClick={()=>void send('')} aria-label="Refresh cart" title="Refresh cart"><Icon name="refresh" size={16}/></button>}</div>
+        {group.cancelled&&!groupMode&&<CancelledNote done={group.cancelled} onClose={group.clearCancelled}/>}
+        {groupMode&&<GroupDetails link={group.link} group={group.group} note={group.note} failed={group.failed} hasItems={!!cart?.items.length} onRetry={group.retry}/>}
+        {groupMode&&group.banner&&<AddedBanner change={group.banner} onClose={group.dismiss}/>}
         {!cart?<div className={s.empty}>{availability.kind==='checking'&&<div className={s.skeleton} aria-hidden="true"><span/><span/></div>}<p>{view.cart||'Checking your cart…'}</p></div>:<>
+          {groupMode&&<p className={s.sharedHead}>Shared cart ({count} {count===1?'item':'items'})</p>}
+          {ready?.model&&ready.checkout&&!group.link&&<ModeSwitch mode={group.mode} busy={busy} onChoose={group.choose}/>}
           {!cart.items.length && <div className={s.empty}><span className={s.emptyArt} aria-hidden="true"><Icon name="basket" size={34}/><Icon name="sparkles" size={13}/></span><p>Your cart is empty.</p><small>Ask Genie for a dish, then tap Add.</small></div>}
-          {cart.items.map(item=><div className={s.line} key={item.dish_id}>
-            <span className={s.item}>{item.name}<small className="num">{money(item.unit_price)} each{itemsBlocked&&cart.restrictions.blockedItems.includes(item.dish_id)&&<b className={s.flag}> · can’t be ordered</b>}</small></span>
+          {cart.items.map(item=><div className={s.line} key={item.dish_id} data-fresh={shared&&group.fresh.has(item.dish_id)||undefined}>
+            <span className={s.item}>{item.name}<small className="num">{money(item.unit_price)} each{itemsBlocked&&cart.restrictions.blockedItems.includes(item.dish_id)&&<b className={s.flag}> · can’t be ordered</b>}</small>
+              {shared&&group.group&&(line=>line&&line.added.length>0&&<small className={s.addedBy}>{line.added.map(a=><Who key={a.key} view={group.group!} person={a}/>)}{addedBy(line,group.group!)}</small>)(group.group.cart.items.find(l=>l.dish_id===item.dish_id))}</span>
             {ready?.model?<span className={s.stepper}>
               <button type="button" disabled={!canChat} aria-label={(item.quantity>1?'Decrease ':'Remove ')+item.name}
                 onClick={()=>void send(item.quantity>1?'set '+item.dish_id+' to '+(item.quantity-1):'remove '+item.dish_id)}><Icon name="minus" size={14}/></button>
@@ -569,8 +540,9 @@ export default function Genie() {
             </span>:<span>× {item.quantity}</span>}
             <strong className="num">{money(item.line_total)}</strong></div>)}
           {cart.items.length>0&&<div className={s.total}><span>Total</span><b className="num">{money(cart.total)}</b></div>}
-          <Budget total={cart.total} budget={cart.budget}/>
-          {ready?.model&&ready.checkout&&cart.items.length>0&&<button type="button" className={cart.blocked?s.ghost:s.primary} disabled={!canChat} onClick={()=>void send('checkout')}><Icon name="receipt" size={16}/>Review order</button>}
+          <BudgetBar total={cart.total} budget={cart.budget} disabled={busy} saved={budgetSaved===cart.budget?budgetSaved:null} onApply={ready?.model||availability.kind==='ready'?applyBudget:undefined}/>
+          {ready?.model&&ready.checkout&&cart.items.length>0&&<button type="button" className={cart.blocked?s.ghost:s.primary} disabled={!canChat} onClick={()=>void send('checkout')}><Icon name="receipt" size={16}/>{groupMode?'Review and place order (host only)':'Review order'}</button>}
+          {shared&&<CancelGroup busy={busy} onConfirm={group.cancel}/>}
           <Status cart={cart} caps={{chat:!!ready?.model,checkout:!!ready?.model&&!!ready.checkout}}/>
           <Restrictions cart={cart}/>
         </>}
@@ -581,7 +553,6 @@ export default function Genie() {
           <button type="button" role="switch" aria-checked={!!ready.useHistory} aria-label="Order history" className={s.toggle} disabled={busy}
             onClick={()=>void send(ready.useHistory?'stop using order history':'use order history')}><span aria-hidden="true"/></button>
         </div>}
-        {ready?.model&&ready.checkout&&cart&&cart.items.length>0&&<Invite busy={busy} cartTotal={cart.total} onRefresh={()=>void send('')}/>}
         {ready?.model&&<button type="button" className={s.ghost} disabled={busy} onClick={newChat}>Start new chat</button>}
         {cart&&<>
           {ready?.model&&<p className={s.note}>Depending on server configuration, chat messages may be sent to an external AI model provider; don’t include personal or health details.</p>}

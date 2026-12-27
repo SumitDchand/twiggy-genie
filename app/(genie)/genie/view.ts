@@ -13,6 +13,8 @@ import {readChat, type Availability, type Update} from '../../../src/agent/avail
 export type Checks = {diet:Diet, allergens:Allergen[], chatOnly:boolean}
 type Preview = Extract<Event, {type:'preview'}>
 export type Row = Exclude<Event, {type:'done'|'cart'|'preview'}> | (Preview & {checks:Checks|null}) | {type:'user', text:string, label?:string}
+  /** R58: a friend's change to a shared group cart ("Aman added Veg Manchurian."), added by the page, never by Genie. */
+  | {type:'group', text:string}
 export type Warning = 'uncertain'|'reloaded'|'profile'
 /** from: index of this turn's first row. turnCart: the cart streamed in this turn, if any. */
 export type Shown = {rows:Row[], cart:Cart|null, warning:Warning|null, from:number, turnCart:Cart|null}

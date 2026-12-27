@@ -290,6 +290,39 @@ function heldCommand(message:string):Proposal|undefined {
   return {tool:match[1].toLowerCase()==='track'?'track_order':'request_cancel',order_id:match[2]}
 }
 
+/** What a turn compares to see whether the cart or profile changed since the person last saw it ("changed elsewhere"). */
+function snapshotOf(profileVersion:number,cart:Cart,raw:CartView) {
+  // R46: the saved restrictions are part of the snapshot, so a consent given under one allergy list never carries over.
+  return JSON.stringify([profileVersion,cart.version,cart.items,cart.total,cart.budget,raw.restaurant_id,raw.delivery_address,cart.restrictions.saved])
+}
+
+/**
+ * R58: the cart as a turn would show it, read-only (the host page's refresh during a group order). Also returns the
+ * snapshot a turn would record, so the route can note that this page has now been shown that cart.
+ */
+export async function cartSnapshot(state:Conversation,tools:Tools,profileVersion:number):Promise<{cart:Cart,snapshot:string}> {
+  const got=await tools.call('view_cart',{})
+  if (got.isError||!got.data||typeof got.data!=='object') throw Error()
+  const raw=got.data as CartView
+  const l=structuredClone(state.limits)
+  const r=raw.active_restrictions
+  coverAllergens(l,{unknown:!Array.isArray(r?.unrecognized_allergens)||r.unrecognized_allergens.length>0})
+  const cart=cartData(raw,l)
+  if (!cart.blocked&&l.diets.has('jain')&&cart.items.length) {
+    const saved=cart.restrictions.saved
+    const menu=restaurantId(raw.restaurant_id)?await tools.call('get_menu',{restaurant_id:raw.restaurant_id}):undefined
+    const data=menu&&!menu.isError?menu.data as GetMenuOutput|undefined:undefined
+    const dishes=data?.restaurant_id===raw.restaurant_id&&data.restaurant?.is_open&&Array.isArray(data.dishes)?data.dishes:[]
+    const banned=tagBanned(saved,l)
+    const ok=(d:DishView)=>dishId(d.id)&&eligible(d,l)&&!saved.unknown&&
+      eligible(d,{hold:false,diets:new Set([saved.diet]),allergens:new Set()})&&!d.allergens.some(a=>banned.includes(a))
+    const denied=cart.items.filter(i=>!dishes.some(d=>d.id===i.dish_id&&ok(d)))
+    cart.restrictions.blockedItems=denied.map(i=>i.dish_id)
+    cart.blocked=denied.length>0
+  }
+  return {cart,snapshot:snapshotOf(profileVersion,cart,raw)}
+}
+
 export function rememberRestrictions(state:Conversation,message:string) {
   state.reviewAll=undefined
   // R57 (D-31): there is no chat-wide spending limit. A price limits only the message that states it ("veg thali
@@ -472,9 +505,7 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       cart.restrictions.blockedItems=denied.map(i=>i.dish_id)
       cart.blocked=denied.length>0
     }
-    // R46: the saved restrictions are part of the snapshot, so a consent given under one allergy list never carries over.
-    const snapshot=JSON.stringify([opts.profileVersion,cart.version,cart.items,cart.total,cart.budget,raw.restaurant_id,raw.delivery_address,
-      cart.restrictions.saved])
+    const snapshot=snapshotOf(opts.profileVersion,cart,raw)
     latestCart=cart
     emit({type:'cart',cart})
     state.lastSnapshot=snapshot

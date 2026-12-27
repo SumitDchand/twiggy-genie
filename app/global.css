@@ -32,6 +32,8 @@
   --on-brand:#fff; --on-accent:#fff; --on-warn:#fff; --brand-ink:#103c2d; --warn-ink:#7c2d12;
   --caution:#b45309; --caution-soft:#fffbeb; --caution-line:#fde68a; --caution-ink:#713f12;
   --neutral-soft:#ebe9e2; --header-bg:rgb(245 243 238/.88); --selection:#cadfd1; --user-bubble:#e5efe8;
+  /* R58: profile icons, ten distinct pastel tones with one dark ink (src/domain/identity.ts picks the tone) */
+  --scrim:rgb(20 26 22/.45); --av-0:#a7e3b9; --av-1:#c9b6f2; --av-2:#a9c8f5; --av-3:#f5c08a; --av-4:#f2a7b8; --av-5:#9fe0dc; --av-6:#e9dd8a; --av-7:#d6c7aa; --av-8:#bcdc8e; --av-9:#f0b0e6; --av-ink:#14201a;
   /* Password-strength meter: bar colour and label colour per level */
   --meter:#799182; --meter-ink:#476154; --meter-bad:#d93b2b; --meter-bad-ink:#a3261b;
   --meter-warn:#b7791f; --meter-warn-ink:#7a5200; --meter-good:#2e9e5b; --meter-good-ink:#1d6b3d;
@@ -64,6 +66,8 @@
   --on-brand:#0b1a12; --on-accent:#1f1009; --on-warn:#1c0a02; --brand-ink:#c3ead4; --warn-ink:#fed7c3;
   --caution:#f59e0b; --caution-soft:#2a2210; --caution-line:#5a4714; --caution-ink:#fde68a;
   --neutral-soft:#26322b; --header-bg:rgb(17 25 21/.88); --selection:#2f4a3b; --user-bubble:#22352a;
+  /* R58: profile icons, ten distinct pastel tones with one dark ink (src/domain/identity.ts picks the tone) */
+  --scrim:rgb(0 0 0/.6); --av-0:#a7e3b9; --av-1:#c9b6f2; --av-2:#a9c8f5; --av-3:#f5c08a; --av-4:#f2a7b8; --av-5:#9fe0dc; --av-6:#e9dd8a; --av-7:#d6c7aa; --av-8:#bcdc8e; --av-9:#f0b0e6; --av-ink:#14201a;
   --meter:#6f8578; --meter-ink:#a9bdb1; --meter-bad:#f87171; --meter-bad-ink:#fca5a5;
   --meter-warn:#fbbf24; --meter-warn-ink:#fcd34d; --meter-good:#4ade80; --meter-good-ink:#86efac;
   --disabled-bg:#25302a; --disabled-ink:#818d86;

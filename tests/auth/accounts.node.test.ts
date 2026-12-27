@@ -24,7 +24,8 @@ function setup(site=origin) {
     async start(s) {sessions.set(s.digest,s)},
     async current(digest) {
       const s = sessions.get(digest)
-      return s ? {profile:users.get(s.userId)!,expiresAt:s.expiresAt} : null
+      const login = s && [...accounts.values()].find(a=>a.userId===s.userId)
+      return s ? {profile:users.get(s.userId)!,expiresAt:s.expiresAt,username:login?.username} : null
     },
     async update(digest,user,version) {
       if (sessions.get(digest)?.userId!==user.userId || users.get(user.userId)?.profileVersion!==version) return false
@@ -58,7 +59,10 @@ test('Web signup, canonical profile, login, changed restrictions, stale form, lo
   const body = await created.json()
   assert.deepEqual(body.profile,{...profile,city:'Bengaluru',allergens:['peanut','sesame'],budget:500,allergenAck:false})
   assert.deepEqual(body.unsupported,['sesame'])
-  assert.deepEqual(Object.keys(body).sort(),['editKey','profile','unsupported'])
+  assert.deepEqual(Object.keys(body).sort(),['editKey','icon','profile','unsupported'])
+  // R58: the header icon is the login's first letter and a tone from the account id; nothing else about the person.
+  assert.deepEqual(Object.keys(body.icon).sort(),['letter','name','tone'])
+  assert.equal(body.icon.letter,'S'); assert.equal(body.icon.name,'sample_1'); assert.ok(body.icon.tone>=0&&body.icon.tone<10)
   assert.equal((await request(signup)).status,409)
   assert.equal(users.size,1)
   assert.equal((await request({action:'login',...identity,password:'wrong password value'})).status,401)
@@ -145,4 +149,34 @@ test('Logout cannot report revocation with ambiguous session cookies',async()=>{
   assert.equal(result.headers.has('set-cookie'),false)
   assert.equal((await request(undefined,a)).status,200)
   assert.equal((await request(undefined,b)).status,200)
+})
+
+// R58: "Budget reached · +" saves a higher budget to the signed-in person's own profile, only on Apply.
+test('Budget action: signed in, current form, valid amount, own profile only',async()=>{
+  const {request,users} = setup()
+  const created = await request(signup)
+  const cookie = cookieOf(created)
+  const {editKey} = await created.json()
+  const other = await request({...signup,username:'other_2'})
+  const otherCookie = cookieOf(other)
+  const otherId = [...users.values()].find(u=>u.budget===500&&u.userId!==[...users.values()][0].userId)!.userId
+  assert.equal((await request({action:'budget',budget:'2000',editKey})).status,401,'signed out')
+  assert.equal((await request({action:'budget',budget:'2000'},cookie)).status,400,'needs the edit key')
+  assert.equal((await request({action:'budget',budget:'2000',editKey,diet:'nonveg'},cookie)).status,400,'nothing else changes')
+  for (const bad of ['abc','-5','10000000',''])
+    assert.equal((await request({action:'budget',budget:bad,editKey},cookie)).status,400,bad)
+  assert.equal((await request({action:'budget',budget:'2000',editKey},otherCookie)).status,409,'another person’s form key is refused')
+  const before = structuredClone([...users.values()])
+  const ok = await request({action:'budget',budget:'2000',editKey},cookie)
+  assert.equal(ok.status,200)
+  const saved = await ok.json()
+  assert.equal(saved.profile.budget,2000)
+  assert.deepEqual({...saved.profile,budget:500},{...profile,city:'Bengaluru',allergens:['peanut','sesame'],budget:500,allergenAck:false},'only the budget changed')
+  assert.equal(saved.icon.name,'sample_1')
+  const mine = [...users.values()].find(u=>u.budget===2000)!
+  assert.equal(mine.profileVersion,before.find(u=>u.userId===mine.userId)!.profileVersion+1)
+  assert.equal(users.get(otherId)!.budget,500,'the other account is untouched')
+  // The old key is now stale (the profile moved on): a second Apply with it is refused.
+  assert.equal((await request({action:'budget',budget:'3000',editKey},cookie)).status,409)
+  assert.equal((await request({action:'budget',budget:'3000',editKey:saved.editKey},cookie)).status,200)
 })

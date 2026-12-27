@@ -24,3 +24,21 @@ CREATE TABLE IF NOT EXISTS tg_group_items (
   quantity integer NOT NULL CHECK (quantity BETWEEN 1 AND 10),
   PRIMARY KEY (token_digest, user_id, dish_id)
 );
+
+-- R58: who has joined a link (the host too), with the display name they chose, in join order. Additive and idempotent:
+-- until it is applied, the app lists only friends who added a dish and joining still works without being recorded.
+CREATE TABLE IF NOT EXISTS tg_group_members (
+  token_digest text NOT NULL REFERENCES tg_groups(token_digest) ON DELETE CASCADE,
+  user_id text NOT NULL REFERENCES tg_users(id) ON DELETE CASCADE,
+  display_name text NOT NULL CHECK (char_length(display_name) BETWEEN 1 AND 30),
+  joined_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY (token_digest, user_id)
+);
+
+-- R58: per-link state. baseline: the host's cart when the link was made (dish id → portions), so cancelling the group
+-- removes only what was added since. cancelled_at: the host ended the group early (tg_groups.closed_at is set too).
+CREATE TABLE IF NOT EXISTS tg_group_state (
+  token_digest text PRIMARY KEY REFERENCES tg_groups(token_digest) ON DELETE CASCADE,
+  baseline jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(baseline) = 'object'),
+  cancelled_at timestamptz
+);

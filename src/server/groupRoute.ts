@@ -1,5 +1,5 @@
 // R42 (bonus X3): POST /api/group. Same-origin JSON only, signed-in users only. The link token travels in the
-// request body (never in a URL the server logs). Actions: create, close (host); view, add, remove (anyone signed in
+// request body (never in a URL the server logs). Actions: create, close, cancel (host); view, join, add, remove (anyone signed in
 // with the link). Ordering itself stays in Genie: there is no place, confirm or cancel action here.
 import type {GroupResult, GroupService} from '../domain/group.ts'
 import type {UserContext} from '../domain/types.ts'
@@ -32,11 +32,13 @@ export function createGroupRoute({origin, user, service}:Options) {
     try {
       let result:GroupResult<unknown>
       switch (body.action) {
-        case 'create': result = await service.create(me, body.minutes ?? 180); break
+        case 'create': result = await service.create(me, body.minutes ?? 180, body.name, body.keep ?? 'cart'); break
         case 'close': await service.close(me); return json(200, {closed:true})
         case 'view': result = await service.view(body.token, me); break
+        case 'join': result = await service.join(body.token, me, body.name); break
         case 'add': result = await service.add(body.token, me, body.dish_id, body.name); break
         case 'remove': result = await service.remove(body.token, me, body.dish_id); break
+        case 'cancel': result = await service.cancel(body.token, me); break
         default: return json(400, {error:'ACTION', message:'Unknown action.'})
       }
       return result.ok ? json(200, result.value) : json(STATUS[result.error] ?? 400, {error:result.error, message:result.message})

@@ -62,6 +62,11 @@ function validCart(c:unknown) {
     (chat.clarifyFood===undefined||text(chat.clarifyFood))&&(chat.clarifyRequest===undefined||chat.clarifyRequest===true)&&(chat.etaMinutes===undefined||amount(chat.etaMinutes))
 }
 
+/** R58: the body of a read-only cart refresh ({type:'cart',cart}), validated like a streamed cart frame. */
+export function cartFrame(e:unknown):Extract<Event,{type:'cart'}>['cart']|undefined {
+  return record(e)&&e.type==='cart'&&e.cart!==null&&validFrame(e)?(e as Extract<Event,{type:'cart'}>).cart:undefined
+}
+
 function validFrame(e:unknown):e is Event {
   if (!record(e)) return false
   switch (e.type) {

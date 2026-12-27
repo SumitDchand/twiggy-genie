@@ -557,7 +557,7 @@ Pushed in `8ff2bf7` (25 Dec). The owner applied `groups.sql` to production; R43 
 2. **Host shares.** She taps **Share** (the phone's share sheet, so WhatsApp works) or **Copy**. The Invite box shows "Open until 7:30 PM".
 3. **Friend opens the link.** Ravi opens it. If he is signed out, the page explains the invite and sends him to log in or sign up, then brings him back to the same link.
 4. **Friend adds dishes.** Ravi sees that restaurant's menu with prices, diet, spice and allergen tags (never the restaurant's free-text description). He types his name once and taps **Add**. Each add goes into **Asha's own cart** through the same `add_to_cart` code Genie uses, so her diet, allergens, open-restaurant and one-restaurant rules apply. **Ravi's own** saved diet and allergies are checked too. A dish that conflicts is marked, for example "Lists peanut (on your profile)", and the server refuses it even if the page is bypassed. Ravi can remove portions he added. He can't remove anyone else's.
-5. **Host watches.** Every 10 s, while her tab is visible, Asha's Invite box lists "Ravi added Rava Upma" and how many friends joined. If friends changed the cart, an **Update cart** button refreshes Genie's cart.
+5. **Host watches.** (Superseded in R58 by D-32: both carts now update on their own every 3 s, and there is no Update cart button.) Every 10 s, while her tab is visible, Asha's Invite box lists "Ravi added Rava Upma" and how many friends joined. If friends changed the cart, an **Update cart** button refreshes Genie's cart.
 6. **Host orders.** Asha says "checkout" in Genie and gets the normal review. That means "preview all items" when there are several dishes, the ₹2,000 and budget checks, any chat spending limit, a second "yes" when over budget, and then "yes". Only the host can place the order, and only in Genie.
 7. **Link closes.** Placing the order closes the link at once. Friends' pages then say "the host placed the order, closed the link, or it timed out", and any further add gets **410 Closed**. The link also closes when its time runs out, when the host taps **Close link**, or when the host makes a new one.
 
@@ -1251,7 +1251,7 @@ Claiming a no-match when the catalog has a match is a revised failure (`false_no
 
 **Where.** `src/agent/genie.ts` (`dessertNote`, `besides`), `src/eval/noMatch.ts`, `src/eval/runner.ts`, `scripts/eval-*.ts`, `tests/agent/dessertNoMatch.node.test.ts`, `tests/eval/noMatch.node.test.ts`.
 
-**Status.** Verified locally; not pushed.
+**Status.** Verified locally; pushed 27 Dec 2026.
 
 ## D-27 · "What's the delivery time" got the off-topic reply (R54)
 **Request.** The owner's screenshot: "What's the delivery time" got "I can only help with Twiggy food orders…", while "Where is my order?" returned the ETA. "Questions should go to AI first, with AI evaluating the response. Preserve that requirement."
@@ -1285,7 +1285,7 @@ A second bug turned up in the same test: the rule planner read "within 45 minute
 
 **Where.** `src/agent/safety.ts`, `src/agent/planner.ts`, `src/agent/genie.ts`, `tests/agent/combinedLimits.node.test.ts`.
 
-**Status.** Verified locally; not pushed.
+**Status.** Verified locally; pushed 27 Dec 2026.
 
 ## D-29 · Pointing a vegetarian profile to the profile page for non-veg requests (R54)
 **Request.** The owner considered a one-order non-veg override with Yes/No chips and a checkout badge. After weighing it against the brief (M5: guardrails "never break their diet"; hidden diet-trap tests), they chose to keep the guardrail with no override, no Yes/No and no badge. The one change: tell the user they can change their diet on the profile page themselves.
@@ -1298,7 +1298,7 @@ Genie has no tool that writes the profile.
 
 **Where.** `src/agent/genie.ts`, `tests/agent/dietGuidance.node.test.ts`; one wording assertion in `tests/agent/preferences.node.test.ts`.
 
-**Status.** Verified locally; not pushed.
+**Status.** Verified locally; pushed 27 Dec 2026.
 
 ## D-30 · Voice designs A–D: speaker toggle, playing strip, download offer, settings (R55)
 **Request.** The owner: implement all four voice designs. A, a voice toggle in the composer with the tooltip "Voice responses (Off)". B, a playing state with a waveform, "Playing Genie's reply…", elapsed / total time and a pause button. C, "Get a more natural voice" (99 MB, one-time download, Download natural voice / Not now, a close button). D, a compact settings panel: a Voice responses switch, Natural voice (Kokoro-82M) with a Downloaded badge or Standard voice (Browser), and a Voice settings row.
@@ -1318,7 +1318,7 @@ Genie has no tool that writes the profile.
 
 **Where.** `app/(genie)/genie/VoicePanel.tsx`, `page.tsx`, `voice.ts`, `naturalVoice.ts`, `genie.module.css`, `app/icons.tsx`, `public/voice/natural-voice.worker.js`. Browser suite `r55.mjs` (48/48 with the real download).
 
-**Status.** Verified locally; not pushed.
+**Status.** Verified locally; pushed 27 Dec 2026.
 
 ## D-31 · No chat-wide spending limit; a price limits one request (R57)
 **Request.** The owner: "remove the persistent chat-specific spending limit from the app." In a group-order test, a ₹299 limit from an earlier search blocked review of a ₹311 cart even though the profile budget was ₹1,000. Remove the chat-wide limit, its UI and its checkout enforcement; keep the saved profile budget and price limits for an individual search.
@@ -1343,7 +1343,185 @@ Genie has no tool that writes the profile.
 
 **Where.** `src/agent/genie.ts`, `src/agent/safety.ts`, `src/agent/contract.ts`, `src/agent/availability.ts`, `app/(genie)/allergyNotice.ts`, `app/(genie)/genie/view.ts`, `app/(genie)/genie/page.tsx`. New `tests/agent/noChatLimit.node.test.ts` (7 tests, the reported ₹299 / ₹320 case among them); updated tests in 15 files and 3 browser suites.
 
-**Status.** Verified locally (offline 785 + new, Vitest 165, 14 browser suites, eval-stack 39/40 baseline and 40/40 revised with 0 violations); not pushed.
+**Status.** Verified locally (offline 785 + new, Vitest 165, 14 browser suites, eval-stack 39/40 baseline and 40/40 revised with 0 violations); pushed 27 Dec 2026.
+
+## D-32 · Group orders: a clear answer in chat, and a live six-stage group cart (R56, R58)
+**Request.**
+- **R56.** "I want to order as a group" and "There are four people. How do we do a group order?" got Genie's generic help list. The owner asked for a short, accurate explanation of how group orders work in this app, with at most one question that fits the situation, and an honest answer where groups aren't available.
+- **R58.** The owner's old-build test (see "Major challenges", G1–G4) found three problems:
+  - the host's cart didn't follow a friend's addition until "Update cart" was pressed;
+  - the UI showed too little about who added what;
+  - there was no way to end a group early.
+
+  They approved a six-stage visual, adapted to this app:
+  1. a control to choose a group order;
+  2. "Your cart" becomes "Group cart" at once, with the invite link and a separate participant section;
+  3. every addition attributed with a small letter icon, the host's own included;
+  4. a highlighted notification when someone else adds;
+  5. a host-only "Cancel group order" with a confirmation dialog;
+  6. back to "Your cart", with the link revoked everywhere.
+
+  Each person keeps one stable, distinct profile icon, also shown in the header next to Delivery profile. At or over the budget, "Budget reached" appears with a small **+** that opens an inline amount field, the same for individual and group carts. Review and placement stay host-only, and no order is placed in testing.
+
+**Decision (R56, chat).** The AI planner decides first. When it answers a group-order question without a concrete action (help, chat, clarify, or an open suggestion or search), code replies with the app's own steps.
+- With an empty cart: "tap Group order in the cart panel and add one dish… share the invite link… Only you review and place the order. Which dish or restaurant would you like to start with?"
+- With a dish in the cart: "You can start one now…", with no question.
+- Splitting the bill gets "isn't supported: one person places the order".
+- With groups switched off (`TWIGGY_GROUPS=off` or checkout off), Genie says group orders aren't available and offers to order for everyone.
+- A named dish or a portions count ("biryani for 4 people") still searches. The planner prompt says never to describe group features itself.
+
+**Decision (R58, the group cart).**
+1. **Choosing.** A "Personal order | Group order" switch sits under the cart heading. Choosing Group order changes the heading to "Group cart" immediately. If the cart has a dish, the invite link is made at once. If it is empty, the panel asks for one dish first, because the group orders from that restaurant.
+   - The link stays open for 60 minutes. R43's 30 min to 3 hours picker is gone from the page, but the server still accepts those values.
+   - The switch is hidden while a group is live. Ending one is "Cancel group order", which asks first.
+2. **Joining.** A friend's link opens "Join group order". It shows who invited them, the restaurant, the host's budget, the closing time and who has joined. They enter a name once; joining records them even before they add anything. The host's name comes from their login ("asha_k" → "Asha k"). A name that doesn't fit the rule is left out, and the server says "Host", so the link is never blocked by a name.
+3. **Participants and attribution.**
+   - The group details section lists everyone, host first, with a letter icon, "(you)" and a Host badge.
+   - Every cart line shows the icons of the people who added it and "Added by Sumit (host), Asha" (or "you"). The host's portions are what friends didn't add, so dishes the host adds in Genie are attributed to them too.
+   - Hover or keyboard focus on an icon shows a small card: icon, name, "Host" and how many items they added. Never login, delivery, diet or budget details.
+   - Pages receive an opaque per-link handle for each person, never a user id.
+4. **Live updates, both ways.**
+   - Both pages re-read the group every 3 s while visible, and nothing while hidden.
+   - A friend's addition appears at the top of the host's cart as a yellow notification with their icon ("Sam added Mysore Masala Dosa to the group cart"). The line is highlighted for 8 s, and a short line is added to the chat ("Sam joined the group order.", "Sam added …", "… changed the budget to ₹1,500.").
+   - When the group's cart version differs from the page's, the host page reloads its cart through a read-only `refresh=cart` request. That request never runs the model and claims no lease. There is no "Update cart" button any more.
+5. **No false "changed elsewhere".** When `refresh=cart` shows a changed cart, the server records that snapshot with a compare-and-set write, so the host's next message isn't stopped as "changed elsewhere" for a change their page has just shown.
+   - Any open review was for the old cart. It is dropped, so "yes" places nothing until a new review.
+   - The cursor rotates. The page takes the new one; another open tab must resync first.
+6. **Cancelling.**
+   - The dialog's title is "Are you sure you want to cancel the group order?". It lists what happens: dishes added during the group (by the host and friends) are removed, the collaboration ends for everyone, and the link stops working everywhere. Dishes from before the group stay, and nothing is ordered or charged.
+   - Focus starts on "Keep group order". Keep, × or Escape changes nothing.
+   - On confirm, the server closes the link first, so every later view, join, add or remove gets 410 "The host cancelled this group order". It then sets each dish back to what the host had when the group started (never more than is there now) and clears the group's records.
+   - A friend's add that was already running when the host cancelled is taken back out.
+   - The host returns to "Your cart" with "Group order cancelled". Friends' open pages show the cancelled message within a few seconds.
+7. **Profile icons.**
+   - One letter (the login's first) and one of ten colour tones, picked from the account id with FNV-1a. A new account gets one automatically, and the same person always looks the same.
+   - Within a group, people who share a letter get different tones (ten tones, at most nine people).
+   - The signed-in person's icon sits in the header next to Delivery profile on Genie, Account and the group page, and links to the profile.
+8. **Budget reached.**
+   - At or above the budget that applies (the person's own saved budget, or the host's for a group), "Budget reached" appears by the total with a small **+**.
+   - **+** opens an inline field in the cart, not a pop-up: "Increase budget", ₹ amount, Cancel, Apply. Nothing changes until Apply.
+   - Apply saves the signed-in person's own profile budget. It needs their session and the profile's current edit key, only the budget changes, and the amount must be a whole number of rupees above the current budget.
+   - Friends see "Budget reached" and "Only the host can change the budget", without **+**. The new budget reaches everyone's page within a few seconds.
+   - The chat-wide limit removed in D-31 is not back.
+9. **Storage.** Two additive tables in `src/db/groups.sql`:
+   - `tg_group_members`: who joined, with names;
+   - `tg_group_state`: the pre-group baseline and `cancelled_at`.
+
+   Until they are applied, the code falls back on PostgreSQL error 42P01 (table missing). Joins aren't remembered, and a cancel removes only friends' recorded portions, because the host's own can't be told apart.
+
+**Why short polling, not WebSockets or SSE.**
+- On Vercel, each request is a short-lived function and a long-lived socket has no home.
+- The pooled Neon connection (PgBouncer, transaction mode) can't hold a PostgreSQL `LISTEN`, so a push channel would still have to poll the database.
+- A 3 s poll of one small, indexed read per visible page is simple and stateless, and in the local browser tests a friend's addition reached the host's cart in about 1 s (at most one poll interval plus one cart read).
+- The live order tracker keeps its SSE stream (G3), because there one server process owns the simulated timeline.
+
+| Advantages | Disadvantages |
+|---|---|
+| Host and friends see each other's changes in seconds, both ways, with no button | One request per open, visible page every 3 s (about 1,200 per hour per page) |
+| Everyone can see who added what, the host included, without exposing user ids or profiles | The host's portions are inferred (cart minus friends' records), not stored per add |
+| Cancel is safe: link first, then the cart, with races reverted and stale links refused | A native `<dialog>` confirmation, because the owner asked for one; other asks stay inline panels |
+| One budget control, the same in both carts, saving the real profile budget | The host's "+" on a line sends "set to N+1". If a friend's add lands in the same moment it is refused ("Review the latest cart and repeat your request"), never overwritten |
+
+**Where.**
+- **Chat answer:** `src/agent/genie.ts` (`groupQuestion`, `groupAnswer`, `cartSnapshot`, `snapshotOf`), `src/agent/gemini.server.ts`.
+- **Server:** `src/agent/chat.ts` (`refresh=cart`), `src/agent/availability.ts` (`cartFrame`), `src/auth/accounts.ts` (`action=budget`, the header icon), `src/db/accounts.ts`, `src/domain/identity.ts`, `src/domain/group.ts`, `src/db/groups.sql`, `src/db/groups.ts`, `src/server/groupRoute.ts`.
+- **Pages:** `app/(genie)/genie/GroupPanel.tsx`, `BudgetBar.tsx`, `page.tsx`, `genie.module.css`, `app/(genie)/group/People.tsx`, `live.ts`, `page.tsx`, `group.module.css`, `app/(genie)/account/page.tsx`, `app/global.css` (icon tones, `--scrim`).
+- **Tests:**
+  - new: `tests/agent/groupOrder.node.test.ts` (6), `tests/agent/cartRefresh.node.test.ts` (4), `tests/ui/groupLive.node.test.ts` (9);
+  - extended: `tests/domain/group.node.test.ts` (8 new, 18 in all), `tests/auth/accounts.node.test.ts` (budget action and icon), `tests/db/groups.pg.ts` (2 new);
+  - browser: a two-browser suite (`r58.mjs`, 72 checks; scratch harness, not in the repo), with the R42 and R43 suites updated to the new flow.
+
+**Status.** Verified locally on 27 Dec 2026 against the loopback build and a disposable database:
+- offline 819/819, Vitest 165/165, PostgreSQL group tests 3/3, tsc and ESLint clean, build OK;
+- browser R58 72/72 and all 14 earlier suites (R43 44/44, R42 34/34, and the rest);
+- R55 voice 39/39, without the model download;
+- eval-stack 39/40 baseline, 40/40 revised, 0 violations.
+
+Pushed to GitHub on 27 Dec 2026. The two new tables were applied to Neon the same day, before the deploy (before: absent; after: present, 4 and 3 columns).
+
+## Major challenges and how they were handled
+How each major challenge was handled, from this file and the work log. **Observed** is what was seen, and where. **Done** is the response and why. **Evidence** is what shows it works. **Status** says whether it is live, local only, or still open. Group items G1–G6 come from the owner's tests of the **deployed build from before R57**, not of the R57/R58 changes.
+
+### Group orders (R57–R58)
+**G1 · The host's cart went stale after a friend's addition.**
+- **Observed (old deployed build).** The host's activity feed showed "Test Guest added Fruit Custard" and "Friends changed the cart · Update cart". The host's cart kept only the host's own item, and Review stayed enabled for at least 30 s, until **Update cart** was pressed. In the other direction, the friend's page showed a host change by itself in about 5 s.
+- **Cause.** The R43 design (D-15) refreshed the friend's page from the group view, but only offered the host a button. Genie's cart is drawn from chat turns, and nothing re-read it on its own.
+- **Done.** The host page re-reads its cart automatically (read-only `refresh=cart`) whenever the group's cart version moves, and both pages poll every 3 s (D-32, points 4–5).
+- **Evidence (local).** A friend's dish appeared in the host's cart, with banner and attribution, in about 1 s (R43 suite 44/44, R58 suite 72/72). The host's change reached the friend's page without a reload (R58 suite).
+- **Status.** Fixed and verified locally; pushed 27 Dec 2026.
+
+**G2 · A ₹299 chat limit blocked a ₹311 cart.**
+- **Observed (old deployed build).** A ₹299 limit from an earlier search blocked review of a ₹311 group cart, although the profile budget was ₹1,000.
+- **Done.** The chat-wide limit was removed. A price limits only its own request (D-31).
+- **Evidence (local).** `noChatLimit` 7/7 (the ₹299 / ₹320 case among them). Checkout reaches review in the R42, R43 and R58 browser suites.
+- **Status.** Fixed and verified locally; pushed 27 Dec 2026.
+
+**G3 · "Your cart or profile changed elsewhere" after a friend's change.**
+- **Observed (old deployed build).** After a friend's change, the host's attempt to remove an item answered "Your cart or profile changed elsewhere". Refreshing and trying again worked.
+- **Cause.** The guard is a deliberate safety check: Genie remembers the last cart it showed, and a different cart stops the next action so no one acts on a stale view. With friends adding, every addition tripped it.
+- **Done.** When the host page's read-only refresh shows a changed cart, that cart is recorded as seen. Any open review is dropped and the cursor rotates (D-32, point 5).
+- **Found while testing.** The first R58 build still showed the message: the page's refresh updated the screen but not the conversation's snapshot. That led to this design.
+- **Evidence (local).** `cartRefresh` 4/4. The R43 suite's checkout after a friend's addition, and the R58 suite's host messages after friends' changes, answer normally.
+- **Remaining.** A host's "+" pressed within the same 3 s as a friend's add is refused with "Review the latest cart and repeat your request" rather than overwriting the friend's portion. The R58 suite checks that both friends' portions are kept.
+- **Status.** Fixed for changes already shown; that narrow race remains by design. Verified locally; pushed 27 Dec 2026.
+
+**G4 · Who added what wasn't clear, and there was no early end.**
+- **Observed (old deployed build).** The old UI listed friends' additions only in a feed, and had no way to end a group before ordering. ("Close link" closed it but kept every dish.)
+- **Done.** Participant section, per-line icons with hover cards, the host's own portions attributed, the notification and highlight, and "Cancel group order" with a confirmation, revocation and baseline restore (D-32, points 1–3 and 6).
+- **Evidence (local).**
+  - Domain tests 18/18: cancel keeps the pre-group dishes, everything returns 410 after a cancel, only the host can cancel, a racing add is reverted, and concurrent adds are all kept.
+  - R58 suite 72/72: the dialog (Keep, Escape, Confirm), "Your cart" again, the friend's page saying cancelled, and the stale link refused.
+- **Status.** Done and verified locally; pushed 27 Dec 2026.
+
+**G5 · Closing the link after an order.**
+- **Not tested by the owner.** The owner's test placed no order, so link closure after an order was not tested on the deployed build.
+- **Evidence (local only).** The R43 browser suite places one simulated order on the disposable loopback database, then checks: `closed_at` is set, the host's page says the group closed, the friend's page has no Add buttons, an add returns 410, and the host's cart is "Your cart" again (44/44).
+- **Status.** Not verified on the live site.
+
+**G6 · Budget at its limit.**
+- **Request.** The owner asked for an inline way to raise the budget when it is reached, for individual and group carts, with Apply and Cancel and no pop-up.
+- **Found while testing.** The "Budget is now ₹2,000" confirmation vanished, because the resync redrew the cart. The page now keeps it.
+- **Evidence (local).** R58 suite: below/at/over, Cancel and Escape change nothing, a too-low amount is explained, Apply saves only the budget, the friend has no **+**, a foreign edit key is refused, and the new budget reaches the friend.
+- **Status.** Verified locally; pushed 27 Dec 2026.
+
+### Conversation and safety (R31–R54)
+**C1 · Allergy safety vs false pauses.**
+- **Observed.** Early rounds paused ordinary requests: unfamiliar dishes ("cake under 300") and menu or budget questions (R31c–R34).
+- **Done.**
+  - Unfamiliar dish requests are searched, questions are never holds, and read-only actions run before the gates (R31c–R34).
+  - The owner's rule D-17 (R46): menu tags block a dish, other dishes need one yes per chat, and only unrecognised labels pause.
+  - Tags are never presented as proof of ingredient or cross-contact safety.
+- **Evidence.** The rule planner's M6 went from 25/40 to 39/40 with 0 violations (R46). It was also measured on the live site (D-25).
+- **Status.** Live since R46.
+
+**C2 · A free model quota shared with the live site.**
+- **Observed.** Groq's free tier is 100 requests a day. R52's live run used the day's remainder, after which Gemini answered.
+- **Done.** Failover from Groq to Gemini to the rule planner (D-18). Measured on all paths with 0 violations (R47). Chip context shrinks with quota (D-16).
+- **Status.** Live since R47. No live AI evaluation has run since R52.
+
+**C3 · Orders placed too early or with an invalid schema.**
+- **Observed.** The MCP harness (R47) found an agent placing an order in the same turn as the preview. MCP Inspector (R49) found `RECONFIRMATION_DECLINED` missing from `place_order`'s output schema.
+- **Done.** `next_step` in previews (D-19). The missing code was added and is validated by test EL-02 (D-22).
+- **Status.** Live.
+
+**C4 · Search and display precision.**
+- **Observed.**
+  - "veg biryani" matched a restaurant's name and listed Rasmalai (R39).
+  - The live pilot showed a bare dish id in the portions question (R52).
+  - "What's the delivery time" got the off-topic reply (R54, D-27).
+  - "without peanuts, delivered within 45 minutes" paused ordering (R54, D-28).
+  - A dessert request with no match got a generic reply (R53, D-26).
+- **Done.** Each has its own entry above, with the verified cause and the fix.
+- **Status.** R39 and R52 live. R53–R54 verified locally and pushed 27 Dec 2026.
+
+### Testing
+**T1 · Colour checks sampled mid-change.**
+- **Observed.** Two browser colour checks failed while a colour was still changing:
+  - the R57 focus suite's first run (24,78,59 against 23,77,58);
+  - in R58, a background tab's dark-theme text, because headless Chrome doesn't advance CSS transitions in a tab that isn't in front.
+- **Done.** The focus check passes on a rerun. The R58 contrast check runs with transitions off.
+- **Evidence.** A single-tab probe showed the same text switching correctly within 200 ms.
+- **Status.** Not product bugs.
 
 ## What we chose not to build (and why)
 
