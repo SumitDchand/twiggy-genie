@@ -23,6 +23,8 @@ import {BudgetBar,saveBudget} from './BudgetBar.tsx'
 import {AddedBanner,CancelGroup,CancelledNote,GroupDetails,ModeSwitch,NAME_KEY,useHostGroup} from './GroupPanel.tsx'
 import {ProfileBadge,useMe,Who} from '../group/People.tsx'
 import {addedBy} from '../group/live.ts'
+import {reorderLines} from '../orders/list.ts'
+import type {OrderEntry} from '../../../src/domain/orders.ts'
 
 const money=(n:number)=>'₹'+n.toLocaleString('en-IN')
 const reasons:Record<string,string>={ABOVE_2000:'above ₹2,000',OVER_BUDGET:'above your default budget'}
@@ -534,6 +536,46 @@ export default function Genie() {
     else {const url=new URL(window.location.href);url.searchParams.delete('view');window.history.replaceState(null,'',url)}
   })
   useEffect(()=>{const id=setTimeout(()=>startAsked(),0);return ()=>clearTimeout(id)},[availability,busy,askedReview])
+  // R65 (D-43): Orders' Reorder (/genie?reorder=<order id>). Once the session is ready, one exact command asks Genie to
+  // add that order's dishes (for a group order, only the host's own): "reorder <id> 2 D0005 1 D0008". The server reads
+  // the order, checks each dish against today's menu and the account's rules, and adds only what passes; the reply says
+  // what wasn't added. When every dish is in, Review order opens. Nothing is placed until the person chooses Place order.
+  const [askedReorder,setAskedReorder]=useState(()=>typeof window==='undefined'?null:new URLSearchParams(window.location.search).get('reorder'))
+  const [reviewWhen,setReviewWhen]=useState<{lines:{dish:string,quantity:number}[],version:number|null}|null>(null)
+  const addNote=(text:string)=>setShown(old=>({...old,rows:[...old.rows,{type:'note',text}]}))
+  async function reorder(id:string) {
+    if (!ready?.model||!ready.checkout) {addNote('Reorder isn’t available here, because ordering is switched off. Nothing was added.');return}
+    let order:OrderEntry|undefined
+    try {
+      const r=await fetch('/api/orders',{cache:'no-store',credentials:'same-origin'})
+      if (r.ok) order=((await r.json()) as {orders:OrderEntry[]}).orders.find(o=>o.order_id===id)
+    } catch {/* reported below */}
+    if (!order) {addNote('I couldn’t find that order in your Orders, so nothing was added.');return}
+    const lines=reorderLines(order)
+    if (!lines.length) {addNote('Nothing to reorder: every dish in that group order was added by a friend.');return}
+    const version=latest.current.cart?.version??null
+    const result=await send('reorder '+id+lines.map(l=>' '+l.quantity+' '+l.dish_id).join(''),'Reorder my '+order.restaurant_name+' order')
+    if (result?.kind==='ready') setReviewWhen({lines:lines.map(l=>({dish:l.dish_id,quantity:l.quantity})),version})
+  }
+  // Review order opens on the next idle render (with the latest session cursor), only if the cart holds exactly the
+  // dishes asked for: a partial reorder stays in the chat, where Genie's reply says what wasn't added.
+  const reviewAfter=useEffectEvent(()=>{
+    if (!reviewWhen||busy) return
+    const want=reviewWhen
+    setReviewWhen(null)
+    // Only when this reorder changed the cart (a refusal or "already has items" leaves the version as it was).
+    if (cart&&cart.version!==want.version&&cart.items.length===want.lines.length&&want.lines.every(w=>holds(w.dish,w.quantity)(cart))) setAskedReview(true)
+  })
+  useEffect(()=>{const id=setTimeout(()=>reviewAfter(),0);return ()=>clearTimeout(id)},[reviewWhen,busy,cart])
+  const startReorder=useEffectEvent(()=>{
+    // A link inside the app may render this page before the address bar changes, so the address bar is read here too.
+    const id=askedReorder??new URLSearchParams(window.location.search).get('reorder')
+    if (!id||busy||availability.kind==='checking') return
+    setAskedReorder(null)
+    const url=new URL(window.location.href);url.searchParams.delete('reorder');window.history.replaceState(null,'',url)
+    void reorder(id)
+  })
+  useEffect(()=>{const id=setTimeout(()=>startReorder(),0);return ()=>clearTimeout(id)},[availability,busy,askedReorder])
   // While the review is open, re-read the cart (read-only) so a change elsewhere, such as a friend's dish, shows at once.
   const reviewPoll=useEffectEvent(()=>{if (document.visibilityState==='visible') void refreshCart()})
   useEffect(()=>{if (!reviewing) return;const id=setInterval(()=>reviewPoll(),5000);return ()=>clearInterval(id)},[reviewing])

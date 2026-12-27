@@ -20,7 +20,8 @@ export function Steps({status,timeline,times}:{status:string|undefined,timeline:
   </ol>
 }
 
-export function OrderTracker({id,title='Your order'}:{id:string,title?:string}) {
+/** R65: the live status of one order, pushed by /api/track (shared by OrderTracker and the Orders page's timeline). */
+export function useTrack(id:string) {
   const [frame,setFrame]=useState<TrackFrame|null>(null)
   // Rendered only in the browser after an order exists, so the capability check runs client-side.
   const [note,setNote]=useState(()=>typeof EventSource==='undefined'?'Live tracking is unavailable here. Ask Genie to track the order.':'Connecting to live tracking…')
@@ -42,6 +43,11 @@ export function OrderTracker({id,title='Your order'}:{id:string,title?:string}) 
     source.onerror=()=>setNote(n=>n==='Final status'?n:'Reconnecting…')
     return ()=>source.close()
   },[id])
+  return {frame,note}
+}
+
+export function OrderTracker({id,title='Your order'}:{id:string,title?:string}) {
+  const {frame,note}=useTrack(id)
   const status=frame?.status
   const eta=clock(frame?.estimated_delivery_at??null)
   return <article className={s.tracker} aria-label={'Live tracking for '+title.toLowerCase()}>
@@ -52,4 +58,24 @@ export function OrderTracker({id,title='Your order'}:{id:string,title?:string}) 
     {/* The order id is internal; it stays reachable (for "track <id>") but folded away. */}
     <details className={s.ref}><summary>Order reference</summary><code>{id}</code></details>
   </article>
+}
+
+const stepIcon:Record<string,'check'|'truck'>={OUT_FOR_DELIVERY:'truck'}
+const clock24=(iso:string)=>new Date(iso).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',hour12:false})
+/**
+ * R65: the Orders page's timeline. Five steps in a row, each a circle on one line, with its time once reached: a tick,
+ * or a truck for "On the way"; the last reached step is filled. An ordered list, so its order and the current step
+ * (aria-current="step") reach assistive technology; the icons are decorative.
+ */
+export function Timeline({status,timeline,className}:{status:string|undefined,timeline:readonly {status:string,at:string,reached:boolean}[],className?:string}) {
+  const reached=new Map(timeline.filter(t=>t.reached).map(t=>[t.status,t.at]))
+  const last=STEPS.findLast(step=>reached.has(step))
+  return <ol className={className} aria-label="Order status">
+    {STEPS.map(step=>{
+      const at=reached.get(step)
+      return <li key={step} data-reached={at!==undefined||undefined} data-last={step===last||undefined} aria-current={status===step?'step':undefined}>
+        <span aria-hidden="true">{at!==undefined&&<Icon name={stepIcon[step]??'check'} size={14}/>}</span>
+        <b>{stepLabel[step]}</b>{at!==undefined?<small className="num">{clock24(at)}</small>:<small className={s.sr}>not yet</small>}</li>
+    })}
+  </ol>
 }

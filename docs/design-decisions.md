@@ -1917,7 +1917,7 @@ Not tested: a real screen reader or real speech output. Pushed on 27 Dec 2026, w
 
 Not checked: a real screen reader (the labels and `aria-current` were read from the page, not heard), and a real order history on the live database.
 
-Not pushed: the live site still shows the old Orders page and has no Reorder button.
+Pushed on 27 Dec 2026, with the owner's approval; not yet checked by hand on the live site.
 
 ## D-44 · The allergen option in plain words (R67)
 **Request.** The owner: rephrase the account form's "Don't ask me in each chat" option and its explanation in short, simple language for people who aren't technical. Keep the behaviour, keep the limits (Genie leaves dishes out by their menu tags, tags can be incomplete, kitchen cross-contact can't be checked, and with the box off Genie asks once per chat before adding a dish), and don't suggest the filter makes food safe.

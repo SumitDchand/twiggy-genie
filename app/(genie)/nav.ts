@@ -5,7 +5,7 @@ import type {IconName} from '../icons.tsx'
 export type Tab = {key:'genie'|'orders'|'group'|'profile', label:string, href:string, icon:IconName}
 export const TABS:readonly Tab[] = [
   {key:'genie', label:'Genie', href:'/genie', icon:'messageCircle'},
-  {key:'orders', label:'Orders', href:'/orders', icon:'clipboardList'},
+  {key:'orders', label:'Orders', href:'/orders', icon:'bag'},
   {key:'group', label:'Group', href:'/group', icon:'users'},
   // The profile page keeps its /account address (links, sign-in returns and tests use it); the tab says Profile.
   {key:'profile', label:'Profile', href:'/account', icon:'user'},

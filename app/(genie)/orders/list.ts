@@ -42,3 +42,33 @@ export function addedLine(o:OrderEntry, dishId:string) {
     return (p?.you ? 'You' : p?.name ?? 'Someone') + ' ' + a.quantity
   }).join(' · ')
 }
+
+/** R65: the line under the Orders heading, for example "3 past orders • Simulated, no real payment or delivery". */
+export function headLine(active:number, past:number) {
+  return summaryLine(active, past) + ' • Simulated, no real payment or delivery'
+}
+
+/** R65: how many orders each filter shows, for its label ("All orders (3)"). */
+export function filterCounts(orders:readonly OrderEntry[]):Record<OrderFilter, number> {
+  return {all:orders.length, personal:orders.filter(o => o.type === 'personal').length, group:orders.filter(o => o.type === 'group').length}
+}
+
+/** R65: dates as the Orders page shows them, "27 Dec, 17:20" (24-hour, the browser's time zone). */
+export function shortWhen(iso:string|null) {
+  return iso && Number.isFinite(Date.parse(iso))
+    ? new Date(iso).toLocaleString('en-IN', {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit', hour12:false}) : ''
+}
+
+/**
+ * R65 (D-43): what Reorder puts back in the cart. A personal order: every line. A group order: only the portions
+ * the host added; friends' dishes were checked against their own diets, so they are not re-added to the host's cart.
+ * Genie adds each line as an exact command, so every diet, allergy, menu, opening-time and portion check still runs.
+ */
+export function reorderLines(o:OrderEntry):{dish_id:string, name:string, quantity:number}[] {
+  if (!o.group) return o.items.map(i => ({dish_id:i.dish_id, name:i.name, quantity:i.quantity}))
+  const you = o.group.people.find(p => p.you)?.key
+  return o.items.flatMap(i => {
+    const quantity = (o.group!.added[i.dish_id] ?? []).filter(a => a.key === you).reduce((n, a) => n + a.quantity, 0)
+    return quantity > 0 ? [{dish_id:i.dish_id, name:i.name, quantity}] : []
+  })
+}

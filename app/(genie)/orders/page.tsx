@@ -1,8 +1,10 @@
 'use client'
 
 // R59: Orders. The signed-in person's own placed orders (simulated), active first, with All / Personal / Group filters,
-// each order's details and its status steps; an active order streams live status from /api/track. Read-only: this
-// page never places, changes or cancels an order (cancelling stays in Genie's chat, which asks first).
+// each order's details and its status steps; an active order streams live status from /api/track. This page never
+// places, changes or cancels an order (cancelling stays in Genie's chat, which asks first).
+// R65 (D-43): the layout follows the owner's reference (icon tiles, filter pills with counts, a five-step timeline,
+// a facts box, items and the simulated-order note), and Reorder sends a past order's dishes back to Genie's cart.
 // Genie's suggestion memory (the last five orders it uses for "my usual") is separate and is not this list.
 import Link from 'next/link'
 import {useEffect, useEffectEvent, useState} from 'react'
@@ -10,16 +12,16 @@ import s from '../genie/genie.module.css'
 import o from './orders.module.css'
 import {ThemeToggle} from '../../ThemeToggle.tsx'
 import {MainNav} from '../MainNav.tsx'
-import {Avatar, ProfileBadge} from '../group/People.tsx'
-import {Icon} from '../../icons.tsx'
-import {OrderTracker, Steps, stepLabel} from '../OrderTracker.tsx'
-import {addedLine, filterOrders, itemsLine, ORDER_FILTERS, ORDERS_POLL_MS, pickOrder, portions, summaryLine, type OrderFilter} from './list.ts'
+import {ProfileBadge} from '../group/People.tsx'
+import {Icon, type IconName} from '../../icons.tsx'
+import {stepLabel, Timeline, useTrack} from '../OrderTracker.tsx'
+import {addedLine, filterCounts, filterOrders, headLine, ORDER_FILTERS, ORDERS_POLL_MS, pickOrder, portions, reorderLines, shortWhen, type OrderFilter} from './list.ts'
 import type {OrderEntry} from '../../../src/domain/orders.ts'
 
 const money = (n:number) => '₹' + n.toLocaleString('en-IN')
-const when = (iso:string|null) => iso && Number.isFinite(Date.parse(iso))
-  ? new Date(iso).toLocaleString([], {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'}) : ''
-const time = (iso:string) => new Date(iso).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})
+const time = (iso:string) => new Date(iso).toLocaleTimeString('en-IN', {hour:'2-digit', minute:'2-digit', hour12:false})
+const filterIcon:Record<OrderFilter, IconName|null> = {all:null, personal:'user', group:'users'}
+const statusIcon = (status:string):IconName => status === 'DELIVERED' ? 'circleCheck' : status === 'CANCELLED' ? 'circleX' : status === 'OUT_FOR_DELIVERY' ? 'truck' : 'clock'
 
 type State = {kind:'loading'} | {kind:'signedOut'} | {kind:'off'} | {kind:'problem'} | {kind:'ready', orders:OrderEntry[]}
 
@@ -61,15 +63,21 @@ export default function Orders() {
   const shown = [...active, ...past]
   const open = pickOrder(shown, chosen)
   const all = filterOrders(orders, 'all')
+  const counts = filterCounts(orders)
+  // The heading sits at the top of the list column, level with the details (as in the reference).
+  const heading = <div className={o.head}>
+    <span className={o.tile + ' ' + o.tileLg} aria-hidden="true"><Icon name="bag" size={30}/></span>
+    <div>
+      <h1>Orders</h1>
+      <p className={o.muted} aria-live="polite">{state.kind === 'ready' ? headLine(all.active.length, all.past.length)
+        : state.kind === 'loading' ? 'Loading your orders…' : ''}</p>
+    </div>
+  </div>
   return <main className={s.page}>
     <header><Link href="/" className={s.brand}><span className={s.mark} aria-hidden="true"><Icon name="sparkles" size={16}/></span> <b className={s.name}>Twiggy Genie</b></Link>
       <div className={s.end}><MainNav/><ProfileBadge/><ThemeToggle/></div></header>
     <div className={o.wrap}>
-      <div className={o.head}>
-        <h1>Orders</h1>
-        <p className={o.muted} aria-live="polite">{state.kind === 'ready' ? summaryLine(all.active.length, all.past.length) + ' · simulated, nothing is charged'
-          : state.kind === 'loading' ? 'Loading your orders…' : ''}</p>
-      </div>
+      {state.kind !== 'ready' && heading}
       {state.kind === 'signedOut' ? <section className={o.panel}><h2>Log in to see your orders</h2>
           <p>Orders you place in Genie, on your own or as a group host, appear here with their status.</p>
           <Link href="/account" className={s.cta}>Log in or sign up</Link></section>
@@ -80,69 +88,106 @@ export default function Orders() {
           <p role="alert">Something went wrong reading your orders. Your orders aren’t affected.</p>
           <button type="button" className={s.primary + ' ' + o.inline} onClick={() => { setState({kind:'loading'}); void load() }}>Try again</button></section>
       : state.kind === 'loading' ? <section className={o.panel} aria-busy="true"><p className={o.muted}>Loading your orders…</p></section>
-      : <>
-        <div className={o.filters} role="group" aria-label="Show orders">
-          {ORDER_FILTERS.map(f => <button key={f.key} type="button" aria-pressed={filter === f.key} onClick={() => setFilter(f.key)}>{f.label}</button>)}
-        </div>
-        <div className={o.layout}>
-          <div className={o.lists}>
-            {!shown.length && <section className={o.panel}><Icon name="clipboardList" size={22}/>
-              <p>{orders.length ? 'No ' + (filter === 'group' ? 'group' : 'personal') + ' orders yet.' : 'No orders yet. Ask Genie for something to eat, review the order and say yes; it will appear here.'}</p>
-              {!orders.length && <Link href="/genie" className={s.cta}>Open Genie</Link>}</section>}
-            <OrderList title="Active" orders={active} open={open?.order_id ?? null} onChoose={choose}/>
-            <OrderList title="Past" orders={past} open={open?.order_id ?? null} onChoose={choose}/>
-            <p className={o.note}><Icon name="info" size={14}/> This is your order history. Genie’s suggestions (“my usual”) use its own short memory of your last five orders, kept separately.</p>
+      : <div className={o.layout}>
+        <div className={o.lists}>
+          {heading}
+          <div className={o.filters} role="group" aria-label="Show orders">
+            {ORDER_FILTERS.map(f => { const icon = filterIcon[f.key]
+              return <button key={f.key} type="button" aria-pressed={filter === f.key} onClick={() => setFilter(f.key)}>
+                {icon && <Icon name={icon} size={18}/>}{f.label} ({counts[f.key]})</button> })}
           </div>
-          {open && <Details key={open.order_id} order={open}/>}
+          {!shown.length && <section className={o.panel + ' ' + o.empty}><span className={o.tile} aria-hidden="true"><Icon name="bag" size={24}/></span>
+            <p>{orders.length ? 'No ' + (filter === 'group' ? 'group' : 'personal') + ' orders yet.' : 'No orders yet. Ask Genie for something to eat, review the order and place it; it will appear here.'}</p>
+            {!orders.length && <Link href="/genie" className={s.cta}>Open Genie</Link>}</section>}
+          <OrderList title="Active Orders" orders={active} open={open?.order_id ?? null} onChoose={choose}/>
+          <OrderList title="Past Orders" orders={past} open={open?.order_id ?? null} onChoose={choose}/>
         </div>
-      </>}
+        {open && <Details key={open.order_id} order={open}/>}
+      </div>}
     </div>
   </main>
 }
 
+/** "Added by You" when one person added the whole line (as in the reference); "You 1 · Asha 1" when it was shared. */
+function addedText(order:OrderEntry, dish:string, quantity:number) {
+  const rows = order.group?.added[dish] ?? []
+  if (rows.length === 1 && rows[0].quantity === quantity) {
+    const p = order.group!.people.find(q => q.key === rows[0].key)
+    return p?.you ? 'You' : p?.name ?? 'Someone'
+  }
+  return addedLine(order, dish)
+}
+
+function StatusPill({status}:{status:string}) {
+  return <span className={o.pill} data-status={status}><Icon name={statusIcon(status)} size={15}/>{stepLabel[status] ?? status}</span>
+}
+
 function OrderList({title, orders, open, onChoose}:{title:string, orders:OrderEntry[], open:string|null, onChoose:(id:string) => void}) {
   if (!orders.length) return null
-  const id = 'orders-' + title.toLowerCase()
+  const id = 'orders-' + title.split(' ')[0].toLowerCase()
   return <section aria-labelledby={id} className={o.group}>
-    <h2 id={id}>{title} <span className={o.count}>{orders.length}</span></h2>
-    <ul className={o.list}>{orders.map(order => <li key={order.order_id}>
-      <button type="button" className={o.row} aria-current={order.order_id === open || undefined} aria-controls="order-details" onClick={() => onChoose(order.order_id)}>
-        <span className={o.rowTop}><strong>{order.restaurant_name}</strong><b className="num">{money(order.total)}</b></span>
-        <span className={o.rowMeta}>
-          <span className={s.badge} data-status={order.status}>{stepLabel[order.status] ?? order.status}</span>
-          <span className={o.type} data-type={order.type}><Icon name={order.type === 'group' ? 'users' : 'user'} size={13}/>{order.type === 'group' ? 'Group' : 'Personal'}</span>
-          <span>{when(order.placed_at)}</span>
-        </span>
-        <span className={o.rowItems}>{itemsLine(order)}</span>
-        <span className={o.chev} aria-hidden="true"><Icon name="chevronRight" size={16}/></span>
-      </button></li>)}</ul>
+    <h2 id={id}>{title}</h2>
+    <ul className={o.list}>{orders.map(order => { const group = order.type === 'group'
+      return <li key={order.order_id}>
+        <button type="button" className={o.row} aria-current={order.order_id === open || undefined} aria-controls="order-details" onClick={() => onChoose(order.order_id)}>
+          <span className={o.tile} aria-hidden="true"><Icon name={group ? 'users' : 'bag'} size={26}/></span>
+          <span className={o.rowBody}>
+            <strong>{order.restaurant_name}</strong>
+            <span><Icon name={group ? 'users' : 'user'} size={16}/>{group ? 'Group order' : 'Personal order'}</span>
+            <span><Icon name="clock" size={16}/>{shortWhen(order.placed_at)}</span>
+          </span>
+          <span className={o.rowEnd}><b className="num">{money(order.total)}</b><StatusPill status={order.status}/></span>
+          <span className={o.chev} aria-hidden="true"><Icon name="chevronRight" size={20}/></span>
+        </button></li> })}</ul>
   </section>
 }
 
+/** An active order's timeline follows the live status stream; a finished one is drawn from its stored timeline. */
+function LiveTimeline({order}:{order:OrderEntry}) {
+  const {frame, note} = useTrack(order.order_id)
+  return <>
+    <Timeline className={o.timeline} status={frame?.status ?? order.status} timeline={frame?.timeline ?? order.timeline}/>
+    <p className={o.live} aria-live="polite">{note}</p>
+  </>
+}
+
 function Details({order}:{order:OrderEntry}) {
-  const ended = order.status === 'DELIVERED' ? 'Delivered' : order.status === 'CANCELLED' ? 'Cancelled' : null
+  const ended = order.status === 'DELIVERED' ? 'Delivered on' : order.status === 'CANCELLED' ? 'Cancelled on' : null
   const endedAt = order.status === 'CANCELLED' ? order.cancelled_at : order.timeline.find(t => t.status === 'DELIVERED')?.at ?? null
+  const group = order.type === 'group'
+  const again = reorderLines(order)
+  const count = portions(order)
   return <section id="order-details" className={o.panel + ' ' + o.details} aria-labelledby="order-title" tabIndex={-1}>
-    <p className={s.label}><Icon name={order.type === 'group' ? 'users' : 'receipt'} size={13}/> {order.type === 'group' ? 'Group order · you were the host' : 'Personal order'}</p>
-    <h2 id="order-title">{order.restaurant_name}</h2>
-    {order.active ? <OrderTracker id={order.order_id} title="Live status"/>
-      : <div className={o.steps}><span className={s.badge} data-status={order.status}>{stepLabel[order.status] ?? order.status}</span>
-          {order.status === 'CANCELLED' ? <p>This order was cancelled{endedAt ? ' at ' + when(endedAt) : ''}.</p> : <Steps status={order.status} timeline={order.timeline} times/>}</div>}
+    <p className={o.kind}><Icon name={group ? 'users' : 'user'} size={18}/>{group ? 'Group order • You were the host' : 'Personal order'}</p>
+    <div className={o.detailHead}>
+      <span className={o.tile + ' ' + o.tileLg} aria-hidden="true"><Icon name="store" size={30}/></span>
+      <div><h2 id="order-title">{order.restaurant_name}</h2><StatusPill status={order.status}/></div>
+      <b className={o.bigPrice + ' num'}>{money(order.total)}</b>
+    </div>
+    {order.active ? <LiveTimeline order={order}/>
+      : order.status === 'CANCELLED' ? <p className={o.cancelled}>This order was cancelled{endedAt ? ' on ' + shortWhen(endedAt) : ''}.</p>
+      : <Timeline className={o.timeline} status={order.status} timeline={order.timeline}/>}
     <dl className={o.facts}>
-      <dt><Icon name="mapPin" size={15}/> Delivery to</dt><dd>{order.delivery_address.label}</dd>
-      <dt><Icon name="clock" size={15}/> Placed</dt><dd>{when(order.placed_at)}</dd>
-      <dt><Icon name="package" size={15}/> {ended ?? 'Estimated delivery'}</dt>
-      <dd>{ended ? when(endedAt) || '—' : time(order.estimated_delivery_at) + ' (about ' + order.eta_minutes + ' min after placing)'}</dd>
+      <div><dt><Icon name="mapPin" size={20}/>Delivery to</dt><dd>{order.delivery_address.label}</dd></div>
+      <div><dt><Icon name="calendar" size={20}/>Placed on</dt><dd>{shortWhen(order.placed_at)}</dd></div>
+      <div><dt><Icon name={ended ? statusIcon(order.status) : 'clock'} size={20}/>{ended ?? 'Estimated delivery'}</dt>
+        <dd>{ended ? shortWhen(endedAt) || '—' : time(order.estimated_delivery_at) + ' (about ' + order.eta_minutes + ' min after placing)'}</dd></div>
     </dl>
-    {order.group && <div className={o.people} aria-label="People in this group order">
-      {order.group.people.map(p => <span key={p.key} className={o.person}><Avatar letter={p.letter} tone={p.tone} small/>{p.you ? 'You (host)' : p.name}</span>)}</div>}
-    <h3 className={o.itemsTitle}>Items <span className={o.count}>{portions(order)}</span></h3>
+    <h3 className={o.itemsTitle}>Items <span className={o.count}>{count}</span></h3>
     <ul className={o.items}>{order.items.map(i => <li key={i.dish_id}>
-      <span>{i.quantity} × {i.name}{order.group && <small>Added by {addedLine(order, i.dish_id)}</small>}</span>
+      <span className={o.tile + ' ' + o.tileSm} aria-hidden="true"><Icon name="utensils" size={22}/></span>
+      <span className={o.itemName}>{i.quantity} × {i.name}{order.group && <small>Added by {addedText(order, i.dish_id, i.quantity)}</small>}</span>
       <b className="num">{money(i.line_total)}</b></li>)}</ul>
-    <div className={s.total}><span>Total</span><b className="num">{money(order.total)}</b></div>
-    {order.cancellable && <p className={o.muted}>To cancel, tell <Link href="/genie">Genie</Link> “cancel order” and the order reference below; it asks you to confirm first.</p>}
-    <p className={o.small}>Simulated order: nothing is cooked, delivered or charged. ETA is modelled from preparation and travel time, not a live courier position.</p>
-    <details className={s.ref}><summary>Order reference</summary><code>{order.order_id}</code></details>
+    <div className={o.totalRow}><span>Total</span><b className="num">{money(order.total)}</b></div>
+    {!order.active && (again.length
+      ? <div className={o.again}>
+          <Link href={'/genie?reorder=' + encodeURIComponent(order.order_id)} className={s.cta + ' ' + o.reorder}><Icon name="repeat" size={18}/>{group ? 'Reorder my dishes' : 'Reorder'}</Link>
+          <p className={o.small}>{group ? 'Adds the dishes you added to your cart in Genie. Friends add their own in a new group order. ' : 'Adds these dishes to your cart in Genie. '}
+            Today’s prices and checks apply, and you review the order before anything is placed.</p>
+        </div>
+      : <p className={o.small}>Nothing to reorder: every dish in this group order was added by a friend.</p>)}
+    {order.cancellable && <p className={o.small}>To cancel, tell <Link href="/genie">Genie</Link> “cancel order” and the order reference below; it asks you to confirm first.</p>}
+    <p className={o.info}><Icon name="info" size={20}/><span>Simulated order: nothing is cooked, delivered or charged. ETA is modelled from preparation and travel time, not a live courier position.</span></p>
+    {order.active && <details className={s.ref}><summary>Order reference</summary><code>{order.order_id}</code></details>}
   </section>
 }

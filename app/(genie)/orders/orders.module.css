@@ -1,60 +1,131 @@
-/* R59: Orders. Composes the Genie tokens; no raw colours. Two columns on wide screens (list, details), one on phones. */
-.wrap {width:min(93%,76rem);margin:auto;padding:1.25rem 0 2rem}
-.head h1 {font-size:clamp(1.6rem,3vw,2.2rem);line-height:1.15;letter-spacing:-.03em;margin:.4rem 0 .2rem}
+/* R59: Orders. Composes the Genie tokens; no raw colours. Two columns on wide screens (list, details), one on phones.
+   R65 (D-43): restyled to the owner's reference: icon tiles, pill filters with counts, cards with a status pill and a
+   chevron, and a details panel with a five-step timeline, a facts box, item tiles, the total, Reorder and the
+   simulated-order note. Light and dark use the same tokens. */
+.wrap {width:min(93%,80rem);margin:auto;padding:1.6rem 0 2.5rem}
+.head {display:flex;align-items:center;gap:1.1rem;margin:0 0 1.5rem;min-width:0}
+.head h1 {font-size:clamp(1.8rem,3.4vw,2.45rem);line-height:1.1;letter-spacing:-.03em;margin:0 0 .3rem}
+.head p {margin:0}
 .muted {color:var(--muted);margin:.2rem 0 .6rem}
-.small {font-size:.82rem;color:var(--muted)}
-.panel {background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-xl);box-shadow:var(--shadow);padding:clamp(1rem,2.6vw,1.5rem);min-width:0}
-.panel > svg {color:var(--brand)}
-.panel h2 {margin:.2rem 0 .4rem}
+.small {font-size:.86rem;color:var(--muted);margin:.55rem 0 0}
 .inline {width:auto}
-.filters {display:flex;flex-wrap:wrap;gap:.5rem;margin:.6rem 0 1rem}
-.filters button {min-height:2.75rem;padding:.4rem 1rem;border-radius:var(--radius-full);border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);
-  font:inherit;font-weight:600;cursor:pointer}
+
+/* Icon tiles: a rounded square in the brand's soft colour, the icon in the brand colour. */
+.tile {display:inline-grid;place-items:center;flex:none;width:3.5rem;height:3.5rem;border-radius:var(--radius-lg);background:var(--brand-soft);color:var(--brand)}
+.tileLg {width:4.4rem;height:4.4rem;border-radius:var(--radius-xl)}
+.tileSm {width:3.1rem;height:3.1rem;border-radius:var(--radius-md)}
+
+.panel {background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-xl);box-shadow:var(--shadow);padding:clamp(1rem,2.6vw,1.6rem);min-width:0}
+.panel h2 {margin:.2rem 0 .4rem}
+.empty {display:grid;justify-items:start;gap:.6rem}
+.empty p {margin:0}
+
+.layout {display:grid;grid-template-columns:minmax(0,.84fr) minmax(0,1fr);gap:clamp(1.25rem,2.4vw,2rem);align-items:start}
+.lists {display:grid;gap:1.1rem;min-width:0;align-content:start}
+.lists .head {margin:0 0 .4rem}
+
+/* Filters: pills with a count; the chosen one is filled. */
+.filters {display:flex;flex-wrap:wrap;gap:.75rem;margin:0}
+.filters button {display:inline-flex;align-items:center;gap:.5rem;min-height:3.1rem;padding:.4rem 1.35rem;border-radius:var(--radius-full);
+  border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);font:inherit;font-size:1.02rem;font-weight:600;cursor:pointer}
 .filters button:hover {border-color:var(--brand)}
 /* R61: genie.module.css's `.page button:hover`/`:active` fills outrank the rule above; an unpressed filter keeps its surface. */
-.filters button[aria-pressed=false]:hover:not(:disabled),.filters button[aria-pressed=false]:active:not(:disabled) {background:var(--surface)}
-.filters button[aria-pressed=true] {background:var(--brand);border-color:var(--brand);color:var(--on-brand)}
-.filters button:focus-visible,.row:focus-visible {outline:2px solid var(--focus);outline-offset:2px}
-.layout {display:grid;grid-template-columns:minmax(0,1fr) minmax(20rem,42%);gap:1.25rem;align-items:start}
-.lists {display:grid;gap:1rem;min-width:0}
-.group h2 {display:flex;align-items:center;gap:.5rem;font-size:1rem;margin:0 0 .5rem}
-.count {display:inline-grid;place-items:center;min-width:1.5rem;padding:0 .4rem;border-radius:var(--radius-full);background:var(--sunken);color:var(--muted);font-size:.78rem;font-weight:700}
-.list {list-style:none;margin:0;padding:0;display:grid;gap:.5rem}
-.row {position:relative;display:grid;gap:.3rem;width:100%;text-align:left;font:inherit;cursor:pointer;
-  border-radius:var(--radius-lg);padding:.8rem 2.4rem .8rem 1rem;min-height:3rem}
-.row[aria-current=true] {padding:calc(.8rem - 1px) calc(2.4rem - 1px) calc(.8rem - 1px) calc(1rem - 1px)}
+.filters button[aria-pressed=false]:hover:not(:disabled),.filters button[aria-pressed=false]:active:not(:disabled) {background:var(--surface);color:var(--ink)}
+.filters button[aria-pressed=true],.filters button[aria-pressed=true]:hover:not(:disabled) {background:var(--brand);border-color:var(--brand);color:var(--on-brand)}
+.filters button:focus-visible,.row:focus-visible,.reorder:focus-visible {outline:2px solid var(--focus);outline-offset:2px}
+
+.group h2 {font-size:1.25rem;letter-spacing:-.01em;margin:.3rem 0 .8rem}
+.list {list-style:none;margin:0;padding:0;display:grid;gap:.85rem}
+/* A card: tile · name, type and time · price and status · chevron. */
+.row {display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:1.1rem;width:100%;text-align:left;font:inherit;cursor:pointer;
+  border-radius:var(--radius-xl);padding:1.05rem 1.1rem 1.05rem 1.4rem;min-height:3rem}
 /* R61: a row is a <button>, and `.page button` (brand fill, on-brand text, no border) and its :hover/:active fills outrank
-   one class: the selected row's name and price were white (light) or near-black (dark) on --brand-soft, and the other rows
-   were brand-filled under --muted text. The row's colours are set from .list, one class higher, in every state. */
+   one class. The row's colours are set from .list, one class higher, in every state. */
 .list .row,.list .row:hover:not(:disabled),.list .row:active:not(:disabled) {color:var(--ink);background:var(--surface);border:1px solid var(--line)}
+/* `.page button` also centres its content (inline-flex) and sets its own gap, padding and radius; the card's own are restated one class higher. */
+.list .row {display:grid;justify-content:stretch;justify-items:stretch;text-align:left;gap:1.1rem;padding:1.05rem 1.1rem 1.05rem 1.4rem;border-radius:var(--radius-xl)}
 .list .row:hover:not(:disabled) {border-color:var(--line-strong)}
-.list .row[aria-current=true],.list .row[aria-current=true]:hover:not(:disabled),.list .row[aria-current=true]:active:not(:disabled) {background:var(--brand-soft);border:2px solid var(--brand)}
-.rowTop {display:flex;justify-content:space-between;gap:.75rem;min-width:0}
-.rowTop strong {overflow-wrap:anywhere}
-.rowMeta {display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .7rem;color:var(--muted);font-size:.82rem}
-.rowMeta > span:first-child {margin-left:0}
-.rowItems {color:var(--muted);font-size:.85rem;overflow-wrap:anywhere}
-.type {display:inline-flex;align-items:center;gap:.25rem;font-weight:600}
-.type[data-type=group] {color:var(--brand)}
-.chev {position:absolute;right:.8rem;top:50%;transform:translateY(-50%);color:var(--muted)}
-.note {display:flex;gap:.4rem;align-items:flex-start;color:var(--muted);font-size:.85rem;margin:0}
-.note svg {flex:none;margin-top:.15rem}
-.details {position:sticky;top:5rem}
+/* The chosen card keeps its surface and gets a brand outline (2 px, so the padding gives back 1 px). */
+.list .row[aria-current=true],.list .row[aria-current=true]:hover:not(:disabled),.list .row[aria-current=true]:active:not(:disabled) {
+  background:var(--surface);border:2px solid var(--brand);padding:calc(1.05rem - 1px) calc(1.1rem - 1px) calc(1.05rem - 1px) calc(1.4rem - 1px)}
+.rowBody {display:grid;gap:.3rem;min-width:0}
+.rowBody strong {font-size:1.18rem;overflow-wrap:anywhere}
+.rowBody span {display:flex;align-items:center;gap:.5rem;color:var(--muted);font-size:.95rem}
+.rowBody svg {flex:none}
+.rowEnd {display:grid;justify-items:end;gap:.55rem}
+.rowEnd b {font-size:1.3rem}
+.chev {color:var(--muted);display:grid}
+
+/* Status pills: delivered in the brand colours, on the way and earlier in the accent, cancelled neutral. */
+.pill {display:inline-flex;align-items:center;gap:.4rem;padding:.28rem .75rem;border-radius:var(--radius-full);font-size:.86rem;font-weight:700;white-space:nowrap;
+  background:var(--accent-soft);color:var(--accent)}
+.pill[data-status=DELIVERED] {background:var(--brand-soft);color:var(--brand)}
+.pill[data-status=CANCELLED] {background:var(--neutral-soft);color:var(--muted)}
+
+/* Details panel. */
+.details {position:sticky;top:5rem;padding:clamp(1.1rem,2.4vw,1.75rem)}
 .details:focus {outline:none}
-.details h2 {font-size:1.35rem;margin:.5rem 0 .7rem}
-.details article {margin:0 0 .8rem;max-width:none;box-shadow:none}
-.steps {display:grid;gap:.5rem;margin-bottom:.8rem}
-.steps > span {justify-self:start;margin:0}
-.steps p {margin:0}
-.facts {display:grid;grid-template-columns:auto 1fr;gap:.45rem 1rem;margin:0 0 .9rem;padding:.8rem 1rem;border:1px solid var(--line);border-radius:var(--radius-md);background:var(--sunken)}
-.facts dt {display:flex;align-items:center;gap:.4rem;color:var(--muted)}
-.facts dt svg {color:var(--brand)}
-.facts dd {margin:0;font-weight:600;overflow-wrap:anywhere}
-.people {display:flex;flex-wrap:wrap;gap:.4rem .8rem;margin:0 0 .8rem}
-.person {display:inline-flex;align-items:center;gap:.35rem;font-size:.88rem}
-.itemsTitle {display:flex;align-items:center;gap:.5rem;font-size:1rem;margin:.4rem 0}
-.items {list-style:none;margin:0;padding:0}
-.items li {display:flex;justify-content:space-between;gap:.75rem;padding:.45rem 0;border-bottom:1px solid var(--line)}
-.items li > span {min-width:0;overflow-wrap:anywhere}
-.items small {display:block;color:var(--muted);font-size:.8rem}
-@media(max-width:52rem){ .layout{grid-template-columns:1fr} .details{position:static;scroll-margin-top:1rem} }
+.kind {display:inline-flex;align-items:center;gap:.55rem;margin:0 0 1.2rem;padding:.45rem 1rem;border-radius:var(--radius-full);background:var(--brand-soft);color:var(--brand);font-weight:700}
+.detailHead {display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:1.1rem}
+.detailHead h2 {font-size:clamp(1.3rem,2.2vw,1.6rem);margin:0 0 .45rem;overflow-wrap:anywhere}
+.bigPrice {font-size:clamp(1.35rem,2.2vw,1.65rem);align-self:start;margin-top:.35rem}
+
+/* Five steps in a row: a circle per step on one line, its name and its time underneath. */
+.timeline {list-style:none;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));margin:1.6rem 0 1.4rem;padding:0}
+.timeline li {position:relative;display:grid;justify-items:center;text-align:center;gap:.15rem;min-width:0}
+.timeline li > span {position:relative;z-index:1;display:grid;place-items:center;width:2.15rem;height:2.15rem;margin-bottom:.45rem;border-radius:50%;
+  border:2px solid var(--line-strong);background:var(--surface);color:var(--brand)}
+.timeline li + li::before {content:"";position:absolute;top:calc(1.075rem - 1.5px);right:50%;width:100%;height:3px;background:var(--line-strong)}
+.timeline li[data-reached] > span {border-color:var(--brand);background:var(--brand-soft)}
+.timeline li[data-reached] + li[data-reached]::before {background:var(--brand)}
+.timeline li[data-last] > span {background:var(--brand);color:var(--on-brand);transform:scale(1.15)}
+.timeline b {font-size:.95rem;font-weight:600;color:var(--muted)}
+.timeline li[data-reached] b {color:var(--ink)}
+.timeline small {color:var(--muted);font-size:.88rem}
+.live {margin:-.6rem 0 1.1rem;color:var(--muted);font-size:.85rem;text-align:center}
+.cancelled {margin:1.2rem 0;color:var(--muted)}
+
+.facts {display:grid;gap:.75rem;margin:0 0 1.5rem;padding:1.05rem 1.4rem;border:1px solid var(--line-strong);border-radius:var(--radius-lg)}
+.facts > div {display:grid;grid-template-columns:minmax(9rem,auto) minmax(0,1fr);gap:1rem;align-items:center}
+.facts dt {display:flex;align-items:center;gap:.9rem;color:var(--muted)}
+.facts dt svg {color:var(--brand);flex:none}
+.facts dd {margin:0;font-weight:700;overflow-wrap:anywhere}
+
+.itemsTitle {display:flex;align-items:center;gap:.6rem;font-size:1.2rem;margin:0 0 .6rem}
+.count {display:inline-grid;place-items:center;min-width:1.75rem;height:1.75rem;padding:0 .45rem;border-radius:var(--radius-full);background:var(--neutral-soft);color:var(--ink);font-size:.85rem;font-weight:700}
+.items {list-style:none;margin:0;padding:0;display:grid;gap:.6rem}
+.items li {display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:1.1rem}
+.itemName {font-weight:600;overflow-wrap:anywhere}
+.itemName small {display:block;margin-top:.2rem;color:var(--muted);font-size:.9rem;font-weight:400}
+.totalRow {display:flex;justify-content:space-between;align-items:baseline;gap:1rem;margin-top:1rem;padding-top:1rem;border-top:1px solid var(--line-strong);font-size:1.45rem;font-weight:700}
+
+.again {margin:1.1rem 0 0}
+.reorder {display:flex;justify-content:center;align-items:center;gap:.55rem;width:100%;min-height:3rem;font-weight:700}
+.info {display:flex;gap:.85rem;align-items:flex-start;margin:1.2rem 0 0;padding:1rem 1.2rem;border:1px solid var(--line-strong);border-radius:var(--radius-lg);color:var(--ink);font-size:.95rem}
+.info svg {flex:none;color:var(--brand);margin-top:.1rem}
+.details details {margin-top:.9rem}
+
+@media(max-width:52rem){
+  .layout {grid-template-columns:1fr}
+  .details {position:static;scroll-margin-top:1rem}
+}
+@media(max-width:30rem){
+  .head {gap:.85rem}
+  .tileLg {width:3.6rem;height:3.6rem}
+  .filters {gap:.5rem}
+  .filters button {padding:.4rem .95rem;font-size:.95rem}
+  .list .row {gap:.75rem;padding:.9rem .8rem .9rem 1rem}
+  .list .row[aria-current=true],.list .row[aria-current=true]:hover:not(:disabled),.list .row[aria-current=true]:active:not(:disabled) {padding:calc(.9rem - 1px) calc(.8rem - 1px) calc(.9rem - 1px) calc(1rem - 1px)}
+  .tile {width:3rem;height:3rem}
+  .rowBody strong {font-size:1.05rem}
+  .rowBody span {font-size:.88rem}
+  .rowEnd b {font-size:1.1rem}
+  .detailHead {gap:.8rem}
+  .timeline b {font-size:.78rem}
+  .timeline small {font-size:.78rem}
+  .facts {padding:.9rem 1rem}
+  .facts > div {grid-template-columns:1fr;gap:.2rem}
+  .facts dd {padding-left:2.15rem}
+  .items li {gap:.75rem}
+  .totalRow {font-size:1.25rem}
+}

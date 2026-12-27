@@ -242,6 +242,9 @@ const viewWords=/^(?:please,? )?(?:(?:show|view|see|open|check)(?: me)? (?:my |t
 // the lower-cased wording without trailing punctuation or a leading "please".
 const trackWords=/^(?:where(?:'s| is) my (?:order|food|delivery|meal)(?: now)?|track(?: my)?(?: (?:last|latest|recent|current))? order|(?:what(?:'s| is) )?(?:my |the )?order status|status of my order|is my (?:order|food) (?:coming|on (?:the |its )?way|ready|here|late)|how long (?:for|until|till|will) my (?:order|food)(?: take)?|when (?:will|does) my (?:order|food) (?:arrive|come|get here))$/
 const lastOrderWords=/^(?:what did i (?:order|get|have)(?: last(?: time)?| before| previously| earlier)?|what was my (?:last|previous|recent|latest) order|(?:show|tell)(?: me)? my (?:last|previous|recent|latest) order|my (?:last|previous|latest) order|what have i ordered(?: before)?)$/
+// R65 (D-43): Orders' Reorder: "reorder <order id> <quantity> <dish id> …" (the lines the page asks for, which must be
+// in that order). Exact, never sent to a model.
+const reorderWords=/^reorder ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})((?: [1-9]\d? d\d{4})+)$/
 const greetWords=/^(?:hi|hello|hey|hiya|namaste|good (?:morning|afternoon|evening)|yo)(?: there| genie| twiggy)?$/
 const thanksWords=/^(?:thanks|thank you|thx|ty|thanks a lot|thank you so much|(?:great|ok|okay|cool),? thanks|cool|great|awesome|perfect|nice|ok|okay|got it|alright)$/
 // R34 (bonus): a time-of-day starting point for open suggestions, from the server clock in IST (Asia/Kolkata, UTC+5:30,
@@ -365,6 +368,8 @@ export function rememberRestrictions(state:Conversation,message:string) {
   // under ₹250"), or the request still waiting on Genie's own question about it; the saved profile budget is separate.
   if (!state.limits.unclear&&!state.limits.foodQuery) delete state.limits.cap
   if (!message||approvalWords.test(message)||stopWords.test(message)||reviewWords.test(message)||reviewQuestion.test(message)) return
+  // R65: a Reorder command carries ids and quantities, not restrictions.
+  if (reorderWords.test(message.trim().toLowerCase())) return
   const l=state.limits
   const control=preferenceTurn(message)
   // Honor opt-out even if opening the tool connection fails. Keep operational
@@ -416,7 +421,8 @@ export async function turn(state:Conversation,input:string,opts:Options) {
   // A single available menu item must not turn a request for an alternative into an add.
   const wording=message.normalize('NFKC').toLowerCase().trim().replace(/\s+/g,' ')
     .replace(/[.!?]+$/,'').replace(/^please,? /,'').replace(/,? please$/,'')
-  const command=/^(?:add \d+ d\d{4}|set d\d{4} to \d+|remove d\d{4}|yes|no|checkout|start new chat|use order history|stop using order history|reset tastes|browse group menu)?$/.test(wording)
+  const command=/^(?:add \d+ d\d{4}|set d\d{4} to \d+|remove d\d{4}|yes|no|checkout|start new chat|use order history|stop using order history|reset tastes|browse group menu)?$/.test(wording)||
+    reorderWords.test(wording)
   const weather=opts.weather&&!command?await opts.weather().catch(()=>null):null
   // R34: an offered swap is used only by the very next turn; anything else withdraws it.
   let replacing=state.replace
@@ -785,6 +791,8 @@ export async function turn(state:Conversation,input:string,opts:Options) {
       l.unclear.asked=asked+1
       return say(unclearQuestion(l.unclear.words,asked))
     }
+    const again=reorderWords.exec(wording)
+    if (again) return await reorder(again[1],[...again[2].matchAll(/ (\d+) (d\d{4})/g)].map(m=>({dish:m[2].toUpperCase(),quantity:Number(m[1])})))
     // R34: food for a child is a focused question with options; Genie cannot judge what suits a child.
     if (kidWords.test(wording) && !/\d/.test(wording) && !FOODISH.test(wording) && !mildWords.test(wording)) {
       clearChoices()
@@ -923,6 +931,62 @@ export async function turn(state:Conversation,input:string,opts:Options) {
         !match?'it doesn’t fit your current diet, allergen-tag or time limits, or it’s no longer on the menu':
         raw.restaurant_id&&raw.restaurant_id!==top.restaurant?'your cart has items from another restaurant':'it would go over your spending limit'
       return say('Your usual'+where+' is '+name+', but I can’t offer it right now: '+why+'. Ask for the menu or name a dish to see alternatives.')
+    }
+    /**
+     * R65 (D-43): Reorder from Orders. The server reads the order (this account's own: NOT_FOUND otherwise), checks
+     * that the lines asked for are in it, and reads today's menu. Only dishes that pass today's checks are added: diet,
+     * allergen tags, delivery time, a per-message price limit, on the menu and open. With a recognised allergy nothing
+     * is added in one step: the dishes are shown with Add, so each add asks about the menu-tag limit as usual (D-17).
+     * The cart must be empty, so a reorder never mixes with another cart. Nothing is ever placed here.
+     */
+    async function reorder(orderId:string,wanted:{dish:string,quantity:number}[]) {
+      clearChoices()
+      action='reorder'
+      if (!tools.checkout) return say(unavailable)
+      if (cart.items.length) return say('Your cart already has items, so I didn’t add anything from that order. Check out or remove them first, then tap Reorder again.')
+      const lookup=await call('track_order',{order_id:orderId})
+      if (lookup.isError && (lookup.data as {error?:{code?:unknown}}|null)?.error?.code==='NOT_FOUND')
+        return say('I can’t find that order on your account, so I didn’t change your cart.')
+      if (lookup.isError || !lookup.data || typeof lookup.data!=='object') throw new Refused()
+      const order=lookup.data as OrderView
+      if (order.order_id!==orderId || !Array.isArray(order.items)) throw Error()
+      const inOrder=(w:{dish:string,quantity:number})=>order.items.some(i=>i.dish_id===w.dish&&w.quantity<=i.quantity)
+      if (new Set(wanted.map(w=>w.dish)).size!==wanted.length || !wanted.every(inOrder))
+        return say('Those dishes aren’t all in that order, so I didn’t change your cart.')
+      const place=plainName(order.restaurant_name,'that restaurant')
+      const named=(w:{dish:string,quantity:number})=>w.quantity+' × '+plainName(order.items.find(i=>i.dish_id===w.dish)?.name,w.dish)
+      let dishes:DishView[]=[]
+      try {dishes=await menu(order.restaurant_id)} catch (e) {if (!(e instanceof Refused)) throw e}
+      if (!dishes.length) return say(place+' isn’t taking orders right now, so I didn’t add anything. Try again later, or ask me for another restaurant.')
+      const eligibleNow=ranked(dishes.map(d=>({d,r:order.restaurant_id})))
+      const can=wanted.filter(w=>dishes.filter(d=>d.id===w.dish).length===1&&eligibleNow.some(c=>c.id===w.dish))
+      const skipped=wanted.filter(w=>!can.includes(w))
+      const why=' doesn’t fit your current diet, allergen-tag or time limits, or is no longer on the menu'
+      const notAdded=skipped.length?' Not added: '+skipped.map(named).join(', ')+(skipped.length===1?' (it'+why+').':' (each'+why+').'):''
+      if (!can.length) return say('I couldn’t add anything from your '+place+' order.'+notAdded+' Ask for the menu to choose something else.')
+      if (tagged) {
+        state.choices=eligibleNow.filter(c=>can.some(w=>w.dish===c.id))
+        emit({type:'choices',choices:drawn(state.choices)})
+        return say('Your profile lists an allergy, so I won’t add these in one step. Here are the dishes from your '+place+
+          ' order you can order today: tap Add on each, and I’ll ask about the menu-tag limit first.'+notAdded)
+      }
+      touched=true
+      let version=cart.version
+      for (const w of can) {
+        const result=await call('add_to_cart',{dish_id:w.dish,quantity:w.quantity,mode:'add',expected_version:version})
+        if (result.isError && (result.data as {error?:{code?:unknown}}|null)?.error?.code==='CART_CONFLICT') {
+          modelTurn=false
+          return say('Your cart changed while I was adding your order. Review the latest cart before trying again.')
+        }
+        if (result.isError || !result.data || typeof result.data!=='object') throw new Refused()
+        version++
+      }
+      const price=new Map(dishes.map(d=>[d.id,d.price]))
+      // Verified from the server cart afterwards (the finally block): exactly these lines, at today's prices.
+      verifyEdit=(updated,restaurant)=>updated.version===version&&restaurant===order.restaurant_id&&updated.items.length===can.length&&
+        updated.items.every(i=>can.some(w=>w.dish===i.dish_id&&w.quantity===i.quantity)&&i.unit_price===price.get(i.dish_id))
+      describeEdit=updated=>'Added your '+place+' order again: '+can.map(named).join(', ')+'. Your cart total is now '+rupees(updated.total)+
+        ' at today’s prices.'+notAdded+' Say “checkout” when you’re ready to review the order.'
     }
     if (preference?.kind==='usual') return await offerUsual(preference.restaurant)
     if (suggesting) {
