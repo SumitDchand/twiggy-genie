@@ -11,6 +11,8 @@
 .filters button {min-height:2.75rem;padding:.4rem 1rem;border-radius:var(--radius-full);border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);
   font:inherit;font-weight:600;cursor:pointer}
 .filters button:hover {border-color:var(--brand)}
+/* R61: genie.module.css's `.page button:hover`/`:active` fills outrank the rule above; an unpressed filter keeps its surface. */
+.filters button[aria-pressed=false]:hover:not(:disabled),.filters button[aria-pressed=false]:active:not(:disabled) {background:var(--surface)}
 .filters button[aria-pressed=true] {background:var(--brand);border-color:var(--brand);color:var(--on-brand)}
 .filters button:focus-visible,.row:focus-visible {outline:2px solid var(--focus);outline-offset:2px}
 .layout {display:grid;grid-template-columns:minmax(0,1fr) minmax(20rem,42%);gap:1.25rem;align-items:start}
@@ -18,10 +20,15 @@
 .group h2 {display:flex;align-items:center;gap:.5rem;font-size:1rem;margin:0 0 .5rem}
 .count {display:inline-grid;place-items:center;min-width:1.5rem;padding:0 .4rem;border-radius:var(--radius-full);background:var(--sunken);color:var(--muted);font-size:.78rem;font-weight:700}
 .list {list-style:none;margin:0;padding:0;display:grid;gap:.5rem}
-.row {position:relative;display:grid;gap:.3rem;width:100%;text-align:left;font:inherit;color:var(--ink);cursor:pointer;
-  background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-lg);padding:.8rem 2.4rem .8rem 1rem;min-height:3rem}
-.row:hover {border-color:var(--line-strong)}
-.row[aria-current=true] {border:2px solid var(--brand);background:var(--brand-soft);padding:calc(.8rem - 1px) calc(2.4rem - 1px) calc(.8rem - 1px) calc(1rem - 1px)}
+.row {position:relative;display:grid;gap:.3rem;width:100%;text-align:left;font:inherit;cursor:pointer;
+  border-radius:var(--radius-lg);padding:.8rem 2.4rem .8rem 1rem;min-height:3rem}
+.row[aria-current=true] {padding:calc(.8rem - 1px) calc(2.4rem - 1px) calc(.8rem - 1px) calc(1rem - 1px)}
+/* R61: a row is a <button>, and `.page button` (brand fill, on-brand text, no border) and its :hover/:active fills outrank
+   one class: the selected row's name and price were white (light) or near-black (dark) on --brand-soft, and the other rows
+   were brand-filled under --muted text. The row's colours are set from .list, one class higher, in every state. */
+.list .row,.list .row:hover:not(:disabled),.list .row:active:not(:disabled) {color:var(--ink);background:var(--surface);border:1px solid var(--line)}
+.list .row:hover:not(:disabled) {border-color:var(--line-strong)}
+.list .row[aria-current=true],.list .row[aria-current=true]:hover:not(:disabled),.list .row[aria-current=true]:active:not(:disabled) {background:var(--brand-soft);border:2px solid var(--brand)}
 .rowTop {display:flex;justify-content:space-between;gap:.75rem;min-width:0}
 .rowTop strong {overflow-wrap:anywhere}
 .rowMeta {display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .7rem;color:var(--muted);font-size:.82rem}
